@@ -233,6 +233,87 @@
         }
       }
     },
+    "/v1/marketing/studies/search": {
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Search the studies, one numbered page at a time",
+        "description": "Read-only, so no Idempotency-Key; a POST like the other list searches. Lists the studies the caller may use, each as GET /studies gives it. availability is read at the time of the request. approved_from and approved_to filter on the latest snapshot's approval, as whole UTC days with both ends included; studies without an approved snapshot match no date range and sort last by approved_at in either direction. A page past the end returns the last page. Ties sort by study_id.",
+        "operationId": "search_studies",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudySearchQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySearchPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown field, sort or page size.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/studies/{study_id}": {
       "get": {
         "tags": [
@@ -1659,7 +1740,7 @@
           "validations"
         ],
         "summary": "Validate a brief, caption, image text or image",
-        "description": "Briefs, captions and image text (input_kind image_text, the words inside the image) are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
+        "description": "Briefs, captions and image text (input_kind image_text, the words inside the image) are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Live runs also stop at the tenant's daily validation budget (429 VALIDATION_DAILY_BUDGET_REACHED). The worker also reserves every paid call's worst case before making it: a call that would take the check past the per-check cap (its calls added together) isn't made and the run needs review with reason VALIDATION_COST_LIMIT; one that would pass the daily budget, with reason VALIDATION_DAILY_BUDGET_REACHED. Poll until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
         "operationId": "create_validation",
         "security": [
           {
@@ -1776,7 +1857,7 @@
             }
           },
           "429": {
-            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later.",
+            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later. VALIDATION_DAILY_BUDGET_REACHED: the tenant's validation spend in the last 24 hours, plus the worst case of its queued jobs, would pass the daily budget; retry once older spend leaves the window.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1794,7 +1875,7 @@
           "validations"
         ],
         "summary": "Validate all the text of a creative version in one go",
-        "description": "Validates every text field the version has (brief, image_text and caption; a field with no text is listed in not_provided) as ordinary validation runs, each queued or reused exactly as POST /validations does, and queues a suggestion step that runs once every field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's outcome is the strictest of its fields' outcomes: PASS only when every field with text passed. For each field with a failed rule the model proposes up to three replacement options (items, best first), using all the fields together; suggestions are never applied and are not validated: edit the creative and validate the new version. Every job the set queues needs a slot under the tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the same Idempotency-Key and body returns the original set. A field whose equal run is already queued or running for this version (an earlier click, or POST /validations) points at that run instead of queueing another, so two sets can share a field's validation_run_id.",
+        "description": "Validates every text field the version has (brief, image_text and caption; a field with no text is listed in not_provided) as ordinary validation runs, each queued or reused exactly as POST /validations does, and queues a suggestion step that runs once every field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's outcome is the strictest of its fields' outcomes: PASS only when every field with text passed. For each field with a failed rule the model proposes up to three replacement options (items, best first), using all the fields together; suggestions are never applied and are not validated: edit the creative and validate the new version. Every job the set queues needs a slot under the tenant's validation limit and fit in its daily validation budget; if they don't all fit, nothing is queued (429). A retry with the same Idempotency-Key and body returns the original set. A field whose equal run is already queued or running for this version (an earlier click, or POST /validations) points at that run instead of queueing another, so two sets can share a field's validation_run_id.",
         "operationId": "create_text_validation",
         "security": [
           {
@@ -1911,7 +1992,7 @@
             }
           },
           "429": {
-            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later.",
+            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later. VALIDATION_DAILY_BUDGET_REACHED: the tenant's validation spend in the last 24 hours, plus the worst case of its queued jobs, would pass the daily budget; retry once older spend leaves the window.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2209,8 +2290,8 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Start image generation for a validated brief (D3)",
-        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true.",
+        "summary": "Start image or video generation for a validated brief (D3, NRC-10)",
+        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true. kind video_generation also needs duration_seconds and aspect_ratio (and audio for sound): see GET /video-models. Images and video have separate active-job and daily-credit limits.",
         "operationId": "create_creative_job",
         "security": [
           {
@@ -2287,7 +2368,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars).",
+            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars). Video jobs add VIDEO_OPTION_MISSING (with field), VIDEO_OPTION_NOT_FOR_IMAGE, DURATION_NOT_ALLOWED (with allowed_seconds), AUDIO_NOT_SUPPORTED, ASPECT_RATIO_NOT_SUPPORTED (with aspect_ratios) and COST_ABOVE_LIMIT (with max_seconds, the longest clip that fits the per-clip limit, or null).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2326,8 +2407,18 @@
               }
             }
           },
+          "501": {
+            "description": "Demo stub mode (DEMO_STUBS) has no video generation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
+            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind (details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2372,6 +2463,109 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GenerationModelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/video-models": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Video models a creator may choose, with price, lengths and audio (NRC-10)",
+        "description": "Lists the enabled, pinned video models in the configured order. `audio=with` keeps models with a priced audio switch, `audio=without` those with none. `sort=price` orders by silent price per second; `sort=quality` by our own score, best first, with unmeasured models last. Prices are estimates, not billed amounts. Same list for every tenant.",
+        "operationId": "list_video_models",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "audio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoAudioFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Audio"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoModelList"
                 }
               }
             }
@@ -2589,6 +2783,268 @@
           },
           "409": {
             "description": "JOB_NOT_CANCELLABLE: the job already finished (details.state).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available while DEMO_STUBS=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: the job is busy; retry shortly (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/jobs/{job_id}/replay": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Hand a job the worker gave up on back to the worker (operator, NRC-6)",
+        "description": "For an UNKNOWN job with no pending run: adds a run event and restarts its deadline. The worker resends with the job's own provider idempotency key, so the provider never bills it twice. Records an audit row naming the caller. Poll the job for the outcome.",
+        "operationId": "replay_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobReplayRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOperatorActionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role does not allow job:operate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "JOB_OPERATION_NOT_ALLOWED: details.state and details.reason (JOB_FINISHED, NOT_UNKNOWN, NOT_AWAITING_OPERATOR, RUN_EVENT_PENDING, NOTHING_HELD, STATE_CHANGED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available while DEMO_STUBS=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: the job is busy; retry shortly (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/jobs/{job_id}/settle": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Record what the provider did with a job whose credits are held (operator, NRC-6)",
+        "description": "For an UNKNOWN job the worker gave up on, or a CANCELLED one with HELD credits, after checking the outcome with the provider. billed commits the credits and provider spend (actual_usd_micros when given, else the estimate); not billed releases both. An UNKNOWN job ends FAILED (OPERATOR_SETTLED_BILLED or OPERATOR_SETTLED_NOT_BILLED). Records an audit row naming the caller. A repeat is refused (409, NOTHING_HELD or JOB_FINISHED).",
+        "operationId": "settle_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobSettleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOperatorActionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role does not allow job:operate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "JOB_OPERATION_NOT_ALLOWED: details.state and details.reason (JOB_FINISHED, NOT_UNKNOWN, NOT_AWAITING_OPERATOR, RUN_EVENT_PENDING, NOTHING_HELD, STATE_CHANGED).",
             "content": {
               "application/json": {
                 "schema": {
@@ -11576,7 +12032,7 @@
             }
           },
           "409": {
-            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
+            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link, or CONTENT_TYPE_NOT_APPROVED with details.post_format when content_type is not the approved feed or Story placement), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15366,7 +15822,7 @@
           "policy"
         ],
         "summary": "Approve or reject one node, edge or wording (draft or in review)",
-        "description": "Exception and disclosure nodes and STUDY_APPROVED_WORDING wordings are reviewed by the policy owner (policy:approve, role policy_approver; policy bundle D-16). Every other item is reviewed with policy:manage (role policy_admin). A caller without the item's capability gets 403. Creating and editing items always needs policy:manage.",
+        "description": "Exception, disclosure and interpretation nodes, except_when edges and STUDY_APPROVED_WORDING wordings are reviewed by the policy owner (policy:approve, role policy_approver; policy bundle D-16). Every other item is reviewed with policy:manage (role policy_admin). A caller without the item's capability gets 403. Creating and editing items always needs policy:manage.",
         "operationId": "decide_policy_item",
         "security": [
           {
@@ -15647,6 +16103,292 @@
           },
           "428": {
             "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-alerts": {
+      "get": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Meta policy alerts, the review links and the weekly reminder",
+        "description": "An alert is one ad that Meta disapproved, opened by the hourly ad spend sync with Meta's reasons. Newest opened first. resolved_at is set when Meta no longer disapproves the ad; a resolved alert stays listed until someone dismisses it. Dismissed alerts are hidden unless include_dismissed is true. review_links are the pages of Meta's rules the reminder points to. reminder is per login: due when this login never dismissed it or the interval has passed. A cursor naming no alert of the tenant is a 404.",
+        "operationId": "list_policy_alerts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Alerts per page.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Alerts per page."
+          },
+          {
+            "name": "include_dismissed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dismissed"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyAlertList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alert not found, or the cursor names no alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-alerts/{alert_id}/dismiss": {
+      "post": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Dismiss a Meta policy alert",
+        "description": "Hides the alert from the default list for everyone in the tenant. Dismissing again changes nothing and returns the alert as first dismissed. If Meta accepted the ad (resolved_at set) and later disapproves it again, the alert opens again, undismissed.",
+        "operationId": "dismiss_policy_alert",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Alert Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyAlertRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alert not found, or the cursor names no alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-review-reminder/dismiss": {
+      "post": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Dismiss the weekly reminder to review Meta's ad rules",
+        "description": "Per login: it records that the caller reviewed the rules now, and the reminder is due again for this login after the configured interval. Repeating it only moves the time. Other logins of the tenant are not affected.",
+        "operationId": "dismiss_policy_review_reminder",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyReminderRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19391,7 +20133,7 @@
           "can_deliver": {
             "type": "boolean",
             "title": "Can Deliver",
-            "description": "manage_ads, and Meta reports the account ACTIVE."
+            "description": "manage_ads, Meta reports the account ACTIVE, and its spending limit in Meta is not used up (as of the last check)."
           },
           "reasons": {
             "items": {
@@ -19538,6 +20280,89 @@
           "recent_rejections"
         ],
         "title": "AdAccountHealthRead"
+      },
+      "AdAccountPaymentRead": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/PaymentState"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "What is wrong and where to fix it; null when OK."
+          },
+          "spend_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Cap",
+            "description": "Account spending limit set in Meta, in the basic unit; null for none."
+          },
+          "amount_spent": {
+            "type": "integer",
+            "title": "Amount Spent",
+            "description": "Spent against the limit (or in total), basic unit."
+          },
+          "remaining_before_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Before Cap",
+            "description": "Left before Meta pauses every campaign of the account; null without a limit."
+          },
+          "cap_used_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap Used Pct",
+            "description": "Share of the limit spent, 0-100+."
+          },
+          "near_cap": {
+            "type": "boolean",
+            "title": "Near Cap",
+            "description": "True at 80% of the limit or more."
+          },
+          "billing_url": {
+            "type": "string",
+            "title": "Billing Url",
+            "description": "Meta's billing settings for this ad account."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "message",
+          "spend_cap",
+          "amount_spent",
+          "remaining_before_cap",
+          "cap_used_pct",
+          "near_cap",
+          "billing_url"
+        ],
+        "title": "AdAccountPaymentRead",
+        "description": "Money and payment state of the ad account. The module never adds or moves money: payment\nmethods and funds are managed in Meta's billing settings (billing_url)."
       },
       "AdAudienceInput": {
         "properties": {
@@ -21239,6 +22064,32 @@
             "type": "array",
             "title": "Adjudications Required"
           },
+          "irb_needed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irb Needed",
+            "description": "\"Needs IRB\" (NRC-67): true when any required run carries the flag. A notice beside approvable: it never blocks, adds no adjudication and is not part of the manifest hash. Null when no required run has been checked for it."
+          },
+          "irb_suspected": {
+            "type": "boolean",
+            "title": "Irb Suspected",
+            "description": "\"Check IRB\": true when the model suggests a name on no list in any required run (see irb_flags[].irb_flag.suspected). A suggestion for the reviewer: it never blocks and never sets irb_needed.",
+            "default": false
+          },
+          "irb_flags": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewIrbFlag"
+            },
+            "type": "array",
+            "title": "Irb Flags",
+            "description": "The flag of each required run, with the words found, for the review screen."
+          },
           "latest_sequence": {
             "type": "integer",
             "title": "Latest Sequence",
@@ -22556,7 +23407,9 @@
           "membership:manage",
           "analytics:read",
           "spend:read",
-          "media:archive"
+          "media:archive",
+          "job:operate",
+          "policy_alert:manage"
         ],
         "title": "Capability"
       },
@@ -23282,7 +24135,8 @@
         "enum": [
           "deterministic",
           "semantic",
-          "manual_attestation"
+          "manual_attestation",
+          "irb_flag"
         ],
         "title": "CheckType",
         "description": "What makes the final decision for a rule: code alone, or the model after a phrase check."
@@ -24692,7 +25546,47 @@
               }
             ],
             "title": "Model",
-            "description": "One of GET /generation-models; omitted means that list's default."
+            "description": "One of GET /generation-models (image) or GET /video-models (video); omitted means that list's default."
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 60.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds",
+            "description": "Clip length in whole seconds; required for a video, checked against the model's lengths in GET /video-models."
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio",
+            "description": "True asks for sound (models with audio `optional` only); omitted means no sound."
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio",
+            "description": "16:9, 9:16 or 1:1 (the model's aspect_ratios); required for a video."
           }
         },
         "additionalProperties": false,
@@ -27250,6 +28144,182 @@
         "title": "IrbApprovalCreate",
         "description": "The IRB approval of an ad, as the reviewer records it. Every field is optional.\n\nText is trimmed and a blank value is stored as null. The details are stored on the approval\nonly: they are not part of the manifest or its hash and never block the approval."
       },
+      "IrbFlag": {
+        "properties": {
+          "needed": {
+            "type": "boolean",
+            "title": "Needed"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/IrbReason"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/IrbTerm"
+            },
+            "type": "array",
+            "title": "Terms"
+          },
+          "suspected": {
+            "items": {
+              "$ref": "#/components/schemas/IrbSuspicion"
+            },
+            "type": "array",
+            "title": "Suspected",
+            "description": "Names the model suggests, not on any list. Empty when the model check did not run or found none (see model_check)."
+          },
+          "model_check": {
+            "$ref": "#/components/schemas/IrbModelCheck",
+            "description": "Whether the model's reading ran. A flag stored before it existed reads NOT_RUN.",
+            "default": "NOT_RUN"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id",
+            "description": "The model that was asked; null when it was not asked."
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version",
+            "description": "The version of the instructions it was given; null as above."
+          }
+        },
+        "type": "object",
+        "required": [
+          "needed",
+          "reasons",
+          "terms"
+        ],
+        "title": "IrbFlag",
+        "description": "\"Needs IRB\": a notice beside the outcome. It never changes the outcome or blocks.\n\nneeded is certain: the lists, the study's sponsor or terms, or its every-post setting.\nsuspected is what the model thinks, for a reviewer to check; it never sets needed."
+      },
+      "IrbModelCheck": {
+        "type": "string",
+        "enum": [
+          "NOT_RUN",
+          "DONE",
+          "UNAVAILABLE"
+        ],
+        "title": "IrbModelCheck"
+      },
+      "IrbReason": {
+        "type": "string",
+        "enum": [
+          "TERM_FOUND",
+          "STUDY_SETTING"
+        ],
+        "title": "IrbReason"
+      },
+      "IrbSuspicion": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The words as they appear in the text."
+          },
+          "span": {
+            "$ref": "#/components/schemas/TextSpan"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/IrbSuspicionKind"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "One sentence from the model: why it looks like this kind."
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "span",
+          "kind",
+          "reason"
+        ],
+        "title": "IrbSuspicion",
+        "description": "A name the model thinks may need IRB review. A suggestion for the reviewer, never a fact."
+      },
+      "IrbSuspicionKind": {
+        "type": "string",
+        "enum": [
+          "MEDICATION",
+          "LABORATORY",
+          "SPONSOR"
+        ],
+        "title": "IrbSuspicionKind"
+      },
+      "IrbTerm": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The words as they appear in the text."
+          },
+          "span": {
+            "$ref": "#/components/schemas/TextSpan"
+          },
+          "source": {
+            "$ref": "#/components/schemas/IrbTermSource"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id",
+            "description": "Set when source is BUNDLE_RULE."
+          },
+          "rule_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "span",
+          "source"
+        ],
+        "title": "IrbTerm"
+      },
+      "IrbTermSource": {
+        "type": "string",
+        "enum": [
+          "BUNDLE_RULE",
+          "STUDY_SPONSOR",
+          "STUDY_TERM"
+        ],
+        "title": "IrbTermSource"
+      },
       "JobAccepted": {
         "properties": {
           "job_id": {
@@ -27271,9 +28341,86 @@
       "JobKind": {
         "type": "string",
         "enum": [
-          "image_generation"
+          "image_generation",
+          "video_generation"
         ],
         "title": "JobKind"
+      },
+      "JobOperatorActionRead": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Action Id"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "action": {
+            "$ref": "#/components/schemas/OperatorAction"
+          },
+          "operator": {
+            "type": "string",
+            "title": "Operator"
+          },
+          "operator_sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Sub"
+          },
+          "job_state_before": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "job_state_after": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "reservation_state_before": {
+            "$ref": "#/components/schemas/ReservationState"
+          },
+          "reservation_state_after": {
+            "$ref": "#/components/schemas/ReservationState"
+          },
+          "outbox_event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbox Event Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action_id",
+          "job_id",
+          "action",
+          "operator",
+          "operator_sub",
+          "job_state_before",
+          "job_state_after",
+          "reservation_state_before",
+          "reservation_state_after",
+          "outbox_event_id",
+          "created_at"
+        ],
+        "title": "JobOperatorActionRead"
       },
       "JobRead": {
         "properties": {
@@ -27352,6 +28499,39 @@
             ],
             "title": "Result Asset Id"
           },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio"
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -27392,6 +28572,52 @@
           "completed_at"
         ],
         "title": "JobRead"
+      },
+      "JobReplayRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "JobReplayRequest"
+      },
+      "JobSettleRequest": {
+        "properties": {
+          "billed": {
+            "type": "boolean",
+            "title": "Billed"
+          },
+          "actual_usd_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Usd Micros"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "billed",
+          "reason"
+        ],
+        "title": "JobSettleRequest"
       },
       "JobStage": {
         "type": "string",
@@ -29399,6 +30625,15 @@
         ],
         "title": "Operations"
       },
+      "OperatorAction": {
+        "type": "string",
+        "enum": [
+          "replay",
+          "settle_billed",
+          "settle_not_billed"
+        ],
+        "title": "OperatorAction"
+      },
       "Outcome": {
         "type": "string",
         "enum": [
@@ -29645,6 +30880,18 @@
         ],
         "title": "PauseReason"
       },
+      "PaymentState": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "PAYMENT_FAILED",
+          "UNDER_REVIEW",
+          "DISABLED",
+          "CLOSED",
+          "UNKNOWN"
+        ],
+        "title": "PaymentState"
+      },
       "PendingBudgetRead": {
         "properties": {
           "budget_amount": {
@@ -29796,6 +31043,151 @@
           "text_limits"
         ],
         "title": "PlatformCapabilities"
+      },
+      "PolicyAlertKind": {
+        "type": "string",
+        "enum": [
+          "META_AD_DISAPPROVED"
+        ],
+        "title": "PolicyAlertKind"
+      },
+      "PolicyAlertList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyAlertRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "review_links": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyReviewLink"
+            },
+            "type": "array",
+            "title": "Review Links"
+          },
+          "reminder": {
+            "$ref": "#/components/schemas/PolicyReminderRead"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "review_links",
+          "reminder"
+        ],
+        "title": "PolicyAlertList"
+      },
+      "PolicyAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "ad_account_id": {
+            "type": "string",
+            "title": "Ad Account Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PolicyAlertKind"
+          },
+          "meta_ad_id": {
+            "type": "string",
+            "title": "Meta Ad Id"
+          },
+          "ad_name": {
+            "type": "string",
+            "title": "Ad Name"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At"
+          },
+          "dismissed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "social_set_id",
+          "ad_account_id",
+          "kind",
+          "meta_ad_id",
+          "ad_name",
+          "reasons",
+          "opened_at",
+          "last_seen_at",
+          "resolved_at",
+          "dismissed_at",
+          "dismissed_by"
+        ],
+        "title": "PolicyAlertRead"
       },
       "PolicyAuditAction": {
         "type": "string",
@@ -30705,6 +32097,63 @@
           "EXAMPLE"
         ],
         "title": "PolicyNodeType"
+      },
+      "PolicyReminderRead": {
+        "properties": {
+          "due": {
+            "type": "boolean",
+            "title": "Due"
+          },
+          "last_dismissed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Dismissed At"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "due",
+          "last_dismissed_at",
+          "next_due_at"
+        ],
+        "title": "PolicyReminderRead"
+      },
+      "PolicyReviewLink": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "url"
+        ],
+        "title": "PolicyReviewLink"
       },
       "PolicyRule": {
         "properties": {
@@ -32051,7 +33500,15 @@
             "title": "Channel Account Id"
           },
           "content_type": {
-            "$ref": "#/components/schemas/PublicationContentType"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationContentType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image."
           },
           "asset_id": {
             "anyOf": [
@@ -32093,8 +33550,7 @@
           "creative_version",
           "approval_id",
           "approval_manifest_hash",
-          "channel_account_id",
-          "content_type"
+          "channel_account_id"
         ],
         "title": "PublicationCreate"
       },
@@ -33546,6 +35002,16 @@
         "title": "RequiredAdjudication",
         "description": "A rule result a reviewer must explicitly accept, with a reason, to approve."
       },
+      "ReservationState": {
+        "type": "string",
+        "enum": [
+          "RESERVED",
+          "HELD",
+          "COMMITTED",
+          "RELEASED"
+        ],
+        "title": "ReservationState"
+      },
       "RetrievalMode": {
         "type": "string",
         "enum": [
@@ -33597,6 +35063,36 @@
         ],
         "title": "ReviewDecisionRequest"
       },
+      "ReviewIrbFlag": {
+        "properties": {
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "irb_flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IrbFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's flag; null for a run stored before the flag existed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_kind",
+          "validation_run_id",
+          "irb_flag"
+        ],
+        "title": "ReviewIrbFlag"
+      },
       "ReviewItemKind": {
         "type": "string",
         "enum": [
@@ -33637,7 +35133,8 @@
           "policy_admin",
           "policy_approver",
           "publisher",
-          "admin"
+          "admin",
+          "operator"
         ],
         "title": "Role"
       },
@@ -34656,6 +36153,9 @@
           },
           "capabilities": {
             "$ref": "#/components/schemas/AdAccountCapabilities"
+          },
+          "payment": {
+            "$ref": "#/components/schemas/AdAccountPaymentRead"
           }
         },
         "type": "object",
@@ -34683,7 +36183,8 @@
           "expires_at",
           "last_checked_at",
           "disconnected_at",
-          "capabilities"
+          "capabilities",
+          "payment"
         ],
         "title": "SocialSetAdAccountRead"
       },
@@ -35096,6 +36597,7 @@
           "CONTENT_CHANGED",
           "ASSET_CHANGED",
           "VALIDATION_CHANGED",
+          "IMAGE_NOT_VALIDATED",
           "POLICY_CHANGED",
           "STUDY_CHANGED",
           "STUDY_CLOSED",
@@ -35302,6 +36804,35 @@
               }
             ],
             "title": "Contact Url"
+          },
+          "sponsor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sponsor",
+            "description": "The study's sponsor, as the source gives it."
+          },
+          "irb_terms": {
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Irb Terms",
+            "description": "Names of the study's own product or laboratory that need IRB review."
+          },
+          "irb_review_every_post": {
+            "type": "boolean",
+            "title": "Irb Review Every Post",
+            "description": "The sponsor wants IRB review of every post of this study.",
+            "default": false
           }
         },
         "type": "object",
@@ -35395,6 +36926,137 @@
           "latest_snapshot"
         ],
         "title": "StudyRead"
+      },
+      "StudySearchPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudyRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Studies matching every filter."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "StudySearchPage"
+      },
+      "StudySearchQuery": {
+        "properties": {
+          "sort": {
+            "type": "string",
+            "enum": [
+              "title",
+              "approved_at"
+            ],
+            "title": "Sort",
+            "description": "approved_at is the latest snapshot's; studies without one sort last."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "From 1. A page past the end returns the last."
+          },
+          "page_size": {
+            "type": "integer",
+            "enum": [
+              10,
+              20,
+              30,
+              50
+            ],
+            "title": "Page Size"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Search words; case does not matter."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q",
+            "description": "Words of the title or the external reference; any case."
+          },
+          "availability": {
+            "items": {
+              "$ref": "#/components/schemas/StudyAvailability"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Availability"
+          },
+          "approved_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved From",
+            "description": "Latest snapshot approved on or after this day."
+          },
+          "approved_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved To",
+            "description": "Latest snapshot approved on or before this day."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sort",
+          "direction",
+          "page",
+          "page_size"
+        ],
+        "title": "StudySearchQuery",
+        "description": "A search of the studies the caller may use (web app's StudySearchQuery). Arrays mean any\nof these; empty or left out means any. Days are whole UTC days, both ends included."
       },
       "StudySnapshotPage": {
         "properties": {
@@ -35552,7 +37214,9 @@
           "INVALID_ANSWER",
           "MODEL_UNAVAILABLE",
           "MODEL_REJECTED",
-          "DEADLINE_PASSED"
+          "DEADLINE_PASSED",
+          "VALIDATION_COST_LIMIT",
+          "VALIDATION_DAILY_BUDGET_REACHED"
         ],
         "title": "SuggestionFailure",
         "description": "Why suggestions are UNAVAILABLE. The frontend branches on these values."
@@ -35862,6 +37526,24 @@
           },
           "suggestions": {
             "$ref": "#/components/schemas/TextSuggestions"
+          },
+          "irb_needed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irb Needed",
+            "description": "True when any field has an IRB flag (see each field's irb_flag for the words); false when every field was checked and none has; null when no field has been checked for it yet."
+          },
+          "irb_suspected": {
+            "type": "boolean",
+            "title": "Irb Suspected",
+            "description": "\"Check IRB\": true when the model suggests a name in any field that is on no list (see each field's irb_flag.suspected). A suggestion for the reviewer; it never sets irb_needed.",
+            "default": false
           }
         },
         "type": "object",
@@ -37820,6 +39502,17 @@
             },
             "type": "array",
             "title": "Coverage Gaps"
+          },
+          "irb_flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IrbFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"Needs IRB\" notice (NRC-67): a review flag beside the outcome, never a result or a blocker. Null until the run finishes, and for a run stored before the flag existed (never checked, not 'no')."
           }
         },
         "type": "object",
@@ -37924,6 +39617,45 @@
         "title": "VersionChange",
         "description": "How a version came to be. Every change is a new immutable version; none is edited."
       },
+      "VideoAudioFilter": {
+        "type": "string",
+        "enum": [
+          "with",
+          "without"
+        ],
+        "title": "VideoAudioFilter"
+      },
+      "VideoAudioSupport": {
+        "type": "string",
+        "enum": [
+          "none",
+          "optional"
+        ],
+        "title": "VideoAudioSupport"
+      },
+      "VideoDuration": {
+        "properties": {
+          "allowed_seconds": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Allowed Seconds",
+            "description": "Every clip length in whole seconds the model accepts, ascending."
+          },
+          "is_fixed_list": {
+            "type": "boolean",
+            "title": "Is Fixed List",
+            "description": "True: only these lengths. False: any whole second from the first to the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "allowed_seconds",
+          "is_fixed_list"
+        ],
+        "title": "VideoDuration"
+      },
       "VideoInfo": {
         "properties": {
           "duration_ms": {
@@ -38001,6 +39733,184 @@
         ],
         "title": "VideoInfo",
         "description": "What inspection found in a video. Only a video that passed inspection has it."
+      },
+      "VideoModel": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "True: used when a job names no model."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Name to show in the model picker."
+          },
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aspect Ratios",
+            "description": "Ratios the model accepts, sorted as strings."
+          },
+          "audio": {
+            "$ref": "#/components/schemas/VideoAudioSupport",
+            "description": "`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
+          },
+          "duration": {
+            "$ref": "#/components/schemas/VideoDuration"
+          },
+          "max_prompt_chars": {
+            "type": "integer",
+            "title": "Max Prompt Chars",
+            "description": "Longest whole prompt (style template plus brief)."
+          },
+          "max_brief_chars": {
+            "type": "integer",
+            "title": "Max Brief Chars",
+            "description": "Longest brief a job may carry; the rest is kept for the style template."
+          },
+          "usd_per_second": {
+            "type": "string",
+            "title": "Usd Per Second",
+            "description": "Provider estimate per second of silent video, as a decimal string. An estimate from rounded cent quotes (under a cent per second off), not the billed amount."
+          },
+          "usd_per_second_with_audio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Per Second With Audio",
+            "description": "Estimate per second with sound; null when the model has no audio switch."
+          },
+          "max_seconds_under_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap",
+            "description": "Longest silent clip within the per-clip cost cap; null when none fits."
+          },
+          "max_seconds_under_cap_with_audio": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap With Audio",
+            "description": "Longest clip with sound within the cap; null when none fits or no audio."
+          },
+          "price_checked_at": {
+            "type": "string",
+            "format": "date",
+            "title": "Price Checked At"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoQualityRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Our own evaluation of the model; null until measured."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "is_default",
+          "label",
+          "resolution",
+          "aspect_ratios",
+          "audio",
+          "duration",
+          "max_prompt_chars",
+          "max_brief_chars",
+          "usd_per_second",
+          "usd_per_second_with_audio",
+          "max_seconds_under_cap",
+          "max_seconds_under_cap_with_audio",
+          "price_checked_at",
+          "quality"
+        ],
+        "title": "VideoModel"
+      },
+      "VideoModelList": {
+        "properties": {
+          "max_cost_usd_per_clip": {
+            "type": "string",
+            "title": "Max Cost Usd Per Clip",
+            "description": "A clip priced above this is refused, as a decimal string."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VideoModel"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_cost_usd_per_clip",
+          "items"
+        ],
+        "title": "VideoModelList"
+      },
+      "VideoQualityRead": {
+        "properties": {
+          "score": {
+            "type": "string",
+            "title": "Score",
+            "description": "Our own evaluation score, as a decimal string."
+          },
+          "eval_set": {
+            "type": "string",
+            "title": "Eval Set"
+          },
+          "measured_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Measured On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "score",
+          "eval_set",
+          "measured_on"
+        ],
+        "title": "VideoQualityRead"
+      },
+      "VideoSort": {
+        "type": "string",
+        "enum": [
+          "quality",
+          "price"
+        ],
+        "title": "VideoSort"
       },
       "WordingCreate": {
         "properties": {

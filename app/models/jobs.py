@@ -6,10 +6,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
     Index,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -27,8 +29,9 @@ from app.models.enums import ExecutionState, JobStage, enum_column
 
 # jobs.failure_message column size; writers truncate to it.
 FAILURE_MESSAGE_MAX_CHARS = 500
-# job_operator_actions column sizes; the operator script validates input against them.
+# job_operator_actions column sizes; the operator endpoints validate input against them.
 OPERATOR_MAX_CHARS = 128
+OPERATOR_SUB_MAX_CHARS = 128
 REASON_MAX_CHARS = 500
 # Outbox events that announce a change to a domain object and so belong to no job. A prefix up to
 # the first dot: "policy_bundle" alone or "policy_bundleX.y" is not one.
@@ -48,6 +51,13 @@ class OperatorAction(StrEnum):
     REPLAY = "replay"
     SETTLE_BILLED = "settle_billed"
     SETTLE_NOT_BILLED = "settle_not_billed"
+
+
+class OperatorSource(StrEnum):
+    # How an operator action was made. SCRIPT rows (the removed operator script) name a
+    # self-declared operator; API rows name the caller's Cognito user (operator_sub).
+    SCRIPT = "script"
+    API = "api"
 
 
 class SpendState(StrEnum):
@@ -90,6 +100,9 @@ class Job(Base):
             ["assets.tenant_id", "assets.id"],
             use_alter=True,
             name="fk_jobs_asset_id_assets",
+        ),
+        CheckConstraint(
+            "duration_seconds IS NULL OR duration_seconds > 0", name="duration_seconds_positive"
         ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
         # The asset's foreign key is checked on every asset delete; never a full scan.
@@ -141,6 +154,11 @@ class Job(Base):
     # this column, and any model without a template). A same-key resend reads it, so changing
     # GENERATION_PROMPT_TEMPLATES_ENABLED never changes the body of a request already priced.
     prompt_template_version: Mapped[str | None] = mapped_column(String(32))
+    # What a video job was accepted for (NRC-10), kept so a same-key resend builds the identical
+    # request. NULL on image jobs and on every job from before these columns.
+    duration_seconds: Mapped[int | None] = mapped_column(SmallInteger)
+    audio: Mapped[bool | None] = mapped_column(Boolean)
+    aspect_ratio: Mapped[str | None] = mapped_column(String(8))
     # The provider's reported cost, when its status response states one (micro-USD).
     provider_cost_actual_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
     # Set with the reservation in provider_spend and changed only by app.services.spend.
@@ -179,6 +197,13 @@ class OutboxEvent(Base):
             "event_type",
             "available_at",
             postgresql_where=text("processed_at IS NULL"),
+        ),
+        # Live leases per event type, counted by lease_outbox_event_capped() against a job
+        # class's cap (NRC-6).
+        Index(
+            "ix_outbox_events_leased",
+            "event_type",
+            postgresql_where=text("processed_at IS NULL AND leased_until IS NOT NULL"),
         ),
     )
 
@@ -270,14 +295,24 @@ class JobOperatorAction(Base):
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "job_id"], ["jobs.tenant_id", "jobs.id"]),
         Index("ix_job_operator_actions_tenant_id_job_id", "tenant_id", "job_id"),
+        # An action made through the API always names the authenticated caller.
+        CheckConstraint(
+            f"operator_source <> '{OperatorSource.API.value}' OR operator_sub IS NOT NULL",
+            name="api_action_has_sub",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
     job_id: Mapped[UUID]
     action: Mapped[OperatorAction] = mapped_column(enum_column(OperatorAction))
-    # Who acted: an operator id the script was given, not a login.
+    # Who acted. API rows: the caller's Cognito username, with its subject in operator_sub.
+    # SCRIPT rows (before the operator endpoints): an id the script was given, not a login.
     operator: Mapped[str] = mapped_column(String(OPERATOR_MAX_CHARS))
+    operator_sub: Mapped[str | None] = mapped_column(String(OPERATOR_SUB_MAX_CHARS))
+    operator_source: Mapped[OperatorSource] = mapped_column(
+        enum_column(OperatorSource), server_default=OperatorSource.SCRIPT.value
+    )
     reason: Mapped[str] = mapped_column(String(REASON_MAX_CHARS))
     job_state_before: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))
     job_state_after: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))

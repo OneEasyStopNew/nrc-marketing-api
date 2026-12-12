@@ -1,0 +1,254 @@
+name: Deploy production
+
+# Manual only: Actions > Deploy production > Run workflow, from main. Never on push. The deploy job
+# runs in the GitHub environment "production", so its required reviewers approve each run before
+# it gets AWS credentials. Same steps as the pre-production deploy: refuse while a Terraform
+# placeholder is left, run the full CI, build both images tagged with the commit, push them to the
+# nrc-prod ECR repositories, rebuild the database and Meta Secrets from nrc/prod/* and upgrade the
+# Helm release (deploy/helm-deploy.sh). Production starts empty, so there is no cutover from old
+# manifests: the script stops if it finds any.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  CHART: deploy/helm/nrc-marketing-api
+  VALUES: deploy/helm/nrc-marketing-api/values-production.yaml
+  # Known after the Terraform apply (Prabhu, 12 Dec): the RDS Proxy endpoint and the ARN of the
+  # RDS-managed admin secret, which RDS rotates. The placeholder step refuses to deploy until
+  # both are filled in.
+  DB_HOST: nrc-prod.proxy-REPLACE_AFTER_TF_APPLY_RDS_PROXY_ID.us-east-1.rds.amazonaws.com
+  ADMIN_SECRET: arn:aws:secretsmanager:us-east-1:694702802041:secret:REPLACE_AFTER_TF_APPLY_RDS_ADMIN_SECRET_NAME
+
+jobs:
+  placeholders:
+    name: No Terraform placeholders left
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      WORKER_REPOSITORY: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/media-worker
+    steps:
+      - name: Only main deploys
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Deploy production from main only (got $GITHUB_REF)" >&2
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Stdlib only, so the runner's python3 runs it without installing the app.
+      - name: Values and infra names are filled in
+        run: python3 -m scripts.check_placeholders "$VALUES" --env DB_HOST --env ADMIN_SECRET
+
+      # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
+      - name: The worker image is pushed and deployed from one repository
+        run: |
+          pinned="$(yq '.mediaWorker.image.repository' "$VALUES")"
+          if [ "$pinned" != "$WORKER_REPOSITORY" ]; then
+            echo "values-production.yaml pins the worker image to $pinned, the workflow pushes $WORKER_REPOSITORY" >&2
+            exit 1
+          fi
+
+  checks:
+    needs: [placeholders]
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Build, push and deploy
+    needs: [placeholders, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Required reviewers are set on this environment. The deploy role trusts only this
+    # repository's "production" environment.
+    environment: production
+    permissions:
+      contents: read
+      # OIDC to AWS: no long-lived keys in GitHub.
+      id-token: write
+    env:
+      AWS_REGION: us-east-1
+      AWS_ROLE_ARN: arn:aws:iam::694702802041:role/nrc-prod-gha-api-deploy
+      CLUSTER: nrc-prod
+      REPOSITORY: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/marketing-api
+      NAMESPACE: nrc-marketing
+      RELEASE: nrc-marketing-api
+      IMAGE_TAG: ${{ github.sha }}
+      # The media worker's image (docker build --target worker, with ffmpeg): its own
+      # repository, tagged with the commit like the API image.
+      WORKER_REPOSITORY: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/media-worker
+      WORKER_IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Only main deploys
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Deploy production from main only (got $GITHUB_REF)" >&2
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Again here, so a rerun of this job alone can't skip it.
+      - name: No Terraform placeholders left
+        run: python3 -m scripts.check_placeholders "$VALUES" --env DB_HOST --env ADMIN_SECRET
+
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: nrc-marketing-api-prod-${{ github.run_id }}
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - name: Build and push the images (tags = commit; ECR tags are immutable)
+        run: |
+          set -euo pipefail
+          build_push() {  # <repository> <tag> [docker build args]: unless the tag exists
+            local repository="$1" tag="$2" image="$1:$2"
+            shift 2
+            if aws ecr describe-images --repository-name "${repository#*/}" \
+                --image-ids imageTag="$tag" >/dev/null 2>&1; then
+              echo "$image already exists; deploying it as is"
+            else
+              docker build --pull "$@" -t "$image" .
+              docker push "$image"
+            fi
+          }
+          build_push "$REPOSITORY" "$IMAGE_TAG"
+          build_push "$WORKER_REPOSITORY" "$WORKER_IMAGE_TAG" --target worker
+
+      - name: Record the commit and image digests
+        run: |
+          set -euo pipefail
+          digest() {  # <repository> <tag>
+            aws ecr describe-images --repository-name "${1#*/}" --image-ids imageTag="$2" \
+              --query 'imageDetails[0].imageDigest' --output text
+          }
+          {
+            echo "### Deployed build (production)"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- API image (API, connector worker, policy worker, jobs): \`$REPOSITORY@$(digest "$REPOSITORY" "$IMAGE_TAG")\`"
+            echo "- media worker image: \`$WORKER_REPOSITORY@$(digest "$WORKER_REPOSITORY" "$WORKER_IMAGE_TAG")\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Connect to the cluster
+        run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+
+      # Plain k8s Secrets rebuilt on every deploy (no External Secrets yet). RDS rotates the admin
+      # password, so it is read fresh each time. Values never reach the log or argv.
+      - name: Build the database and Meta Secrets from Secrets Manager
+        env:
+          DB_NAME: marketing
+          APP_SECRET: nrc/prod/db-app
+          WORKER_SECRET: nrc/prod/db-worker
+          META_SECRET: nrc/prod/meta
+        run: |
+          set -euo pipefail
+          umask 077
+
+          # <secret id> <key>: one field of a JSON secret, non-empty and on one line (each value
+          # becomes one KEY=VALUE line of an env file below).
+          field() {
+            aws secretsmanager get-secret-value --secret-id "$1" \
+                --query SecretString --output text \
+              | jq -er --arg k "$2" '.[$k] | strings | select(length > 0 and (test("[\r\n]") | not))' \
+              || { echo "secret $1 has no usable '$2'" >&2; return 1; }
+          }
+          enc() { jq -rn --arg v "$1" '$v | @uri'; }
+
+          app_user="$(field "$APP_SECRET" username)"
+          app_pass="$(field "$APP_SECRET" password)"
+          worker_user="$(field "$WORKER_SECRET" username)"
+          worker_pass="$(field "$WORKER_SECRET" password)"
+          admin_user="$(field "$ADMIN_SECRET" username)"
+          admin_pass="$(field "$ADMIN_SECRET" password)"
+          for value in "$app_pass" "$worker_pass" "$admin_pass"; do
+            echo "::add-mask::$value"
+            echo "::add-mask::$(enc "$value")"
+          done
+          # The production Meta app. The app id is public; the app secret and the key that seals
+          # provider tokens at rest are not.
+          meta_app_id="$(field "$META_SECRET" app_id)"
+          meta_app_secret="$(field "$META_SECRET" app_secret)"
+          token_key="$(field "$META_SECRET" token_encryption_key)"
+          echo "::add-mask::$meta_app_secret"
+          echo "::add-mask::$token_key"
+
+          url() {  # <user> <password>
+            printf 'postgresql+asyncpg://%s:%s@%s:5432/%s?ssl=require' \
+              "$(enc "$1")" "$(enc "$2")" "$DB_HOST" "$DB_NAME"
+          }
+          libpq_url() {  # <user> <password>: the form KEDA's PostgreSQL scaler reads
+            printf 'postgresql://%s:%s@%s:5432/%s?sslmode=require' \
+              "$(enc "$1")" "$(enc "$2")" "$DB_HOST" "$DB_NAME"
+          }
+          apply_secret() {  # <name>, KEY=VALUE lines on stdin
+            local file="$RUNNER_TEMP/$1.env"
+            cat > "$file"
+            kubectl -n "$NAMESPACE" create secret generic "$1" --from-env-file="$file" \
+              --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+            rm -f "$file"
+            echo "Secret $1 updated"
+          }
+
+          apply_secret marketing-db-app <<EOF
+          DATABASE_URL=$(url "$app_user" "$app_pass")
+          EOF
+          apply_secret marketing-db-worker <<EOF
+          DATABASE_URL=$(url "$worker_user" "$worker_pass")
+          WORKER_DATABASE_URL=$(url "$worker_user" "$worker_pass")
+          KEDA_DATABASE_URL=$(libpq_url "$worker_user" "$worker_pass")
+          EOF
+          # The migration job sets these passwords on the two login roles (as SCRAM verifiers),
+          # so RDS Proxy, which logs in with the same secrets, keeps working.
+          apply_secret marketing-db-admin <<EOF
+          MIGRATION_DATABASE_URL=$(url "$admin_user" "$admin_pass")
+          APP_DB_PASSWORD=$app_pass
+          WORKER_DB_PASSWORD=$worker_pass
+          EOF
+          # Read by the API (connect flow, token sealing) and the connector worker (publishing).
+          apply_secret marketing-meta <<EOF
+          META_APP_ID=$meta_app_id
+          META_APP_SECRET=$meta_app_secret
+          TOKEN_ENCRYPTION_KEY=$token_key
+          EOF
+
+      # What is in the way of the release, read-only.
+      - name: Plan
+        run: |
+          deploy/helm-deploy.sh plan -f "$VALUES" \
+            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
+            --set mediaWorker.image.repository="$WORKER_REPOSITORY" \
+            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
+
+      # No cutover in production: there are no old manifests to hand over.
+      - name: Upgrade the release
+        env:
+          CUTOVER: refuse
+        run: |
+          deploy/helm-deploy.sh deploy -f "$VALUES" \
+            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
+            --set mediaWorker.image.repository="$WORKER_REPOSITORY" \
+            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
+
+      - name: Show what is running
+        if: always()
+        run: |
+          kubectl -n "$NAMESPACE" get deploy,pods,jobs -l app.kubernetes.io/instance="$RELEASE" || true
+          # The digest each running container actually pulled, to match the recorded ones.
+          kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/instance="$RELEASE" \
+            -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.imageID}{" "}{end}{"\n"}{end}' || true
+          helm -n "$NAMESPACE" history "$RELEASE" --max 5 || true

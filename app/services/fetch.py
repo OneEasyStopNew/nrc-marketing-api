@@ -1,8 +1,11 @@
 # SSRF-safe download of provider output URLs.
 
 import asyncio
+import hashlib
 import ipaddress
+import shutil
 import socket
+from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -11,9 +14,11 @@ import httpx
 from app.services.media import MediaRejectedError, inspect_header
 from app.services.providers.base import (
     FetchedImage,
+    FetchedVideo,
     ProviderOutputError,
     ProviderOutputHostError,
     ProviderOutputUnavailableError,
+    new_clip_path,
 )
 
 _ALLOWED_TYPES = frozenset({"image/png", "image/jpeg"})
@@ -59,7 +64,13 @@ def _is_public(address: str) -> bool:
     )
 
 
-class SafeFetcher:
+class _VettedFetcher[OutputT](ABC):
+    """The vetted download both kinds share: https, host allowlist, public pinned address, no
+    redirects, status mapping, type and size checks. A subclass says what to do with the body."""
+
+    _allowed_types: frozenset[str]
+    _wrong_type_message: str
+
     # The connection is pinned to the address that was vetted: letting httpx resolve the host
     # again would let a DNS-rebinding answer swap in a private address after the check. The
     # Host header and TLS SNI/certificate check keep using the real hostname.
@@ -78,9 +89,7 @@ class SafeFetcher:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def __call__(
-        self, url: str, *, allowed_hosts: frozenset[str], max_bytes: int
-    ) -> FetchedImage:
+    async def __call__(self, url: str, *, allowed_hosts: frozenset[str], max_bytes: int) -> OutputT:
         host = self._validate_url(url, allowed_hosts)
         try:
             return await asyncio.wait_for(self._run(url, host, max_bytes), self._timeout)
@@ -113,7 +122,7 @@ class SafeFetcher:
             raise ProviderOutputHostError(host)
         return host
 
-    async def _run(self, url: str, host: str, max_bytes: int) -> FetchedImage:
+    async def _run(self, url: str, host: str, max_bytes: int) -> OutputT:
         address = await self._resolve_public_address(host)
         return await self._download(url, host, address, max_bytes)
 
@@ -130,7 +139,7 @@ class SafeFetcher:
         bare = [address.split("%", 1)[0] for address in addresses]
         return next((a for a in bare if ipaddress.ip_address(a).version == 4), bare[0])
 
-    async def _download(self, url: str, host: str, address: str, max_bytes: int) -> FetchedImage:
+    async def _download(self, url: str, host: str, address: str, max_bytes: int) -> OutputT:
         target = httpx.URL(url)
         host_header = f"[{host}]" if ":" in host else host
         if target.port is not None:  # httpx drops the default port, so this is explicit non-443
@@ -152,8 +161,8 @@ class SafeFetcher:
             if not 200 <= status < 300:
                 raise ProviderOutputError(f"The provider output returned HTTP {status}")
             content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if content_type not in _ALLOWED_TYPES:
-                raise ProviderOutputError("The provider output is not a PNG or JPEG image")
+            if content_type not in self._allowed_types:
+                raise ProviderOutputError(self._wrong_type_message)
             declared = response.headers.get("content-length")
             # isdigit() accepts "²", which int() rejects; anything else counts as missing.
             if (
@@ -163,14 +172,35 @@ class SafeFetcher:
                 and int(declared) > max_bytes
             ):
                 raise ProviderOutputError("The provider output exceeds the size limit")
-            chunks: list[bytes] = []
-            received = 0
-            async for chunk in response.aiter_bytes():
-                received += len(chunk)
-                if received > max_bytes:
-                    raise ProviderOutputError("The provider output exceeds the size limit")
-                chunks.append(chunk)
+            return await self._receive(response, host, content_type, max_bytes)
+
+    @abstractmethod
+    async def _receive(
+        self, response: httpx.Response, host: str, content_type: str, max_bytes: int
+    ) -> OutputT:
+        """Read the body (already status, type and declared-size checked) within max_bytes."""
+
+
+class SafeFetcher(_VettedFetcher[FetchedImage]):
+    _allowed_types = _ALLOWED_TYPES
+    _wrong_type_message = "The provider output is not a PNG or JPEG image"
+
+    async def _receive(
+        self, response: httpx.Response, host: str, content_type: str, max_bytes: int
+    ) -> FetchedImage:
+        # An image is held in memory: its cap is small (MAX_GENERATED_IMAGE_BYTES).
+        chunks: list[bytes] = []
+        received = 0
+        async for chunk in response.aiter_bytes():
+            received += len(chunk)
+            if received > max_bytes:
+                raise ProviderOutputError("The provider output exceeds the size limit")
+            chunks.append(chunk)
         content = b"".join(chunks)
+        await self._check_content(content, content_type)
+        return FetchedImage(content=content, content_type=content_type, source_host=host)
+
+    async def _check_content(self, content: bytes, content_type: str) -> None:
         # Header and structure only. Full decode happens later with the real pixel cap.
         try:
             info = await asyncio.to_thread(inspect_header, content)
@@ -178,4 +208,38 @@ class SafeFetcher:
             raise ProviderOutputError("The provider output is not a valid image") from exc
         if info.mime_type != content_type:
             raise ProviderOutputError("The provider output type does not match its content")
-        return FetchedImage(content=content, content_type=content_type, source_host=host)
+
+
+class SafeVideoFetcher(_VettedFetcher[FetchedVideo]):
+    """The same vetted download for a generated clip: only MP4, streamed into a temp file while it
+    is hashed, so a clip of any allowed size takes a little memory. Its container and streams are
+    checked afterwards by inspect_video (ffprobe in a child process), not here."""
+
+    _allowed_types = frozenset({"video/mp4"})
+    _wrong_type_message = "The provider output is not an MP4 video"
+
+    async def _receive(
+        self, response: httpx.Response, host: str, content_type: str, max_bytes: int
+    ) -> FetchedVideo:
+        path = new_clip_path()
+        digest = hashlib.sha256()
+        received = 0
+        try:
+            with path.open("wb") as handle:
+                async for chunk in response.aiter_bytes():
+                    received += len(chunk)
+                    if received > max_bytes:
+                        raise ProviderOutputError("The provider output exceeds the size limit")
+                    digest.update(chunk)
+                    await asyncio.to_thread(handle.write, chunk)
+        except BaseException:
+            # Also a cancel or a timeout: a partial clip is never left behind.
+            await asyncio.to_thread(shutil.rmtree, path.parent, ignore_errors=True)
+            raise
+        return FetchedVideo(
+            path=path,
+            size_bytes=received,
+            sha256_hex=digest.hexdigest(),
+            content_type=content_type,
+            source_host=host,
+        )

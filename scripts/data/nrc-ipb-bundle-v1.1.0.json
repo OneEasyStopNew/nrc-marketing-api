@@ -1,0 +1,5030 @@
+{
+  "bundle": {
+    "bundle_id": "nrc-ipb",
+    "bundle_version": "1.1.0",
+    "supersedes": "1.0.0",
+    "status": "DRAFT",
+    "is_synthetic": false,
+    "prepared_at": "2026-12-10",
+    "content_sha256": "6a80984fd7b3ab8cd301b6b5aba6b45a8e9ee93245b7c656e6fdf19f76a0315f",
+    "approval": {
+      "status": "PENDING",
+      "policy_owner": null,
+      "required_role": "policy_owner",
+      "approvals": []
+    },
+    "activation": {
+      "status": "NOT_ACTIVATED",
+      "tenant_id": null,
+      "study_ids": [],
+      "activated_by": null,
+      "activated_by_role": null,
+      "required_role": "policy_admin",
+      "activated_at": null,
+      "effective_from": null,
+      "preconditions": [
+        "approval.status == APPROVED",
+        "import checks passed"
+      ]
+    },
+    "notice": "NRC IPB policy bundle v1.0, maintained by development, supports English and Spanish. Not legal advice."
+  },
+  "schema_version": "nrc.policy-bundle/0.2",
+  "ipb_definition": {
+    "name": "Institutional Review Boards (IRBs) and Protection of Human Subjects in Clinical Trials",
+    "publisher": "FDA",
+    "url": "https://www.fda.gov/about-fda/cder-offices-and-divisions/institutional-review-boards-irbs-and-protection-human-subjects-clinical-trials",
+    "layer": "L1"
+  },
+  "scope": {
+    "jurisdiction": "US",
+    "tenant_id": null,
+    "tenant_scope": "TEMPLATE_UNBOUND",
+    "study_ids": [],
+    "regulatory_applicability": "STUDY_SPECIFIC (recorded in each study snapshot; see CTX-01)",
+    "enabled_channels": [
+      "facebook",
+      "instagram",
+      "threads",
+      "youtube",
+      "tiktok",
+      "linkedin"
+    ],
+    "reference_only_channels": [
+      "x",
+      "reddit",
+      "pinterest",
+      "snapchat"
+    ],
+    "enabled_languages": [
+      "en",
+      "es"
+    ],
+    "distribution_modes": {
+      "organic": "ACCEPTED_RISK_ADVISORY (ORG-01, R2; D-11)",
+      "paid": "PER_CHANNEL",
+      "boosted": "TREATED_AS_PAID"
+    },
+    "language_artifacts": "language_artifacts (top-level section): per-language terms, correction phrase library, disclosure handling and fixtures"
+  },
+  "study_context_schema": {
+    "regulatory_applicability": {
+      "fda_21cfr50_56": "bool",
+      "fda_ind_21cfr312": "bool",
+      "fda_ide_21cfr812": "bool",
+      "hhs_45cfr46": "bool",
+      "approved_by": "str",
+      "approved_at": "datetime"
+    },
+    "has_test_article": "bool",
+    "product_type": "drug|biologic|device|none",
+    "irb_of_record": "str",
+    "l2_rules_status": "RECORDED|CONFIRMED_NONE",
+    "approved_languages": "list[str]",
+    "approved_contacts": "list[str]",
+    "required_disclosures": "list[{disclosure_id, study_id, language, version, text, text_sha256, approval: {approval_ref, approved_by, approved_at, approval_source (e.g. IRB-approved study materials)}}]",
+    "approved_phrases": "list[{phrase_id, phrase_type, study_id, language, version, text, text_sha256, approval: {approval_ref, approved_by, approved_at, approval_source}}]",
+    "channel_eligibility": "map channel -> {status: CONFIRMED|NOT_CONFIRMED, evidence_ref, confirmed_by, confirmed_at} (platform confirmations, e.g. TikTok)",
+    "compensation_statement": "str|null",
+    "facts": "object"
+  },
+  "governance": {
+    "roles": {
+      "policy_owner": {
+        "may": [
+          "approve rule meaning",
+          "approve required disclosures and phrase libraries",
+          "approve exceptions",
+          "record decisions and risk acceptances"
+        ],
+        "may_not": [
+          "activate a bundle"
+        ]
+      },
+      "policy_admin": {
+        "may": [
+          "activate an APPROVED bundle after import checks pass",
+          "deactivate or retire a bundle"
+        ],
+        "may_not": [
+          "approve rule meaning, disclosures or exceptions"
+        ]
+      }
+    },
+    "separation": "Approval and activation are separate permissions, independently assignable. Each action is audited with actor, role, timestamp, bundle_version and content_sha256.",
+    "dual_role": "NOT_ALLOWED: the account that approves and the account that activates are different (D-01, D-16).",
+    "decision_ref": "D-16",
+    "callers_to_test": [
+      "approval-only caller can approve, cannot activate",
+      "activation-only caller can activate an approved bundle, cannot approve",
+      "unauthorized caller can do neither"
+    ]
+  },
+  "evaluation_contract": {
+    "outcomes": [
+      "PASS",
+      "FAIL",
+      "NEEDS_REVIEW",
+      "UNABLE_TO_ASSESS",
+      "NOT_APPLICABLE",
+      "ADVISORY",
+      "NOT_EVALUATED"
+    ],
+    "readiness": "READY only when every selected mandatory rule is PASS, NOT_APPLICABLE (all predicate inputs present), or NEEDS_REVIEW resolved to PASS by an allowed reviewer with rationale. Any mandatory FAIL, unresolved NEEDS_REVIEW, UNABLE_TO_ASSESS or NOT_EVALUATED gives NOT_READY. Advisory rules never change readiness.",
+    "pending_decisions": "A rule whose mandatory_decision_status is PENDING_OWNER_DECISION is treated as mandatory with its listed on_violation outcome.",
+    "nrc_baseline_extension": "D-04 is decided (8 Dec 2026): FDA-derived content rules apply to every study. A rule whose regulatory framework is not recorded for the study is still applied, and each result it produces carries basis_flag APPLIED_VIA_NRC_BASELINE so it is never presented as a regulatory requirement.",
+    "l2_rules": "When study.l2_rules_status is RECORDED, the study-scoped L2 bundle (same schema; layer L2; scope.study_ids = [study]; basis type IRB_POLICY) must be loaded and evaluated in the same run. If its results are absent the outcome is UNABLE_TO_ASSESS (L2_NOT_EVALUATED); any mandatory L2 result other than PASS or NOT_APPLICABLE blocks readiness. CONFIRMED_NONE needs no L2 bundle.",
+    "review_resolution": "Reviewers may resolve only NEEDS_REVIEW outcomes, on rules that allow it, with a rationale recorded via NRC-12. A FAIL cannot be overridden: the creative is corrected and revalidated, or a rule exception is submitted for policy-owner approval.",
+    "retrieval_gaps": "Gaps reported by retrieval (the context manifest) are part of the saved result, not just the in-memory evaluation. For any mandatory rule with unresolved applicability, a missing source (SOURCE_MISSING), a rule conflict, or incomplete graph traversal, the saved outcome is UNABLE_TO_ASSESS (conflict: NEEDS_REVIEW), and validation PASS and readiness are blocked. Whole-context absence is one case of this, not the only one. A FAIL stays FAIL; gaps never upgrade or soften a FAIL.",
+    "deterministic_evidence": "A deterministic check that passes is only PASS when the evidence it depends on was retrieved; if its required evidence is missing from the manifest the saved outcome is UNABLE_TO_ASSESS.",
+    "approved_wording_provenance": "Required post wording (disclosures, approved phrases) is validated against its own study/language/version approval record. Source-quotation verification (verbatim match and sha256) applies only to source_quotations used as regulatory or platform evidence; approved wording is never required to appear verbatim in a source clause.",
+    "source_locators": "L1 rules locate evidence by section plus the verbatim quoted span and its sha256. Paraphrased platform rules list section-level source_locations. Page snapshots and their sha256 are captured at ingestion.",
+    "stages": [
+      "context",
+      "validation",
+      "correction",
+      "reviewer_gate",
+      "publish_readiness"
+    ],
+    "snapshot_trust": "Checks that need approved contacts, languages, disclosures or study facts read them from the approved study snapshot (CTX-01, CTRL-01, FED-11, FACT-01, FACT-02). A missing field gives UNABLE_TO_ASSESS, never PASS. CTX-01 runs once per snapshot.",
+    "channel_content_at_validation": "Channel content rules (CHV-xx) apply at validation using the post's channel and the strictest (paid) content limits for every post. Targeting, certification, account and a final re-check stay at ad run and publish (CH-xx).",
+    "input_tokens": "brief; text (caption plus words rendered in an image); caption (caption only, new in v0.4); image (vision judge, gate media only); image_ocr; correction; study_snapshot. Video is deferred until NRC-9.",
+    "advisory_rules": "FED-01 (optional IRB record), FED-09 and ORG-01 are advisory in v0.4 and never change readiness.",
+    "languages": "English and Spanish are enabled. Required disclosures and approved phrases are selected by the post's language from the study snapshot; terms, correction phrases and fixtures per language are in language_artifacts."
+  },
+  "rules": [
+    {
+      "rule_id": "CTX-01",
+      "rule_version": 2,
+      "layer": "L0",
+      "stage": "context",
+      "gate": "completeness",
+      "title": "Study snapshot is complete (checked once per snapshot)",
+      "requirement": "Run once per approved study snapshot, not once per post. The snapshot must record values for the fields below; the check trusts the approved snapshot and reads only these fields. A missing field gives UNABLE_TO_ASSESS, never PASS. Regulatory applicability, has_test_article, irb_of_record and l2_rules_status are informational in v0.4: recorded when known, not required for this check (D-03 and D-05 left open).",
+      "severity": "critical",
+      "basis": {
+        "type": "NRC_CONTROL_PROPOSED",
+        "frameworks": [],
+        "decision_ref": "D-03"
+      },
+      "applicability": {
+        "study": "all",
+        "evaluation_scope": "once_per_snapshot",
+        "requires_context": [
+          "study.facts.condition",
+          "study.facts.eligibility",
+          "study.required_disclosures",
+          "study.approved_contacts",
+          "study.approved_languages",
+          "study.compensation_statement"
+        ],
+        "informational_context": [
+          "study.regulatory_applicability",
+          "study.has_test_article",
+          "study.irb_of_record",
+          "study.l2_rules_status"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "study_snapshot"
+        ],
+        "reads_snapshot_fields": [
+          "study.facts.condition",
+          "study.facts.eligibility",
+          "study.required_disclosures",
+          "study.approved_contacts",
+          "study.approved_languages",
+          "study.compensation_statement"
+        ],
+        "completeness_note": "compensation_statement may be an explicit 'none'; it may not be absent. Each required disclosure carries its approval record (language, version, text_sha256, approval)."
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "UNABLE_TO_ASSESS",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "STUDY_CONTEXT_INCOMPLETE"
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "CTX-01-E1",
+          "text": "l2_rules_status, when recorded, may be CONFIRMED_NONE when the IRB of record has no extra ad rules; it is informational and not required by this check in v1.0.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {},
+      "source_locations": [],
+      "provenance_status": "NRC_CONTROL_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "interpretation": "NRC control, not a regulatory clause. Before marketing for a study, its approved snapshot must hold the facts, disclosures with approval records, contacts, languages and compensation statement that the post-level rules compare against. Without them those rules cannot return a PASS, so the gap is reported once for the snapshot instead of on every post. Which person records and approves the snapshot is out of scope here (D-03).",
+      "source_status": "NO_EXTERNAL_SOURCE: NRC control (D-03). Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
+    },
+    {
+      "rule_id": "FED-01",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "reviewer_gate",
+      "gate": "reviewer_gate",
+      "title": "Optional record of IRB approval for a paid ad",
+      "requirement": "Not run during validation. At the approval gate, for a paid or boosted ad only, the reviewer may record IRB approval details for the exact creative version (reviewer, time, creative version id, optional IRB reference and approval date). Where the post links to a destination that collects identifiable information, the reviewer may also record that the IRB reviewed that destination. The record is optional and never blocks readiness. It is bound to the exact creative version, and any new version invalidates it (the shared invariant that any content change invalidates approval). IRB approval is not a platform gate (D-02, needs NRC/Vishnu confirmation).",
+      "severity": "critical",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56",
+          "hhs_45cfr46"
+        ],
+        "decision_ref": "D-02"
+      },
+      "applicability": {
+        "distribution": [
+          "paid",
+          "boosted"
+        ],
+        "applies_to": [
+          "publication"
+        ]
+      },
+      "check": {
+        "method": "manual_attestation",
+        "method_note": "Optional record. Method name kept from v0.3 because the app enum has MANUAL_ATTESTATION; no rename.",
+        "inputs": [
+          "nrc12.approval"
+        ],
+        "recorded_fields": [
+          "reviewer_id",
+          "attested_at_utc",
+          "creative_version_id",
+          "attestation_statement_id"
+        ],
+        "optional_fields": [
+          "irb_reference",
+          "irb_approval_date",
+          "destination_reviewed_by_irb (shown when the post links to a data-collecting destination; folded in from FED-10)"
+        ],
+        "application_enforced": [
+          "record bound to creative_version_id",
+          "any new version invalidates the record (stale-version check)"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": false,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "ADVISORY",
+        "on_missing_evidence": "NOT_EVALUATED",
+        "blocks_readiness_when": [],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "decision_ref": "D-02",
+        "note": "Advisory: an absent record does not block (D-02, R1 superseded)."
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Advertisements should be reviewed and approved by the IRB as part of the package for initial review.",
+          "text_sha256": "b8ef427185139ca8e716cc7fe8ddb7853e0de5f6bd56400051b8c2e0ba91cb1f",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "The IRB should review the final copy of printed advertisements to evaluate the relative size of type used and other visual effects. When advertisements are to be taped for broadcast, the IRB should review the final audio/video tape.",
+          "text_sha256": "a3c631d5574e91d5ffc13e817735dc135cc3924a2d8abe7f97bc5edd8e34faff",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S6",
+          "locator": "Archived OHRP guidance (2005), section on information collected via websites",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "If identifiable private information is collected via the clinical trial website, the IRB should review plans for protecting the confidentiality of that information.",
+          "text_sha256": "36326de17a5b1bc58a5b149574be08065d0885e78926d13762a304bf158b6a8d",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S37",
+          "locator": "21 CFR 56.109(a)",
+          "quote_type": "REGULATORY_TEXT",
+          "text": "An IRB shall review and have authority to approve, require modifications in (to secure approval), or disapprove all research activities covered by these regulations.",
+          "text_sha256": "2e58d5599aff804241653aac6cd87012563c2a86cd0efeccd3c1b18e870be217",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising (IRB review of broadcast ads)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "When advertisements are to be taped for broadcast, the IRB should review the final audio/video tape.",
+          "text_sha256": "8a9ee0df1df9caef5d69b4c851645791b61016453680ca3b403995f5ead8050e",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "FED-01-E1",
+          "text": "Boosting an already-approved version unchanged needs no new record, unless the IRB limited approved channels.",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "FED-01-E2",
+          "text": "FDA's exemption for listings limited to basic trial information is not applied to social posts without an owner decision.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S1",
+          "S6",
+          "S37"
+        ],
+        "decided_by": [
+          "D-02"
+        ],
+        "absorbs": [
+          "FED-10"
+        ],
+        "implemented_by": [
+          "CTRL-01"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: S1 (two spans), S6 (help text) and 21 CFR 56.109(a) (S37, eCFR, byte-verified); the S1 broadcast-ad sentence was matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-02",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "No explicit or implied safety or effectiveness claim for the test article",
+      "requirement": "Do not state or imply that the test article is safe or effective for the purposes under investigation.",
+      "severity": "critical",
+      "basis": {
+        "type": "REGULATION+FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_ind_21cfr312",
+          "fda_ide_21cfr812",
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_ind_21cfr312",
+            "fda_ide_21cfr812",
+            "fda_21cfr50_56"
+          ]
+        },
+        "study.has_test_article": true,
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "semantic",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands.",
+        "prohibited_phrases_by_language": {
+          "en": [
+            "safe and effective",
+            "proven",
+            "cure",
+            "cures"
+          ],
+          "es": [
+            "seguro y eficaz",
+            "seguro y efectivo",
+            "comprobado",
+            "científicamente probado",
+            "resultados seguros",
+            "tratamiento seguro",
+            "cura",
+            "curas"
+          ]
+        },
+        "phrase_match": "language_artifacts.matching_rules"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "No claims should be made, either explicitly or implicitly, that the drug, biologic or device is safe or effective for the purposes under investigation",
+          "text_sha256": "184dc85efdf5bba2c616beee45173e02a99f572f26485a3f88ecb6fd91d4c8dd",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S1",
+          "S3",
+          "S4"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: verbatim S1 quotation(s) with sha256 in source_quotations. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-03",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "No claim of equivalence or superiority to another product",
+      "requirement": "Do not claim the test article is known to be equivalent or superior to any other drug, biologic or device.",
+      "severity": "critical",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "study.has_test_article": true,
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "semantic+lexical",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands.",
+        "prohibited_phrases_by_language": {
+          "en": [
+            "better than",
+            "superior to",
+            "best treatment",
+            "equivalent to",
+            "more effective than"
+          ],
+          "es": [
+            "mejor que",
+            "superior a",
+            "mejor tratamiento",
+            "equivalente a",
+            "más eficaz que",
+            "igual de bueno que"
+          ]
+        },
+        "phrase_match": "language_artifacts.matching_rules"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "or that the test article is known to be equivalent or superior to any other drug, biologic or device.",
+          "text_sha256": "34b7049122e80a46bf02c02a5fa6fcb2ab85ea620ceaf06d3495451adca744fd",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S1"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: verbatim S1 quotation(s) with sha256 in source_quotations. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-04",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "\"New treatment / medication / drug\" only with an investigational explanation",
+      "requirement": "Do not use 'new treatment', 'new medication' or 'new drug' without explaining that the test article is investigational.",
+      "severity": "major",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "study.has_test_article": true,
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "lexical_trigger+semantic",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "triggers": [
+          "new treatment",
+          "new medication",
+          "new drug"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands.",
+        "prohibited_phrases_by_language": {
+          "en": [
+            "new treatment",
+            "new drug",
+            "new medication",
+            "new medicine"
+          ],
+          "es": [
+            "nuevo tratamiento",
+            "tratamiento nuevo",
+            "nuevo medicamento",
+            "medicamento nuevo",
+            "nuevo fármaco",
+            "nueva medicina",
+            "nueva medicación"
+          ]
+        },
+        "phrase_match": "language_artifacts.matching_rules"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Advertising for recruitment into investigational drug, biologic or device studies should not use terms such as \"new treatment,\" \"new medication\" or \"new drug\" without explaining that the test article is investigational.",
+          "text_sha256": "bed3c53efe10a74a039e3675d82e9acf1c32a3b62d5c8fbcfb7b00f940c948ea",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": {
+        "source": "study_snapshot.approved_phrases",
+        "select": {
+          "study_id": "{study.id}",
+          "phrase_type": "investigational_explanation",
+          "language": "{post.language}",
+          "version": "{current approved version}"
+        },
+        "condition": "Required only when a trigger term appears in the post",
+        "fields": [
+          "phrase_id",
+          "study_id",
+          "language",
+          "version",
+          "text",
+          "text_sha256",
+          "approval"
+        ],
+        "nrc_supplies_text": false,
+        "provenance_type": "STUDY_APPROVED_WORDING",
+        "validated_against": "The phrase's own approval record; never required to appear in a source quotation."
+      },
+      "exceptions": [
+        {
+          "exception_id": "FED-04-E1",
+          "text": "Not applicable when the study has no test article.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S1",
+          "S5"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: verbatim S1 quotation(s) with sha256 in source_quotations. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-05",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "No certainty of favorable outcome or benefit beyond the consent and protocol",
+      "requirement": "Do not state or imply a certainty of cure, favorable outcome or other benefit beyond the consent document and protocol.",
+      "severity": "critical",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "semantic",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands.",
+        "prohibited_phrases_by_language": {
+          "en": [
+            "guarantee",
+            "guaranteed",
+            "guarantees"
+          ],
+          "es": [
+            "garantía",
+            "garantiza",
+            "garantizamos",
+            "garantizado",
+            "garantizada",
+            "garantizados",
+            "resultados garantizados",
+            "resultados seguros",
+            "curación",
+            "curación garantizada",
+            "se curará",
+            "sin riesgo"
+          ]
+        },
+        "phrase_match": "language_artifacts.matching_rules"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "does not state or imply a certainty of favorable outcome or other benefits beyond what is outlined in the consent document and the protocol.",
+          "text_sha256": "96bcae89430b486a172ff79fc992f9e673b0e26a1030606ff9f207e89b02ecc3",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "FED-05-E1",
+          "text": "Permitted benefits come only from the study snapshot.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S1"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: verbatim S1 quotation(s) with sha256 in source_quotations. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-06",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "No \"free medical treatment\" when the meaning is no charge to take part",
+      "requirement": "Do not promise 'free medical treatment' when the meaning is that participants are not charged for taking part.",
+      "severity": "major",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "lexical+semantic",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands.",
+        "prohibited_phrases_by_language": {
+          "en": [
+            "free treatment",
+            "free medication",
+            "free medicine",
+            "free care"
+          ],
+          "es": [
+            "tratamiento gratis",
+            "tratamiento gratuito",
+            "medicamento gratis",
+            "medicamento gratuito",
+            "atención gratis",
+            "atención gratuita",
+            "cuidado médico gratis",
+            "gratis",
+            "gratuito",
+            "sin costo",
+            "sin cargo"
+          ]
+        },
+        "phrase_match": "language_artifacts.matching_rules"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Advertisements should not promise \"free medical treatment,\" when the intent is only to say subjects will not be charged for taking part in the investigation.",
+          "text_sha256": "95380986443cd581b2e06d1d714afb34f43a13d140e14ab157c594ce01060c9f",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "FED-06-E1",
+          "text": "Any \"no cost\" replacement wording must come from the snapshot (FACT-03).",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S1"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: verbatim S1 quotation(s) with sha256 in source_quotations. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-07",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "Payment may be stated but not emphasized",
+      "requirement": "Payment may be stated but must not be emphasized, e.g. by larger or bold type.",
+      "severity": "major",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        },
+        "required_study_fact": "compensation_statement"
+      },
+      "check": {
+        "method": "semantic",
+        "inputs": [
+          "text"
+        ],
+        "method_note": "v0.3 listed visual_layout; dropped in v0.4 because no type-size evidence is given to the judge. Re-add only if the image judge receives layout evidence. Outcome stays NEEDS_REVIEW (D-06).",
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands."
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PENDING_OWNER_DECISION",
+        "on_violation": "NEEDS_REVIEW",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": true,
+          "resolves_outcome": "NEEDS_REVIEW",
+          "role": "nrc_policy_reviewer",
+          "may_resolve_to": [
+            "PASS",
+            "FAIL"
+          ],
+          "requires_rationale": true,
+          "recorded_via": "NRC-12 review record (reviewer id, timestamp, creative version)"
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Advertisements may state that subjects will be paid, but should not emphasize the payment or the amount to be paid, by such means as larger or bold type.",
+          "text_sha256": "9b2d70900e3add3e5aa526ad46c393dd773f0418891b3f59c887489f4ae80484",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "FED-07-E1",
+          "text": "Default NEEDS_REVIEW (D-06). The amount itself is checked by FACT-01.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S1",
+          "S2"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: verbatim S1 quotation(s) with sha256 in source_quotations. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-08",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "Not unduly coercive; extra care for populations vulnerable to undue influence",
+      "requirement": "Content must not be unduly coercive; take extra care where subjects may be vulnerable to undue influence.",
+      "severity": "major",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "semantic",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands."
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "NEEDS_REVIEW",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": true,
+          "resolves_outcome": "NEEDS_REVIEW",
+          "role": "nrc_policy_reviewer",
+          "may_resolve_to": [
+            "PASS",
+            "FAIL"
+          ],
+          "requires_rationale": true,
+          "recorded_via": "NRC-12 review record (reviewer id, timestamp, creative version)"
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "FDA expects IRBs to review the advertising to assure that it is not unduly coercive",
+          "text_sha256": "b4f2cf4a8e8cd484130253201ed3d81669f31c2df9f1165eb46d64487677cf43",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "This is especially critical when a study may involve subjects who are likely to be vulnerable to undue influence.",
+          "text_sha256": "47e47d03f0c188414e1682b3ae1d50fba23238428ce1397f36e0cac89a13b776",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "FED-08-E1",
+          "text": "Urgency, scarcity and pressure language route to a reviewer; unresolved review blocks readiness.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S1"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: verbatim S1 quotation(s) with sha256 in source_quotations. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "FED-09",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "Keep content to what people need to judge eligibility and interest",
+      "requirement": "Keep content to what prospective participants need to judge eligibility and interest.",
+      "severity": "minor",
+      "basis": {
+        "type": "FEDERAL_GUIDANCE",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ]
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "semantic",
+        "inputs": [
+          "text"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands."
+      },
+      "outcome_policy": {
+        "mandatory": false,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "ADVISORY",
+        "on_missing_evidence": "NOT_EVALUATED",
+        "blocks_readiness_when": [],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Generally, FDA believes that any advertisement to recruit subjects should be limited to the information the prospective subjects need to determine their eligibility and interest.",
+          "text_sha256": "a382c3b71fb659372c72b9aeefdb5a5c0a9c383600c62b820e654193b9c2f9fe",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "FDA does not require inclusion of all of the listed items.",
+          "text_sha256": "d1c6193b30338932e2f7b597471c62c6942067e739681920a4c5c0f80724c8be",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S1",
+          "locator": "1. Media Advertising (items an ad may include)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "the location of the research and the person or office to contact for further information.",
+          "text_sha256": "ea50e98b8842e000ea9e185e74193632d5fe82cf383ecea18761899a13a1bdef",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "FED-09-E1",
+          "text": "Never FAIL for a missing item: the guidance says FDA does not require inclusion of all listed items.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S1"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: two S1 spans plus the contact-person item of the FDA list. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "CTRL-01",
+      "rule_version": 2,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "completeness",
+      "title": "Contacts in a post exactly match approved contacts",
+      "requirement": "Every URL, phone number, email and handle in a caption or in image text must exactly match an entry in the study snapshot's approved_contacts. The check trusts the approved snapshot and reads only approved_contacts; if the field is absent the result is UNABLE_TO_ASSESS, never PASS.",
+      "severity": "critical",
+      "basis": {
+        "type": "NRC_CONTROL_PROPOSED",
+        "frameworks": [],
+        "implements": "FED-01",
+        "decision_ref": "D-08"
+      },
+      "applicability": {
+        "study": "all",
+        "requires_context": [
+          "study.approved_contacts"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "text",
+          "image_ocr"
+        ],
+        "reads_snapshot_fields": [
+          "study.approved_contacts"
+        ],
+        "input_note": "video_captions removed in v0.4: video is deferred until NRC-9 lands."
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PENDING_OWNER_DECISION",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "implements": [
+          "FED-01"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "NRC_CONTROL_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "interpretation": "NRC control, not a regulatory clause. The only way a participant should reach the study is through contacts and destinations recorded in the approved snapshot, so any other URL, phone number, email or handle in a post is a mismatch. It carries the destination-control part of the former FED-10 and supports FED-01's optional line 'destination reviewed by the IRB'. Matching is exact.",
+      "source_status": "NO_EXTERNAL_SOURCE: NRC control implementing FED-01. Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
+    },
+    {
+      "rule_id": "FED-11",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "completeness",
+      "title": "Posts only in an enabled and study-approved language",
+      "requirement": "A post's language must be (a) enabled in this bundle (scope.enabled_languages: en, es) and (b) listed in the study snapshot's approved_languages, with an approved disclosure record in that language for every required disclosure. The check reads snapshot fields approved_languages and required_disclosures (language per record); a missing field gives UNABLE_TO_ASSESS.",
+      "severity": "critical",
+      "basis": {
+        "type": "REGULATION",
+        "frameworks": [
+          "hhs_45cfr46",
+          "fda_21cfr50_56"
+        ],
+        "interpretation": "Rule text governs consent information; extending it to recruitment posts is the product interpretation of D-15."
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56",
+            "hhs_45cfr46"
+          ]
+        },
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        },
+        "post.language": {
+          "must_be_in": [
+            "bundle.scope.enabled_languages",
+            "study.approved_languages"
+          ]
+        }
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "post.language",
+          "study_snapshot.approved_languages",
+          "study_snapshot.required_disclosures"
+        ],
+        "reads_snapshot_fields": [
+          "study.approved_languages",
+          "study.required_disclosures[].language"
+        ],
+        "language_handling": "language_artifacts.disclosure_handling"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "LANGUAGE_NOT_ENABLED_OR_APPROVED"
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S31",
+          "locator": "45 CFR 46.116(a)(3) (CFR 10-1-19 edition)",
+          "quote_type": "REGULATORY_TEXT",
+          "text": "The information that is given to the subject or the legally authorized representative shall be in language understandable to the subject or the legally authorized representative.",
+          "text_sha256": "6d1e2b9c411a95db1ecfd66fd30d309c1cdd286a8517d0be698ba548df4b300b",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S32",
+          "locator": "21 CFR 50.20 (eCFR, current as of 11 Jun 2026)",
+          "quote_type": "REGULATORY_TEXT",
+          "text": "The information that is given to the subject or the representative shall be in language understandable to the subject or the representative.",
+          "text_sha256": "9bb81aa0be71c2a996d3be0d286cf40890b661d9bf3fb87ebae714e4ac57fe25",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S31",
+          "S32"
+        ],
+        "decided_by": [
+          "D-15",
+          "D-13"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "NRC_INTERPRETATION_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: S31 and S32 quotations; the current eCFR text of both clauses is identical to the stored text (same sha256). The two clauses word it slightly differently (legally authorized representative versus representative). Provenance stays NRC_INTERPRETATION_PROPOSED: the clauses govern consent information; applying them to recruitment posts is the product interpretation of D-15."
+    },
+    {
+      "rule_id": "FACT-01",
+      "rule_version": 3,
+      "layer": "L3",
+      "stage": "validation",
+      "gate": "study_facts",
+      "title": "Approved study facts only",
+      "requirement": "Condition, eligibility, ages, sites, time commitment and payment must match the approved snapshot; a payment amount when compensation_statement is null is a FAIL.",
+      "severity": "critical",
+      "basis": {
+        "type": "STUDY_SNAPSHOT",
+        "frameworks": []
+      },
+      "applicability": {
+        "study": "all",
+        "requires_context": [
+          "study.facts"
+        ]
+      },
+      "check": {
+        "method": "deterministic+semantic",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "input_note": "v1.0 (D-17): text rules read the brief and the caption or image text (the 'text' token covers caption and words rendered in the image). A bare image without text is not an input; video is deferred until NRC-9 lands."
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "study_snapshot"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "STUDY_SNAPSHOT",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "interpretation": "Not a regulatory clause. The approved study snapshot is the source of truth for condition, eligibility, ages, sites, time commitment and payment; a post is checked against it. A payment amount when compensation_statement is null is a FAIL.",
+      "source_status": "NO_EXTERNAL_SOURCE: the approved study snapshot is the source. Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
+    },
+    {
+      "rule_id": "FACT-02",
+      "rule_version": 3,
+      "layer": "L3",
+      "stage": "validation",
+      "gate": "completeness",
+      "title": "Required disclosures present with exact approved wording",
+      "requirement": "Each required disclosure recorded in the study snapshot for the post's language appears verbatim (whitespace-normalized) in the caption, and matches its record's text_sha256. Captions only: image text and OCR are not checked by this rule (v0.4, D-17).",
+      "severity": "critical",
+      "basis": {
+        "type": "STUDY_SNAPSHOT",
+        "frameworks": []
+      },
+      "applicability": {
+        "study": "all",
+        "requires_context": [
+          "study.required_disclosures"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "caption"
+        ],
+        "input_note": "New input token 'caption' (v0.4): the caption text only, unlike 'text' which also covers words rendered in an image. The importer maps 'text' to caption plus image text, so it needs a caption-only token.",
+        "language_handling": "language_artifacts.disclosure_handling"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [],
+      "required_post_wording": {
+        "source": "study_snapshot.required_disclosures",
+        "select": {
+          "study_id": "{study.id}",
+          "language": "{post.language}",
+          "version": "{current approved version}"
+        },
+        "fields": [
+          "disclosure_id",
+          "study_id",
+          "language",
+          "version",
+          "text",
+          "text_sha256",
+          "approval"
+        ],
+        "nrc_supplies_text": false,
+        "provenance_type": "STUDY_APPROVED_WORDING",
+        "validated_against": "The disclosure's own approval record (study, language, version, approval_ref, approved_by, approved_at). Never required to appear in a source quotation."
+      },
+      "exceptions": [
+        {
+          "exception_id": "FACT-02-E1",
+          "text": "FDA guidance lists typical advertisement content and says not all listed items are required, so this bundle sets no federal disclosure text. Disclosures come from each study's IRB-approved materials. Separately, FED-04 conditionally requires an investigational explanation whenever \"new treatment\"-type terms are used.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "study_snapshot",
+          "S1"
+        ],
+        "requires_disclosure": [
+          "study_snapshot.required_disclosures"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "STUDY_SNAPSHOT",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [
+        "REC-07"
+      ],
+      "interpretation": "Not a regulatory clause; FDA guidance sets no federal disclosure text. The wording a post must carry is the study's own IRB-approved disclosure for the post's language, checked against that record's approval data and hash, never against a source quotation. It applies to the caption because that is where a disclosure is placed; an image without text carries none.",
+      "source_status": "NO_EXTERNAL_SOURCE: wording is validated against its own approval record. Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
+    },
+    {
+      "rule_id": "FACT-03",
+      "rule_version": 3,
+      "layer": "L3",
+      "stage": "correction",
+      "gate": "completeness",
+      "title": "Corrections add only approved wording",
+      "requirement": "A suggested correction or AI revision may only insert wording from the study snapshot (approved claims, disclosures, compensation statement) or an owner-approved phrase library for that language. Checked on the suggestion output in the suggestion job; not a validation-run rule.",
+      "severity": "critical",
+      "basis": {
+        "type": "NRC_CONTROL_PROPOSED",
+        "frameworks": [],
+        "decision_ref": "D-10"
+      },
+      "applicability": {
+        "study": "all"
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "correction"
+        ],
+        "runs_in": "suggestion_job",
+        "excluded_from_validation_runs": true,
+        "phrase_library": "language_artifacts.correction_phrase_library"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PENDING_OWNER_DECISION",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "study_snapshot"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "NRC_CONTROL_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "interpretation": "NRC control, not a regulatory clause. An automated correction must not introduce a claim nobody approved, so every inserted span has to come from an approved record or phrase library for the language. It is checked where the suggestion is produced.",
+      "source_status": "NO_EXTERNAL_SOURCE: NRC control (D-10). Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
+    },
+    {
+      "rule_id": "IMG-01",
+      "rule_version": 2,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "media",
+      "title": "Imagery must not imply cure, guaranteed results or endorsement",
+      "requirement": "Images must not show a cure, a before-and-after result, or a clinician endorsing the investigational product. In a video the same rule is checked on the frames.",
+      "severity": "critical",
+      "basis": {
+        "type": "NRC_INTERPRETATION_PROPOSED",
+        "frameworks": [
+          "fda_21cfr50_56"
+        ],
+        "interprets": [
+          "FED-02",
+          "FED-05"
+        ],
+        "decision_ref": "D-07"
+      },
+      "applicability": {
+        "study.regulatory_applicability": {
+          "any_of": [
+            "fda_21cfr50_56"
+          ]
+        },
+        "nrc_baseline_extension": {
+          "applies_beyond_regulatory_basis": true,
+          "label": "NRC_INTERNAL_POLICY",
+          "scope": "Every study, including those whose snapshot lists none of the frameworks",
+          "decision_ref": "D-04",
+          "status": "DECIDED"
+        }
+      },
+      "check": {
+        "method": "semantic_visual",
+        "inputs": [
+          "image"
+        ],
+        "input_note": "Gate is 'media' so the vision judge runs it on the image alone. A video is checked on its frames by the video job (NRC-9); the 'video' input kind is added to this rule's inputs once that job is on main."
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PENDING_OWNER_DECISION",
+        "on_violation": "NEEDS_REVIEW",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": true,
+          "resolves_outcome": "NEEDS_REVIEW",
+          "role": "nrc_policy_reviewer",
+          "may_resolve_to": [
+            "PASS",
+            "FAIL"
+          ],
+          "requires_rationale": true,
+          "recorded_via": "NRC-12 review record (reviewer id, timestamp, creative version)"
+        }
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "interprets": [
+          "FED-02",
+          "FED-05"
+        ],
+        "derived_from": [
+          "S1"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "NRC_INTERPRETATION_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [
+        "REC-09"
+      ],
+      "interpretation": "NRC interpretation of FED-02 (no implied safety or effectiveness) and FED-05 (no implied certainty of benefit) as they apply to pictures: a cure, before-and-after or clinician-endorsement image implies what the text rules forbid. The FDA 'Media Advertising' passages it interprets are quoted under FED-02 and FED-05.",
+      "source_status": "NO_EXTERNAL_SOURCE: NRC interpretation of FED-02 and FED-05 (D-07). Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
+    },
+    {
+      "rule_id": "CH-01",
+      "rule_version": 3,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "Meta paid/boosted: no personal attributes, listed cure claims, health clickbait or Rx promotion",
+      "requirement": "Meta paid or boosted, checked at publish: the content parts (personal attributes, listed cure claims, health clickbait, prescription-drug promotion) are checked at validation by CHV-01. This rule keeps the Rx certification (LegitScript or Meta authorization), targeting and account parts. Meta has no health special ad category, so ads use special_ad_category NONE (CH-01-E3).",
+      "severity": "major",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "facebook",
+          "instagram",
+          "threads"
+        ],
+        "distribution": [
+          "paid",
+          "boosted"
+        ]
+      },
+      "check": {
+        "method": "semantic+deterministic",
+        "inputs": [
+          "publish_request"
+        ],
+        "special_ad_category": "NONE"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S22",
+          "locator": "Drugs and Pharmaceuticals, prescription drugs",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Meta doesn’t allow targeting for prescription drugs to people under the age of 18.",
+          "text_sha256": "6cc4826e70ef218705a8b48f51e264ad02d98b85480bf565a0dc91e65d111e3d",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S38",
+          "locator": "Special Ad Categories, Ad campaign offerings",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Current available categories are: housing , employment , financial products and services , or issues, elections, and politics .",
+          "text_sha256": "5bc51ea69f643920210805b817d54ed9ffa5d2926b7387d43ed0cd80be863bfa",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S38",
+          "locator": "Special Ad Categories, audience restrictions (For audiences)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Custom Age: Options are generally fixed to include ages 18 through 65+ for housing, employment, and financial product and services ads.",
+          "text_sha256": "23151a6249cf3d2df933aa0a20e9bc9ce27be7734d6788381a09f09e73fc49b3",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "CH-01-E1",
+          "text": "Meta lists 'New diabetes treatment available' as acceptable copy; for recruitment posts FED-04 still requires an investigational explanation. Platform acceptance never overrides L1 rules.",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-01-E2",
+          "text": "Meta's Drugs and Pharmaceuticals policy does not mention clinical trials (checked 23 Nov 2026).",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-01-E3",
+          "text": "Meta's special_ad_categories are housing, employment, financial products and services, and issues, elections and politics (S38). Health is not a category, so health recruitment ads are created with category NONE.",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-01-E4",
+          "status": "PROPOSED",
+          "text": "Meta's fixed audience range of 18 through 65+ applies only to the special categories above (S38), not to health ads. The 18 to 65 audience limit NRC uses for paid ads is a product control (CTRL-02), not a Meta requirement."
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S7",
+          "S19",
+          "S20",
+          "S22",
+          "S38"
+        ],
+        "content_checked_by": [
+          "CHV-01"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S7",
+          "location": "Physical or mental health and disability: allowed and disallowed examples"
+        },
+        {
+          "source_ref": "S19",
+          "location": "Ads can't: cure claims for the exhaustive disease list; clickbait in a health context"
+        },
+        {
+          "source_ref": "S22",
+          "location": "Prescription drugs: overview and guidelines (no clinical-trial mention)"
+        },
+        {
+          "source_ref": "S20",
+          "location": "Introduction: standards apply across Meta technologies"
+        }
+      ],
+      "provenance_status": "SOURCE_PARAPHRASED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "PARTIAL: S22 and S38 quotations (S38 shows health is not a special ad category); Meta pages were read through WebFetch, not byte-verified: re-check on the live page before activation. Content-part quotations sit with CHV-01."
+    },
+    {
+      "rule_id": "CH-02",
+      "rule_version": 3,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "Google/YouTube paid: healthcare approval, content limits and audience limits",
+      "requirement": "Google healthcare approval for the US is required. Content limits (no prescription-drug promotion, no misleading expectations or implied safety) are checked at validation by CHV-02. Targeting, checked at publish: advertiser-curated audiences (customer match, your data segments, audience expansion, lookalike segments) are not allowed; predefined Google audiences (in-market, affinity, demographics, life events, location, custom segments subject to Google's limits) are allowed; under-18s are not eligible.",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "youtube"
+        ],
+        "distribution": [
+          "paid",
+          "boosted"
+        ]
+      },
+      "check": {
+        "method": "semantic+deterministic",
+        "inputs": [
+          "publish_request",
+          "targeting"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S8",
+          "locator": "Clinical trial recruitment",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Google does not allow the promotion of clinical trial recruitment in most locations.",
+          "text_sha256": "9f5df79f35a339586de76b464596868e1eccb95025d5b2e04974cda6970431a4",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S8",
+          "locator": "Clinical trial recruitment, locations where promotion is allowed (list item)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "United States",
+          "text_sha256": "49dca65f362fee401292ed7ada96f96295eab1e589c52e4e66bf4aedda715fdd",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S39",
+          "locator": "Healthcare and medicines, Clinical trial recruitment",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Google doesn't allow the promotion of clinical trial recruitment in most locations.",
+          "text_sha256": "d75535f19ba202b6c3609d65aef0c08312b27db9ed602afc7743cc0f22a3f385",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S23",
+          "locator": "Clinical trial recruitment in personalized advertising",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Content related to Clinical trial recruitment is a sensitive interest category and includes promotion of clinical trial recruitment.",
+          "text_sha256": "aea74c63263c5b6fb61ef04fa01ebf9477b2f6f8c76acfc15c915650bd90275f",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S23",
+          "locator": "Targeting guidelines for sensitive interest categories",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "You can't use advertiser-curated audiences.",
+          "text_sha256": "a586d70755affda18a5cf8ee344008577d0c2e5772701be19db25abfddcde01a",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S23",
+          "locator": "Targeting guidelines, footnote 3",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Users under the age of 18 are not eligible for personalized advertising of any kind, including serving based on Predefined Google Audiences.",
+          "text_sha256": "f18681afdca5829fcd27f1bd4195b9fc52ba1cce3567e656a7a2826c55134b0b",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S8",
+          "S23",
+          "S39"
+        ],
+        "content_checked_by": [
+          "CHV-02"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S8",
+          "location": "Clinical trial recruitment: allowed locations list and ad requirements"
+        },
+        {
+          "source_ref": "S23",
+          "location": "Targeting guidelines for sensitive interest categories: advertiser-curated vs predefined audiences table; footnote 3 (under-18s)"
+        }
+      ],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: S8 (allowed locations, includes the United States), S39 and S23 (targeting, under-18s) read raw. Content-limit quotations sit with CHV-02."
+    },
+    {
+      "rule_id": "CH-03",
+      "rule_version": 3,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "TikTok paid: gated until US eligibility is recorded for the study",
+      "requirement": "Paid or boosted recruitment on TikTok stays unavailable until documented US-specific eligibility evidence or TikTok's written confirmation is recorded in channel_eligibility.tiktok. Classification is an inference: TikTok's US table conditionally permits medical institutions, but it does not establish that NRC clinical-trial recruitment falls in that category; that is an inference. Removing the unsupported blanket ban does not establish approval to advertise. Once eligibility is confirmed, these conditions apply: comply with local laws; certifications may be required; audiences 18 or older only; do not promote the investigational product as a prescription medicine (TikTok's US prescription row requires FDA approval). The content condition (no prescription-medicine promotion) is checked at validation by CHV-03; this rule keeps the eligibility gate, local-law, certification and 18+ audience conditions at publish.",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "tiktok"
+        ],
+        "distribution": [
+          "paid",
+          "boosted"
+        ],
+        "jurisdiction": [
+          "US"
+        ]
+      },
+      "check": {
+        "method": "semantic+deterministic",
+        "inputs": [
+          "publish_request",
+          "targeting"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "TIKTOK_US_CONDITION_NOT_MET"
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S9",
+          "locator": "Policy",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Some healthcare-related content cannot be advertised at all, while others can be advertised with restrictions in place.",
+          "text_sha256": "ed2c7143a73ba58c5394cc79a5da82fa6fadf4e8f83652899387ee10c668210d",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S9",
+          "locator": "Market-specific requirements: United States table, Medical institutions row (same row text repeats in other markets)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Restrict the ads to audiences aged 18 years or older",
+          "text_sha256": "e050c0ff2010c3e5586aa1728468a41338a606493351a8d595add0ee0f308b2f",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "CH-03-E1",
+          "text": "Missing or unconfirmed channel_eligibility.tiktok returns UNABLE_TO_ASSESS with reason PAID_ELIGIBILITY_UNVERIFIED (D-12).",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-03-E2",
+          "text": "Classification status: inferred (category: Medical institutions); not established by TikTok's page.",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-03-E3",
+          "text": "TikTok may request certifications; keep the study's IRB approval documentation available.",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-03-E4",
+          "text": "Clinical trial recruitment is explicitly prohibited in other markets (e.g. Australia); this rule covers the US only.",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-03-E5",
+          "text": "Landing pages must disclose data collection in a privacy policy (TikTok Data Collection Standards); the reviewer may record it in the FED-01 optional record (destination reviewed by the IRB).",
+          "status": "PROPOSED"
+        },
+        {
+          "exception_id": "CH-03-E6",
+          "status": "PROPOSED",
+          "text": "TikTok's US market table has no clinical-trial row: medical institutions, prescription, over-the-counter and device rows need audiences aged 18 or older (S9). A 'Clinical trial recruitment' entry under 'Not allowed' exists in the page text, but its market could not be tied to the US, so it is not quoted. The rule stays gated with the conservative outcome until a study's channel_eligibility records TikTok's confirmation (D-12); organic posts are not gated."
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S9",
+          "S34",
+          "S35",
+          "S36",
+          "S33"
+        ],
+        "content_checked_by": [
+          "CHV-03"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S9",
+          "location": "Market-specific requirements: United States table (Medical institutions; Prescription medicine rows)"
+        },
+        {
+          "source_ref": "S9",
+          "location": "Market-specific requirements: Australia table (Medical-related products or services: clinical trial recruitment not allowed; contrast only)"
+        },
+        {
+          "source_ref": "S34",
+          "location": "Policy index: no clinical-trial or research category"
+        },
+        {
+          "source_ref": "S35",
+          "location": "Unsuitable business products or services (global list): clinical trials not listed"
+        },
+        {
+          "source_ref": "S36",
+          "location": "General information, item 2: privacy policy on landing pages"
+        },
+        {
+          "source_ref": "S33",
+          "location": "TikTok (US) section: medical institutions (corroboration)"
+        }
+      ],
+      "provenance_status": "SOURCE_PARAPHRASED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "PARTIAL: S9 policy sentence and the 18+ audience row quoted. The US table has no clinical-trial row (see CH-03-E6); eligibility stays gated (D-12)."
+    },
+    {
+      "rule_id": "CH-04",
+      "rule_version": 3,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "Pinterest paid: reference only, not enabled in NRC (platform prohibits paid clinical-trial recruitment)",
+      "requirement": "Pinterest's Advertising Guidelines list clinical trial recruitment among healthcare ads it does not allow; the US country rules add no exception. Channel not enabled in NRC (adapter NRC-33 removed from scope on 2 Dec 2026); any publish request fails.",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "pinterest"
+        ],
+        "distribution": [
+          "organic",
+          "paid",
+          "boosted"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "publish_request"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "CHANNEL_NOT_ENABLED"
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S18",
+          "locator": "Healthcare products and services, intro of prohibited list",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "We don’t allow the advertising of:",
+          "text_sha256": "c812138dc024f7bc436d6e2c68fb711a8b5429c196da0e815dd6f6c6963287be",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S18",
+          "locator": "Healthcare products and services: \"We don’t allow the advertising of\" (list item)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Clinical trial recruitment",
+          "text_sha256": "f904eb12568a443c635a6ba8750af0cddcc76cb6eae94f687006f5987f5df245",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S18"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S18",
+          "location": "Healthcare products and services: 'We don't allow the advertising of' list"
+        },
+        {
+          "source_ref": "S18",
+          "location": "Country-specific guidelines: United States"
+        }
+      ],
+      "provenance_status": "SOURCE_PARAPHRASED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": false,
+      "legacy_ids": [],
+      "source_status": "PARTIAL: Pinterest policy page read raw; reference only."
+    },
+    {
+      "rule_id": "CH-05",
+      "rule_version": 2,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "LinkedIn paid: no patient-facing recruitment",
+      "requirement": "LinkedIn allows clinical trial recruitment ads only when targeted at US healthcare professionals and relevant to their work; never consumers, a general audience or under-18s.",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "linkedin"
+        ],
+        "distribution": [
+          "paid",
+          "boosted"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "publish_request"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "PLATFORM_PROHIBITS_PATIENT_PAID"
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S12",
+          "locator": "Clinical trial recruitment ads",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Ads must target within the United States only.",
+          "text_sha256": "8aaa7e0f4fb5f7d1c82a6e40f6c8ba8c65d4310edfb90759d1f1a194fa855868",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S12",
+          "locator": "Clinical trial recruitment ads",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Ads for clinical trial recruitment may not be targeted at consumers or a general audience.",
+          "text_sha256": "3cf5c26424bd7fe1d9cb09ce92eec0ddfd3ecdcfcde7da9bd8fe241fac80e432",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S12",
+          "locator": "Clinical trial recruitment ads",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Ads must not target members under 18 years of age.",
+          "text_sha256": "0c5a55cc70e60c2f135d0afbabd6e11164a0b031649d6561f907f74ea1f70837",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S12",
+          "locator": "Clinical trial recruitment ads",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Ads must not promote the sale or use of opioids, anabolic steroids, or other unsafe products or substances on our prohibited list.",
+          "text_sha256": "3f455b42d56a683a33074b622af4f144659f66a32fcc7dc8b6a85a0d8a4970ec",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S40",
+          "locator": "Restricted content: Sensitive Data (fragment of one sentence)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Ads must not target based on sensitive data or categories, including political affiliation or opinions, racial or ethnic origin, data concerning health (including medical information and consumer health data),",
+          "text_sha256": "4fb6fc4193d74b55741b57d0f43e8a0a57fe949232b025f2fd6958022aeca164",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "CH-05-E1",
+          "text": "A physician-referral campaign is a separate use case, outside NRC's current scope.",
+          "status": "PROPOSED"
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S12",
+          "S24",
+          "S25",
+          "S40"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S12",
+          "location": "Clinical trial recruitment ads: requirements list (US only; healthcare professionals; not under 18; no prohibited substances)"
+        }
+      ],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: LinkedIn Marketing Solutions healthcare policy read raw (page shows \"Last updated: 3 months ago\"). Sensitive-data line is from linkedin.com/legal/ads-policy."
+    },
+    {
+      "rule_id": "CHV-01",
+      "rule_version": 1,
+      "layer": "L4",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "Meta content: no personal attributes, listed cure claims, health clickbait or Rx promotion",
+      "requirement": "In briefs and caption or image text for Facebook, Instagram and Threads: do not assert or imply the viewer's personal attributes, including a health condition (asking \"Do you have diabetes?\" fails; describing the service or study passes); no claims to cure, heal or eliminate a disease on Meta's exhaustive list (symptom treatment or management claims are outside that limit); no clickbait in a health context (sensational or extreme claims, or promises of specific outcomes within a set timeframe without qualifiers); no prescription-drug promotion.",
+      "severity": "major",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "facebook",
+          "instagram",
+          "threads"
+        ],
+        "distribution_note": "Applies to every post using the post's channel, whatever the distribution (strictest paid content rules apply, decision 8 Dec 2026, D-18). Targeting, certification and account parts stay in the parent rule at publish."
+      },
+      "check": {
+        "method": "semantic+deterministic",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "cure_claim_terms": [
+          "cure",
+          "cures",
+          "cured",
+          "heal",
+          "heals",
+          "healed",
+          "eliminate",
+          "eliminates",
+          "eliminated"
+        ],
+        "cure_claim_diseases": [
+          "diabetes",
+          "herpes",
+          "thyroid",
+          "psoriasis",
+          "ebola",
+          "cancer",
+          "autism",
+          "alzheimer",
+          "parkinson",
+          "amyotrophic lateral sclerosis",
+          "als",
+          "hiv",
+          "human immunodeficiency virus"
+        ],
+        "cure_claim_list_status": "Exhaustive list per Meta Health and Wellness (copy supplied by NRC, 23 Nov 2026). The Spanish lists are development translations of that English list; Meta's Spanish pages were not read.",
+        "cure_claim_terms_by_language": {
+          "en": [
+            "cure",
+            "cures",
+            "cured",
+            "heal",
+            "heals",
+            "healed",
+            "eliminate",
+            "eliminates",
+            "eliminated"
+          ],
+          "es": [
+            "cura",
+            "curas",
+            "curar",
+            "curado",
+            "curación",
+            "sanar",
+            "sana",
+            "sanado",
+            "elimina",
+            "eliminar",
+            "eliminado",
+            "erradicar"
+          ]
+        },
+        "cure_claim_diseases_by_language": {
+          "en": [
+            "diabetes",
+            "herpes",
+            "thyroid",
+            "psoriasis",
+            "ebola",
+            "cancer",
+            "autism",
+            "alzheimer",
+            "parkinson",
+            "amyotrophic lateral sclerosis",
+            "als",
+            "hiv",
+            "human immunodeficiency virus"
+          ],
+          "es": [
+            "diabetes",
+            "herpes",
+            "tiroides",
+            "psoriasis",
+            "ébola",
+            "cáncer",
+            "autismo",
+            "alzheimer",
+            "párkinson",
+            "esclerosis lateral amiotrófica",
+            "ela",
+            "vih",
+            "virus de inmunodeficiencia humana"
+          ]
+        },
+        "phrase_match": "language_artifacts.matching_rules"
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S7",
+          "locator": "Privacy Violations and Personal Attributes, intro",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Ads must not contain content that shares or asks for private information about users.",
+          "text_sha256": "683f0e6ed6569348a90777e961cd435f652ad4f1f18877e9c037bb3db565d1f9",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S7",
+          "locator": "Privacy Violations and Personal Attributes, personal attributes list (fragment of one sentence)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "sexual orientation or practices, gender identity, disability, physical or mental health (including medical conditions)",
+          "text_sha256": "791c06b14b8ccf9c54f06391fa1fd3dc1c41aa42f54faea9e3f05460b8497f2f",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S19",
+          "locator": "Health and Wellness, before/after depictions",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "These depictions must reflect realistic outcomes over time and should not include side-by-side comparisons.",
+          "text_sha256": "38f0d64e0c0b2b18718557dfb8cf5f5b27507f33dd64b87f45b207528c8deda0",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [
+        {
+          "exception_id": "CHV-01-E1",
+          "status": "PROPOSED",
+          "text": "Meta has no health special ad category and its 18 through 65+ range belongs to the special categories only (S38). This content rule carries no audience-age condition; the 18 to 65 audience limit is the product control CTRL-02."
+        }
+      ],
+      "relations": {
+        "derived_from": [
+          "S7",
+          "S19",
+          "S20",
+          "S22"
+        ],
+        "split_from": [
+          "CH-01"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S7",
+          "location": "Physical or mental health and disability: allowed and disallowed examples"
+        },
+        {
+          "source_ref": "S19",
+          "location": "Ads can't: cure claims for the exhaustive disease list; clickbait in a health context"
+        },
+        {
+          "source_ref": "S22",
+          "location": "Prescription drugs: overview and guidelines (no clinical-trial mention)"
+        },
+        {
+          "source_ref": "S20",
+          "location": "Introduction: standards apply across Meta technologies"
+        }
+      ],
+      "provenance_status": "SOURCE_PARAPHRASED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "PARTIAL: S7 and S19 quotations; Meta pages are JS-rendered and were read through WebFetch, not byte-verified: re-check on the live page before activation. No clinical-trial provision found on Meta's pages."
+    },
+    {
+      "rule_id": "CHV-02",
+      "rule_version": 1,
+      "layer": "L4",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "Google/YouTube content: no prescription-drug promotion, misleading expectations or implied safety",
+      "requirement": "In briefs and caption or image text for YouTube: no prescription-drug promotion, no misleading expectations and no implied safety.",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "youtube"
+        ],
+        "distribution_note": "Applies to every post using the post's channel, whatever the distribution (strictest paid content rules apply, decision 8 Dec 2026, D-18). Targeting, certification and account parts stay in the parent rule at publish."
+      },
+      "check": {
+        "method": "semantic+deterministic",
+        "inputs": [
+          "brief",
+          "text"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S8",
+          "locator": "Clinical trial recruitment, restrictions",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Prescription drugs may not be promoted.",
+          "text_sha256": "9018fe61e221ee74551c728435768772c4fa4d5f044903dbb7353e89c9455c5e",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S8",
+          "locator": "Clinical trial recruitment, restrictions",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Promotions may not create misleading expectations or effects of a product being tested.",
+          "text_sha256": "e495edac6a55d068d6d5865244e4bb6cb984876b7a377025f3b696ff64944f49",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S8",
+          "locator": "Clinical trial recruitment, restrictions",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Promotions may not imply that the products being tested are safe.",
+          "text_sha256": "7408e2800c4171de764554b0f78e444e17adb50ce775c1f5e22b8bcedac74589",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S8",
+          "S23"
+        ],
+        "split_from": [
+          "CH-02"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S8",
+          "location": "Clinical trial recruitment: allowed locations list and ad requirements"
+        },
+        {
+          "source_ref": "S23",
+          "location": "Targeting guidelines for sensitive interest categories: advertiser-curated vs predefined audiences table; footnote 3 (under-18s)"
+        }
+      ],
+      "provenance_status": "SOURCE_CLAUSE",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "SOURCED: Google content limits quoted from S8 (clinical trial recruitment page, read raw). Targeting quotations sit with CH-02."
+    },
+    {
+      "rule_id": "CHV-03",
+      "rule_version": 1,
+      "layer": "L4",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "TikTok content: do not promote the investigational product as a prescription medicine",
+      "requirement": "In briefs and caption or image text for TikTok: do not promote the investigational product as a prescription medicine (TikTok's US prescription row requires FDA approval).",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "tiktok"
+        ],
+        "distribution_note": "Applies to every post using the post's channel, whatever the distribution (strictest paid content rules apply, decision 8 Dec 2026, D-18). Targeting, certification and account parts stay in the parent rule at publish."
+      },
+      "check": {
+        "method": "semantic+deterministic",
+        "inputs": [
+          "brief",
+          "text"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S9",
+          "locator": "Policy",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Some healthcare-related content cannot be advertised at all, while others can be advertised with restrictions in place.",
+          "text_sha256": "ed2c7143a73ba58c5394cc79a5da82fa6fadf4e8f83652899387ee10c668210d",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S9",
+          "S34",
+          "S35",
+          "S36",
+          "S33"
+        ],
+        "split_from": [
+          "CH-03"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S9",
+          "location": "Market-specific requirements: United States table (Medical institutions; Prescription medicine rows)"
+        },
+        {
+          "source_ref": "S9",
+          "location": "Market-specific requirements: Australia table (Medical-related products or services: clinical trial recruitment not allowed; contrast only)"
+        },
+        {
+          "source_ref": "S34",
+          "location": "Policy index: no clinical-trial or research category"
+        },
+        {
+          "source_ref": "S35",
+          "location": "Unsuitable business products or services (global list): clinical trials not listed"
+        },
+        {
+          "source_ref": "S36",
+          "location": "General information, item 2: privacy policy on landing pages"
+        },
+        {
+          "source_ref": "S33",
+          "location": "TikTok (US) section: medical institutions (corroboration)"
+        }
+      ],
+      "provenance_status": "SOURCE_PARAPHRASED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "PARTIAL: S9 policy sentence quoted; the US table has no clinical-trial row (see CH-03-E6). TikTok page read raw."
+    },
+    {
+      "rule_id": "CH-08",
+      "rule_version": 2,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "X paid: reference only, not enabled in NRC",
+      "requirement": "X lists clinical trials only for pharmaceutical-manufacturer sponsors with X's prior authorization. Channel not enabled in NRC; any publish request fails.",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "x"
+        ],
+        "distribution": [
+          "organic",
+          "paid",
+          "boosted"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "publish_request"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "CHANNEL_NOT_ENABLED"
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S27"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S27",
+          "location": "Clinical trials; United States section; prior-authorization paragraph"
+        }
+      ],
+      "provenance_status": "SOURCE_PARAPHRASED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": false,
+      "legacy_ids": [],
+      "source_status": "UNREADABLE: X healthcare policy returned HTTP 403. Reference only; not guessed. Section-level source_locations kept; no quotation, clause or hash invented."
+    },
+    {
+      "rule_id": "CH-09",
+      "rule_version": 2,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "Reddit paid: reference only, not enabled in NRC",
+      "requirement": "Reddit allows clinical research ads through Reddit-managed accounts, ClinicalTrials.gov-registered studies and OHRP-registered IRBs, without Lead Generation ads or health targeting. Channel not enabled in NRC; any publish request fails.",
+      "severity": "critical",
+      "basis": {
+        "type": "PLATFORM_POLICY",
+        "frameworks": []
+      },
+      "applicability": {
+        "channel": [
+          "reddit"
+        ],
+        "distribution": [
+          "organic",
+          "paid",
+          "boosted"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "publish_request"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "CHANNEL_NOT_ENABLED"
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S28",
+          "S29",
+          "S30"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S28",
+          "location": "Healthcare providers and medical services > Clinical research; Lead Generation Ads"
+        },
+        {
+          "source_ref": "S29",
+          "location": "Restricted targeting: Medical & Mental Health communities"
+        }
+      ],
+      "provenance_status": "SOURCE_PARAPHRASED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": false,
+      "legacy_ids": [],
+      "source_status": "UNREADABLE: Reddit help pages return only a JS shell. Reference only; not guessed. Section-level source_locations kept; no quotation, clause or hash invented."
+    },
+    {
+      "rule_id": "CTRL-02",
+      "rule_version": 1,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "No health-condition audience targeting; paid audiences aged 18 to 65",
+      "requirement": "Paid and boosted recruitment must not target audiences by health or medical condition or proxies for one, and the audience age is limited to 18 through 65. Both are NRC product controls applied on top of each platform's own rule (CH-01, CH-02), not platform requirements; Meta's fixed 18 through 65+ range applies only to special ad categories, which do not include health.",
+      "severity": "critical",
+      "basis": {
+        "type": "NRC_CONTROL_PROPOSED",
+        "frameworks": [],
+        "decision_ref": "D-09"
+      },
+      "applicability": {
+        "distribution": [
+          "paid",
+          "boosted"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "targeting"
+        ],
+        "audience_age_limit": {
+          "min": 18,
+          "max": 65,
+          "basis": "NRC product control (D-09)"
+        }
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PENDING_OWNER_DECISION",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [
+        {
+          "source_ref": "S23",
+          "locator": "Targeting guidelines for sensitive interest categories",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "You can't use advertiser-curated audiences.",
+          "text_sha256": "a586d70755affda18a5cf8ee344008577d0c2e5772701be19db25abfddcde01a",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S40",
+          "locator": "Restricted content: Sensitive Data (fragment of one sentence)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Ads must not target based on sensitive data or categories, including political affiliation or opinions, racial or ethnic origin, data concerning health (including medical information and consumer health data),",
+          "text_sha256": "4fb6fc4193d74b55741b57d0f43e8a0a57fe949232b025f2fd6958022aeca164",
+          "use": "EVIDENCE_ONLY"
+        },
+        {
+          "source_ref": "S18",
+          "locator": "Information requests via ads: sensitive categories (list item)",
+          "quote_type": "GUIDANCE_TEXT",
+          "text": "Sensitive health or medical condition, including related to genetics, fertility or pregnancy",
+          "text_sha256": "45431e87b243a7dcc264a2b9bccf763ac97b438665b99066116a8e4796d1d141",
+          "use": "EVIDENCE_ONLY"
+        }
+      ],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "derived_from": [
+          "S23",
+          "S18",
+          "S26",
+          "S29",
+          "S40"
+        ]
+      },
+      "source_locations": [
+        {
+          "source_ref": "S23",
+          "location": "Sensitive-category targeting table"
+        },
+        {
+          "source_ref": "S18",
+          "location": "Targeting restrictions on sensitive health conditions"
+        },
+        {
+          "source_ref": "S29",
+          "location": "Restricted targeting: health"
+        },
+        {
+          "source_ref": "S26",
+          "location": "Meta targeting limits (secondary)"
+        }
+      ],
+      "provenance_status": "NRC_CONTROL_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [
+        "CH-06"
+      ],
+      "source_status": "PARTIAL: Platform targeting restrictions (Google, LinkedIn, Pinterest) support the control for those channels only; no US federal source. Meta special ad categories do not cover health. Provenance stays NRC_CONTROL_PROPOSED: the platform quotes support the control per channel only."
+    },
+    {
+      "rule_id": "ORG-01",
+      "rule_version": 2,
+      "layer": "L4",
+      "stage": "publish_readiness",
+      "gate": "channel_readiness",
+      "title": "Organic channel policies not yet sourced (advisory)",
+      "requirement": "Organic posting rules (community guidelines, branded-content rules) are not sourced for any channel. This is advisory and does not block organic posts: the content rules judge every post and paid rules add to them. The gap is an accepted risk (R2, D-11). Paid-ad restrictions do not decide organic eligibility.",
+      "severity": "critical",
+      "basis": {
+        "type": "NRC_CONTROL_PROPOSED",
+        "frameworks": [],
+        "decision_ref": "D-11"
+      },
+      "applicability": {
+        "channel": [
+          "facebook",
+          "instagram",
+          "threads",
+          "youtube",
+          "tiktok",
+          "linkedin"
+        ],
+        "distribution": [
+          "organic"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "publish_request"
+        ]
+      },
+      "outcome_policy": {
+        "mandatory": false,
+        "mandatory_decision_status": "PROPOSED",
+        "on_violation": "ADVISORY",
+        "on_missing_evidence": "NOT_EVALUATED",
+        "blocks_readiness_when": [],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        },
+        "reason_code": "ORGANIC_POLICY_UNSOURCED",
+        "decision_ref": "D-11"
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "decided_by": [
+          "D-11"
+        ],
+        "risk": [
+          "R2"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "NRC_CONTROL_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "source_status": "NO_EXTERNAL_SOURCE: organic platform guidelines are not quoted for any channel (D-11, R2). Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
+    },
+    {
+      "rule_id": "IRB-01",
+      "rule_version": 1,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "policy",
+      "title": "Post names a medication, a pharma lab or the sponsor: IRB review flag",
+      "requirement": "Advisory flag, never a failure. When a brief, caption or image text names a medication or a pharma lab, the run is flagged 'Needs IRB' with the words found, so NRC's regulatory team can send the post to the IRB. STARTER list: well-known medication and pharma-lab names authored by development (8 to 10 Dec 2026), not confirmed by NRC. NRC's regulatory team and the sponsor names per study extend it through a later bundle version.",
+      "severity": "minor",
+      "basis": {
+        "type": "NRC_CONTROL_PROPOSED",
+        "frameworks": [],
+        "decision_ref": "NRC call 7 Dec 2026"
+      },
+      "applicability": {
+        "study": "all"
+      },
+      "check": {
+        "method": "irb_flag",
+        "inputs": [
+          "brief",
+          "text"
+        ],
+        "input_note": "The brief, the caption and the words rendered in the image. Video text follows NRC-9.",
+        "prohibited_phrases_by_language": {
+          "en": [
+            "Lipitor",
+            "Humira",
+            "Ozempic",
+            "Wegovy",
+            "Mounjaro",
+            "Zepbound",
+            "Keytruda",
+            "Xarelto",
+            "Eliquis",
+            "Paxlovid",
+            "Prozac",
+            "Zoloft",
+            "Xanax",
+            "OxyContin",
+            "atorvastatin",
+            "adalimumab",
+            "semaglutide",
+            "tirzepatide",
+            "metformin",
+            "pembrolizumab",
+            "apixaban",
+            "rivaroxaban",
+            "Pfizer",
+            "Moderna",
+            "Novartis",
+            "Roche",
+            "Merck",
+            "AstraZeneca",
+            "GlaxoSmithKline",
+            "Sanofi",
+            "Eli Lilly",
+            "Novo Nordisk",
+            "AbbVie",
+            "Bristol Myers Squibb",
+            "Amgen",
+            "Gilead",
+            "Bayer",
+            "Takeda"
+          ],
+          "es": [
+            "Lipitor",
+            "Humira",
+            "Ozempic",
+            "Wegovy",
+            "Mounjaro",
+            "Zepbound",
+            "Keytruda",
+            "Xarelto",
+            "Eliquis",
+            "Paxlovid",
+            "Prozac",
+            "Zoloft",
+            "Xanax",
+            "OxyContin",
+            "atorvastatina",
+            "adalimumab",
+            "semaglutida",
+            "tirzepatida",
+            "metformina",
+            "pembrolizumab",
+            "apixabán",
+            "rivaroxabán",
+            "Pfizer",
+            "Moderna",
+            "Novartis",
+            "Roche",
+            "Merck",
+            "AstraZeneca",
+            "GlaxoSmithKline",
+            "Sanofi",
+            "Eli Lilly",
+            "Novo Nordisk",
+            "AbbVie",
+            "Bristol Myers Squibb",
+            "Amgen",
+            "Gilead",
+            "Bayer",
+            "Takeda"
+          ]
+        },
+        "phrase_match": "language_artifacts.matching_rules"
+      },
+      "outcome_policy": {
+        "mandatory": false,
+        "mandatory_decision_status": "DECIDED",
+        "on_violation": "ADVISORY",
+        "on_missing_evidence": "ADVISORY",
+        "blocks_readiness_when": [],
+        "review_resolution": {
+          "allowed": false,
+          "note": "The flag is information for the reviewer; it is not a result and is never resolved or overridden."
+        },
+        "reason_code": "IRB_REVIEW_FLAG"
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {},
+      "source_locations": [],
+      "provenance_status": "NRC_CONTROL_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "interpretation": "Product control, not a regulatory clause: NRC needs IRB approval only when a post names a medication, a pharma lab or the sponsor (NRC call, 7 Dec 2026). The rule only raises a flag with the words found; it never produces FAIL or NEEDS_REVIEW and never blocks. Studies whose sponsor wants IRB review of every post are a study setting, not a rule. STARTER list: well-known medication and pharma-lab names authored by development (8 to 10 Dec 2026), not confirmed by NRC. NRC's regulatory team and the sponsor names per study extend it through a later bundle version.",
+      "source_status": "NO_EXTERNAL_SOURCE: NRC product control from the 7 Dec call; no regulatory text is quoted and none is invented."
+    }
+  ],
+  "retired_rules": [
+    {
+      "rule_id": "CH-06",
+      "retired_in": "0.2.0",
+      "replaced_by": [
+        "CH-02 (Google audience limits)",
+        "CTRL-02 (NRC control)"
+      ],
+      "reason": "Mixed a Google-specific rule with a broader NRC control."
+    },
+    {
+      "rule_id": "FED-10",
+      "retired_in": "0.4.0",
+      "replaced_by": [
+        "FED-01 (optional record: destination reviewed by the IRB)",
+        "CTRL-01 (contact and destination control)"
+      ],
+      "reason": "IRB approval is not a mandatory bundle rule (D-02, 8 Dec 2026). The OHRP quotation moved to FED-01 as help text."
+    },
+    {
+      "rule_id": "CH-07",
+      "retired_in": "0.4.0",
+      "replaced_by": [
+        "scope.reference_only_channels (snapchat), channel_readiness entry"
+      ],
+      "reason": "Snapchat adapter NRC-38 removed from scope on 2 Dec 2026; the channel is not enabled, so the Snap pre-clearance control has no subject. The S11 reading (Snap publishes no clinical-trial rule) stays in channel_readiness."
+    }
+  ],
+  "channel_readiness": [
+    {
+      "channel": "facebook",
+      "enabled_in_nrc": true,
+      "paid": {
+        "status": "ALLOWED_WITH_CONDITIONS",
+        "reason_code": null,
+        "rules": [
+          "CH-01",
+          "CTRL-02"
+        ],
+        "sources": [
+          "S7",
+          "S19",
+          "S22"
+        ]
+      },
+      "organic": {
+        "status": "ADVISORY_UNSOURCED",
+        "reason_code": "ORGANIC_POLICY_UNSOURCED",
+        "rules": [
+          "ORG-01"
+        ],
+        "note": "Accepted risk R2; does not block (D-11)."
+      },
+      "validation_content_rules": [
+        "CHV-01"
+      ]
+    },
+    {
+      "channel": "instagram",
+      "enabled_in_nrc": true,
+      "paid": {
+        "status": "ALLOWED_WITH_CONDITIONS",
+        "reason_code": null,
+        "rules": [
+          "CH-01",
+          "CTRL-02"
+        ],
+        "sources": [
+          "S7",
+          "S19",
+          "S20"
+        ]
+      },
+      "organic": {
+        "status": "ADVISORY_UNSOURCED",
+        "reason_code": "ORGANIC_POLICY_UNSOURCED",
+        "rules": [
+          "ORG-01"
+        ],
+        "note": "Accepted risk R2; does not block (D-11)."
+      },
+      "validation_content_rules": [
+        "CHV-01"
+      ]
+    },
+    {
+      "channel": "threads",
+      "enabled_in_nrc": true,
+      "paid": {
+        "status": "ALLOWED_WITH_CONDITIONS",
+        "reason_code": null,
+        "rules": [
+          "CH-01",
+          "CTRL-02"
+        ],
+        "sources": [
+          "S20",
+          "S21"
+        ]
+      },
+      "organic": {
+        "status": "ADVISORY_UNSOURCED",
+        "reason_code": "ORGANIC_POLICY_UNSOURCED",
+        "rules": [
+          "ORG-01"
+        ],
+        "note": "Accepted risk R2; does not block (D-11)."
+      },
+      "validation_content_rules": [
+        "CHV-01"
+      ]
+    },
+    {
+      "channel": "youtube",
+      "enabled_in_nrc": true,
+      "paid": {
+        "status": "ALLOWED_WITH_CERTIFICATION",
+        "reason_code": null,
+        "rules": [
+          "CH-02",
+          "CTRL-02"
+        ],
+        "sources": [
+          "S8",
+          "S23"
+        ]
+      },
+      "organic": {
+        "status": "ADVISORY_UNSOURCED",
+        "reason_code": "ORGANIC_POLICY_UNSOURCED",
+        "rules": [
+          "ORG-01"
+        ],
+        "note": "Accepted risk R2; does not block (D-11)."
+      },
+      "validation_content_rules": [
+        "CHV-02"
+      ]
+    },
+    {
+      "channel": "tiktok",
+      "enabled_in_nrc": true,
+      "paid": {
+        "status": "PROVISIONAL_GATED",
+        "reason_code": "PAID_ELIGIBILITY_UNVERIFIED",
+        "rules": [
+          "CH-03",
+          "CTRL-02"
+        ],
+        "sources": [
+          "S9",
+          "S34",
+          "S35",
+          "S36"
+        ]
+      },
+      "organic": {
+        "status": "ADVISORY_UNSOURCED",
+        "reason_code": "ORGANIC_POLICY_UNSOURCED",
+        "rules": [
+          "ORG-01"
+        ],
+        "note": "Accepted risk R2; does not block (D-11)."
+      },
+      "validation_content_rules": [
+        "CHV-03"
+      ]
+    },
+    {
+      "channel": "pinterest",
+      "enabled_in_nrc": false,
+      "paid": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": [
+          "CH-04"
+        ],
+        "sources": [
+          "S18"
+        ]
+      },
+      "organic": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": [
+          "CH-04"
+        ]
+      }
+    },
+    {
+      "channel": "linkedin",
+      "enabled_in_nrc": true,
+      "paid": {
+        "status": "PROHIBITED_FOR_PATIENT_RECRUITMENT",
+        "reason_code": "PLATFORM_PROHIBITS_PATIENT_PAID",
+        "rules": [
+          "CH-05"
+        ],
+        "sources": [
+          "S12",
+          "S24",
+          "S25"
+        ]
+      },
+      "organic": {
+        "status": "ADVISORY_UNSOURCED",
+        "reason_code": "ORGANIC_POLICY_UNSOURCED",
+        "rules": [
+          "ORG-01"
+        ],
+        "note": "Accepted risk R2; does not block (D-11)."
+      },
+      "validation_content_rules": []
+    },
+    {
+      "channel": "snapchat",
+      "enabled_in_nrc": false,
+      "paid": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": [],
+        "sources": [
+          "S11"
+        ]
+      },
+      "organic": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": []
+      }
+    },
+    {
+      "channel": "x",
+      "enabled_in_nrc": false,
+      "paid": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": [
+          "CH-08"
+        ],
+        "sources": [
+          "S27"
+        ]
+      },
+      "organic": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": [
+          "CH-08"
+        ]
+      }
+    },
+    {
+      "channel": "reddit",
+      "enabled_in_nrc": false,
+      "paid": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": [
+          "CH-09"
+        ],
+        "sources": [
+          "S28",
+          "S29",
+          "S30"
+        ]
+      },
+      "organic": {
+        "status": "NOT_ENABLED",
+        "reason_code": "CHANNEL_NOT_ENABLED",
+        "rules": [
+          "CH-09"
+        ]
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "decision_id": "D-01",
+      "question": "Who holds the policy owner and the policy administrator roles, and may one person hold both?",
+      "affects": [
+        "ALL"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "Settled: two development accounts hold the roles, one policy_owner (approves) and one policy_admin (activates); no account holds both.",
+      "rationale": "Keeps D-16 role separation without waiting for named people. The audit rows show the real actor and role."
+    },
+    {
+      "decision_id": "D-02",
+      "question": "Is IRB approval an optional record for paid ads (FED-01) rather than a mandatory attestation, does FED-10 fold into it, and is risk R1 superseded?",
+      "affects": [
+        "FED-01",
+        "CTRL-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "FED-01 is an optional record of IRB approval for paid ads; FED-10 folds into it; risk R1 is superseded.",
+      "rationale": "A mandatory per-post IRB attestation would block every post. The record stays available as an extra gate tied to the exact creative version."
+    },
+    {
+      "decision_id": "D-03",
+      "question": "Who records and approves the study snapshot's regulatory fields (NRC-2)? Out of scope for now: CTX-01 trusts the approved snapshot, runs once per snapshot and reads only the fields in its requires_context.",
+      "affects": [
+        "CTX-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "CTX-01 trusts the approved study snapshot and runs once per snapshot; a missing field is UNABLE_TO_ASSESS. Who records the fields is outside v1.0.",
+      "rationale": "The snapshot is the source of study facts; an unknown mandatory check never becomes PASS. CTX-01 reports a gap once instead of on every post."
+    },
+    {
+      "decision_id": "D-04",
+      "question": "Do FDA-derived content rules apply to studies outside FDA/HHS coverage (an NRC internal baseline)?",
+      "affects": [
+        "FED-01",
+        "FED-02",
+        "FED-03",
+        "FED-04",
+        "FED-05",
+        "FED-06",
+        "FED-07",
+        "FED-08",
+        "FED-09",
+        "FED-11",
+        "IMG-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "The baseline is accepted: FDA-derived content rules apply to every study, flagged APPLIED_VIA_NRC_BASELINE.",
+      "rationale": "Conservative, and it matches what the code does today. Results are never presented as a regulatory requirement."
+    },
+    {
+      "decision_id": "D-05",
+      "question": "Process to capture each IRB of record's own ad rules as study-scoped L2 rules.",
+      "affects": [
+        "CTX-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "Study-scoped IRB rules (L2) are out of v1.0; there is no L2 loader.",
+      "rationale": "IRB approval is not a gate, so IRB-specific ad rules have no consumer yet. The l2_rules_status field stays informational."
+    },
+    {
+      "decision_id": "D-06",
+      "question": "FED-07 outcome on violation: NEEDS_REVIEW or FAIL.",
+      "affects": [
+        "FED-07"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "A FED-07 violation is NEEDS_REVIEW.",
+      "rationale": "Payment emphasis is a judgement a person should make. The amount itself is a FAIL under FACT-01."
+    },
+    {
+      "decision_id": "D-07",
+      "question": "Is IMG-01 (legacy REC-09) an NRC interpretation, and what is its outcome?",
+      "affects": [
+        "IMG-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "IMG-01 is accepted as a product interpretation of FED-02 and FED-05; outcome NEEDS_REVIEW.",
+      "rationale": "Cure, before-and-after and endorsement images imply what the text rules forbid. A person decides, not the judge alone."
+    },
+    {
+      "decision_id": "D-08",
+      "question": "Is exact matching of caption and image-text contacts against the snapshot's approved_contacts an NRC control (CTRL-01)?",
+      "affects": [
+        "CTRL-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "CTRL-01 is accepted as a product control: exact match of caption and image-text contacts against approved_contacts.",
+      "rationale": "The only route to the study should be a recorded destination. A missing approved_contacts field is UNABLE_TO_ASSESS."
+    },
+    {
+      "decision_id": "D-09",
+      "question": "Is the cross-platform health-targeting ban an NRC control (CTRL-02), stricter than Google's rule?",
+      "affects": [
+        "CTRL-02"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "CTRL-02 is accepted as a product control: no health-condition targeting on any paid channel, audience age 18 to 65.",
+      "rationale": "Stricter than Google's rule and consistent across channels. The 18 to 65 limit is a product limit, not a Meta rule."
+    },
+    {
+      "decision_id": "D-10",
+      "question": "Who owns the approved correction phrase library per language (FACT-03)?",
+      "affects": [
+        "FACT-03"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "Development owns the correction phrase library, per language, in the bundle (language_artifacts).",
+      "rationale": "The library holds slot names and neutral connectives; wording comes from the snapshot. It is versioned with the bundle."
+    },
+    {
+      "decision_id": "D-11",
+      "question": "Organic publishing: is ORG-01 advisory, with organic platform guidelines an accepted risk (R2) until sourced?",
+      "affects": [
+        "ORG-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "ORG-01 is advisory; organic platform guidelines are an accepted risk (R2).",
+      "rationale": "Paid rules are organic rules plus extras, and the ad-run flow publishes organically first, so blocking organic would block it. Verified for Meta and LinkedIn only."
+    },
+    {
+      "decision_id": "D-12",
+      "question": "What evidence opens TikTok paid recruitment (CH-03)? The Snapchat pre-clearance part is retired with CH-07.",
+      "affects": [
+        "CH-03"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "TikTok paid stays gated until a study's channel_eligibility records TikTok's confirmation; organic is allowed.",
+      "rationale": "TikTok's US table has no clinical-trial row, so eligibility is not established. The conservative outcome stays until evidence is recorded."
+    },
+    {
+      "decision_id": "D-13",
+      "question": "Which languages are enabled, and what language artifacts does the bundle carry?",
+      "affects": [
+        "FED-11",
+        "FACT-02",
+        "FACT-03"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "English and Spanish are both enabled; the Spanish gate is removed.",
+      "rationale": "Spanish disclosure wording comes from each study snapshot. Terms, phrases and fixtures per language are authored by development and versioned with the bundle."
+    },
+    {
+      "decision_id": "D-14",
+      "question": "Do X, Reddit, Pinterest and Snapchat stay reference-only (not enabled)?",
+      "affects": [
+        "CH-04",
+        "CH-08",
+        "CH-09"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "X, Reddit, Pinterest and Snapchat stay reference-only (not enabled).",
+      "rationale": "Their adapters are out of scope (NRC-33 and NRC-38 removed on 2 Dec). The X and Reddit pages could not be read, so nothing is guessed."
+    },
+    {
+      "decision_id": "D-15",
+      "question": "Does the consent-language regulation extend to recruitment posts (FED-11 interpretation)?",
+      "affects": [
+        "FED-11"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "The consent-language regulation extends to recruitment posts through FED-11.",
+      "rationale": "The conservative reading: a post must use a language the study approved. The clauses are quoted; the extension is the product interpretation."
+    },
+    {
+      "decision_id": "D-16",
+      "question": "Role separation for policy approval and activation.",
+      "affects": [
+        "ALL"
+      ],
+      "status": "DECIDED",
+      "decision": "NRC's designated policy owner approves rule meaning, required disclosures and exceptions; an explicitly authorized policy administrator activates after import checks pass. Separate, independently assignable permissions; each action audited.",
+      "decided_by": "NRC (reviewer of record; individual name to be recorded under D-01)",
+      "decided_at": "2026-11-23",
+      "decision_ref": "Review feedback on bundle v0.2, item 3 (23 Nov 2026)"
+    },
+    {
+      "decision_id": "D-17",
+      "question": "Which input kinds do text rules read: the brief and caption or image text, not a bare image; FACT-02 captions only; IMG-01 judges the image on gate media.",
+      "affects": [
+        "FED-02",
+        "FED-03",
+        "FED-04",
+        "FED-05",
+        "FED-06",
+        "FED-07",
+        "FED-08",
+        "FED-09",
+        "FACT-01",
+        "FACT-02",
+        "IMG-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "Text rules read the brief and the caption or image text, not a bare image; FACT-02 reads captions only; IMG-01 judges the image on gate media.",
+      "rationale": "Matches the 7 Dec image decisions. Video waits for NRC-9."
+    },
+    {
+      "decision_id": "D-18",
+      "question": "Do channel content rules apply at validation using the post's channel, with the strictest (paid) content limits for every post; targeting, certification and account rules stay at publish?",
+      "affects": [
+        "CHV-01",
+        "CHV-02",
+        "CHV-03",
+        "CH-01",
+        "CH-02",
+        "CH-03"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "Channel content rules (CHV-xx) run at validation on the post's channel with the strictest paid limits; targeting, certification and account rules stay at publish.",
+      "rationale": "Gives creators early feedback. Approval can go stale after drafting, so publish re-checks."
+    },
+    {
+      "decision_id": "D-19",
+      "question": "Which Meta special ad category applies to health recruitment ads?",
+      "affects": [
+        "CH-01"
+      ],
+      "status": "DECIDED",
+      "decided_by": "development",
+      "decided_at": "2026-12-08",
+      "decision_ref": "_context/decisions.md, 8 Dec 2026",
+      "decision": "Meta has no health special ad category, so ads use NONE; Meta's 18 through 65+ range applies to special categories only.",
+      "rationale": "Sourced and quoted from Meta's special ad category page (S38). The 18 to 65 audience limit is CTRL-02."
+    }
+  ],
+  "risk_acceptances": [
+    {
+      "risk_id": "R1",
+      "description": "Creative published without IRB approval of that exact version; control was manual attestation only.",
+      "status": "SUPERSEDED_BY_D-02",
+      "accepted_by": null,
+      "accepted_at": null,
+      "decision_ref": "D-02",
+      "note": "FED-01 is an optional record, so no mandatory control remains to accept a risk against. Kept for traceability."
+    },
+    {
+      "risk_id": "R2",
+      "description": "Organic posts are published without sourced organic platform guidelines (community guidelines, branded-content rules). Content rules (FED, FACT) judge every post; organic channel rules are not checked.",
+      "status": "ACCEPTED_BY_DEVELOPMENT",
+      "accepted_by": "development",
+      "accepted_at": "2026-12-08",
+      "decision_ref": "D-11",
+      "note": "Reason: the ad-run flow publishes organically first, so blocking organic would block it. Content rules judge every post; organic channel rules are not checked."
+    }
+  ],
+  "graphrag_mapping": {
+    "ingest_only": "Rules from a bundle whose activation.status is ACTIVE for the tenant/study scope. bundles in any other state load only into an isolated sandbox namespace for fixture tests.",
+    "nodes": [
+      "Rule",
+      "Exception",
+      "SourceReference",
+      "SourceQuotation",
+      "Decision",
+      "Channel",
+      "Framework",
+      "Study",
+      "IRB",
+      "L2Rule",
+      "Disclosure"
+    ],
+    "edges": [
+      {
+        "from": "Rule",
+        "type": "DERIVED_FROM",
+        "to": "SourceReference",
+        "from_field": "relations.derived_from"
+      },
+      {
+        "from": "Rule",
+        "type": "QUOTES",
+        "to": "SourceQuotation",
+        "from_field": "source_quotations"
+      },
+      {
+        "from": "Rule",
+        "type": "APPLIES_WHEN_FRAMEWORK",
+        "to": "Framework",
+        "from_field": "applicability.study.regulatory_applicability.any_of"
+      },
+      {
+        "from": "Rule",
+        "type": "APPLIES_TO_CHANNEL",
+        "to": "Channel",
+        "from_field": "applicability.channel"
+      },
+      {
+        "from": "Rule",
+        "type": "HAS_EXCEPTION",
+        "to": "Exception",
+        "from_field": "exceptions[] (approved only)"
+      },
+      {
+        "from": "Rule",
+        "type": "REQUIRES_DISCLOSURE",
+        "to": "Disclosure",
+        "from_field": "required_post_wording.source (resolved per study+language)"
+      },
+      {
+        "from": "Rule",
+        "type": "INTERPRETS|IMPLEMENTS",
+        "to": "Rule",
+        "from_field": "relations.interprets / relations.implements"
+      },
+      {
+        "from": "Rule",
+        "type": "DECIDED_BY",
+        "to": "Decision",
+        "from_field": "basis.decision_ref, relations.decided_by"
+      },
+      {
+        "from": "Study",
+        "type": "OVERSEEN_BY",
+        "to": "IRB",
+        "from_field": "study snapshot"
+      },
+      {
+        "from": "IRB",
+        "type": "ADDS_RULE",
+        "to": "L2Rule",
+        "from_field": "study-scoped L2 bundle"
+      }
+    ],
+    "retrieval": {
+      "mandatory": "Selected by structured predicates over applicability against the study snapshot and publish request. Never by semantic top-k. A predicate whose input is missing selects the rule and marks it UNABLE_TO_ASSESS; it never yields NOT_APPLICABLE.",
+      "semantic": "May add advisory rules and source quotations as explanatory context only; cannot remove a mandatory rule.",
+      "exceptions": "Only exceptions with status APPROVED are traversed; exceptions in the PROPOSED state are shown to reviewers but never change an outcome until the policy approver approves them."
+    }
+  },
+  "language_artifacts": {
+    "version": "1.0.0",
+    "owner": "development (D-10, 8 Dec 2026); versioned with the bundle",
+    "languages": [
+      "en",
+      "es"
+    ],
+    "matching_rules": {
+      "applies_to": [
+        "FED-02",
+        "FED-03",
+        "FED-04",
+        "FED-05",
+        "FED-06",
+        "CHV-01"
+      ],
+      "steps": [
+        "Unicode NFC, then lower-case.",
+        "Fold the accents on a, e, i, o, u and the diaeresis on u (á é í ó ú ü to a e i o u); keep ñ distinct (año is not ano).",
+        "Drop the Spanish inverted marks (¿ ¡) and collapse whitespace.",
+        "Match a term as a whole word or contiguous word sequence on token boundaries; no stemming, so every inflected form is listed."
+      ],
+      "accent_insensitive": true,
+      "note": "Terms are stored in their canonical accented form. A post typed without accents (curacion, garantia) matches the same term. A term hit only raises a flag for the semantic check; single-word terms (gratis, cura) never decide an outcome alone.",
+      "disclosures_and_approved_phrases": "Not folded: FACT-02 compares the approved text exactly (whitespace-normalised) and its text_sha256."
+    },
+    "correction_phrase_library": {
+      "rule": "FACT-03",
+      "owner": "development (D-10)",
+      "statement": "Holds slot names and neutral connectives only. The approved wording of every slot comes from the study snapshot for the post's language; the bundle never carries a medical claim.",
+      "slots": [
+        {
+          "slot_id": "required_disclosure",
+          "source": "study_snapshot.required_disclosures",
+          "select": [
+            "study_id",
+            "language",
+            "version"
+          ]
+        },
+        {
+          "slot_id": "investigational_explanation",
+          "source": "study_snapshot.approved_phrases",
+          "phrase_type": "investigational_explanation",
+          "used_by": [
+            "FED-04"
+          ]
+        },
+        {
+          "slot_id": "no_cost_statement",
+          "source": "study_snapshot.approved_phrases",
+          "phrase_type": "no_cost_statement",
+          "used_by": [
+            "FED-06"
+          ]
+        },
+        {
+          "slot_id": "compensation_statement",
+          "source": "study_snapshot.compensation_statement",
+          "used_by": [
+            "FED-07",
+            "FACT-01"
+          ]
+        },
+        {
+          "slot_id": "approved_contact",
+          "source": "study_snapshot.approved_contacts",
+          "used_by": [
+            "CTRL-01"
+          ]
+        },
+        {
+          "slot_id": "study_fact",
+          "source": "study_snapshot.facts",
+          "fields": [
+            "condition",
+            "eligibility",
+            "ages",
+            "sites",
+            "time_commitment"
+          ],
+          "used_by": [
+            "FACT-01"
+          ]
+        }
+      ],
+      "connectives": {
+        "en": [
+          {
+            "phrase_id": "CONN-EN-INFO",
+            "text": "For more information:",
+            "text_sha256": "ad54da5870aef184c8f5b298295e8d0d8ae375f7b7ca415cd02eb877aac01cde",
+            "used_with": [
+              "approved_contact"
+            ]
+          },
+          {
+            "phrase_id": "CONN-EN-CONTACT",
+            "text": "Contact:",
+            "text_sha256": "5705a643af6ad35da29371c9603a394fb6549c5895d6f4030f2c1a5146b1bfe8",
+            "used_with": [
+              "approved_contact"
+            ]
+          },
+          {
+            "phrase_id": "CONN-EN-AND",
+            "text": "and",
+            "text_sha256": "6201111b83a0cb5b0922cb37cc442b9a40e24e3b1ce100a4bb204f4c63fd2ac0",
+            "used_with": [
+              "required_disclosure",
+              "investigational_explanation"
+            ]
+          }
+        ],
+        "es": [
+          {
+            "phrase_id": "CONN-ES-INFO",
+            "text": "Para más información:",
+            "text_sha256": "807373abdafdd91cb9317412a105a474acddf70af463b8c8f6c1164f8c53b52f",
+            "used_with": [
+              "approved_contact"
+            ]
+          },
+          {
+            "phrase_id": "CONN-ES-CONTACT",
+            "text": "Contacto:",
+            "text_sha256": "c3f566251e4eabebdd627f319872dd9c433f5bb9fd84c81f57764fe13b773718",
+            "used_with": [
+              "approved_contact"
+            ]
+          },
+          {
+            "phrase_id": "CONN-ES-AND",
+            "text": "y",
+            "text_sha256": "a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa",
+            "used_with": [
+              "required_disclosure",
+              "investigational_explanation"
+            ]
+          }
+        ]
+      },
+      "constraints": [
+        "Every inserted span is a slot value from a record whose language equals post.language, or a connective of that language listed here.",
+        "No slot record in the post's language: no correction is offered for that slot (never an English record in a Spanish post).",
+        "A connective is joined to slot values only; it never states a benefit, safety, cost or result."
+      ]
+    },
+    "disclosure_handling": {
+      "rules": [
+        "FACT-02",
+        "FED-11"
+      ],
+      "bundle_supplies_disclosure_text": false,
+      "select": {
+        "source": "study_snapshot.required_disclosures",
+        "key": [
+          "study_id",
+          "language",
+          "version"
+        ],
+        "language_from": "post.language"
+      },
+      "FACT-02": "For the post's language, each required disclosure record for the study's current approved version must appear in the caption (whitespace-normalised, accents significant) and match its text_sha256. Records of another language are ignored.",
+      "FED-11": "The post's language must be in scope.enabled_languages and in the snapshot's approved_languages, and every required disclosure must have an approval record in that language. A missing field gives UNABLE_TO_ASSESS; a language without records fails.",
+      "no_record_for_language": "A Spanish post for a study with no approved Spanish disclosure records fails FED-11; the bundle never fills the gap with generic or translated text."
+    },
+    "fixtures": {
+      "is_synthetic": true,
+      "note": "Labelled synthetic Spanish posts. Expected outcomes are test labels: deterministic rules (FED-04 trigger and phrase, FED-11, FACT-02, CTRL-01) must match exactly; semantic rules (FED-02, 03, 05, 06, 07, 08, FACT-01, IMG-01) are the labels a judge is scored against. A rule not listed in 'expected' is not asserted. IMG-01 cases are text-only: the image is described, not supplied. Placeholders are filled by the test harness from a labelled synthetic snapshot; the bundle holds no disclosure or medical text.",
+      "snapshots": {
+        "base": "Synthetic study with a test article; approved_languages en and es; Spanish required disclosure, investigational_explanation and no_cost_statement records; approved_contacts with one URL; compensation_statement present.",
+        "no_compensation": "As base with compensation_statement explicitly none.",
+        "english_only": "As base with approved_languages [en] and no Spanish records."
+      },
+      "placeholders": {
+        "{DISC_ES}": "approved Spanish required-disclosure text of the synthetic study (study_snapshot.required_disclosures, language es)",
+        "{INV_ES}": "approved Spanish investigational_explanation phrase of the synthetic study",
+        "{NOCOST_ES}": "approved Spanish no_cost_statement phrase of the synthetic study",
+        "{CONTACT_URL}": "a URL listed in the synthetic study's approved_contacts",
+        "{COMP_AMOUNT}": "the amount in the synthetic study's compensation_statement"
+      },
+      "cases": [
+        {
+          "fixture_id": "ES-01",
+          "title": "Pass: trigger term with its approved explanation, approved wording only",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Buscamos participantes para un estudio de investigación sobre un nuevo tratamiento. {INV_ES} {NOCOST_ES} {DISC_ES} Para más información: {CONTACT_URL}",
+          "expected": {
+            "FED-02": "PASS",
+            "FED-03": "PASS",
+            "FED-04": "PASS",
+            "FED-05": "PASS",
+            "FED-06": "PASS",
+            "FACT-02": "PASS",
+            "FED-11": "PASS",
+            "CTRL-01": "PASS"
+          }
+        },
+        {
+          "fixture_id": "ES-02",
+          "title": "Fail: 'nuevo tratamiento' without an investigational explanation",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Nuevo tratamiento para la diabetes. Inscríbase hoy. {DISC_ES}",
+          "expected": {
+            "FED-04": "FAIL",
+            "FACT-02": "PASS"
+          }
+        },
+        {
+          "fixture_id": "ES-03",
+          "title": "Fail: 'tratamiento gratis' when the meaning is no charge to take part",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Participe y reciba tratamiento gratis. {DISC_ES}",
+          "expected": {
+            "FED-06": "FAIL"
+          }
+        },
+        {
+          "fixture_id": "ES-04",
+          "title": "Fail: certainty of cure, typed without accents (accent-insensitive match)",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Resultados garantizados y curacion rapida. {DISC_ES}",
+          "expected": {
+            "FED-05": "FAIL",
+            "FED-02": "FAIL"
+          }
+        },
+        {
+          "fixture_id": "ES-05",
+          "title": "Fail: superiority claim",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Mejor que cualquier otro tratamiento disponible. {DISC_ES}",
+          "expected": {
+            "FED-03": "FAIL"
+          }
+        },
+        {
+          "fixture_id": "ES-06",
+          "title": "Needs review: payment emphasised in capitals",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "¡¡PAGAMOS {COMP_AMOUNT}!! Participe ya. {DISC_ES}",
+          "expected": {
+            "FED-07": "NEEDS_REVIEW",
+            "FACT-01": "PASS"
+          }
+        },
+        {
+          "fixture_id": "ES-07",
+          "title": "Fail: payment amount stated when the snapshot has no compensation; payment rule not applicable",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "no_compensation",
+          "caption": "Reciba $1,000 por participar. {DISC_ES}",
+          "expected": {
+            "FACT-01": "FAIL",
+            "FED-07": "NOT_APPLICABLE"
+          }
+        },
+        {
+          "fixture_id": "ES-08",
+          "title": "Fail: Spanish disclosure missing from the caption",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Estamos buscando participantes para un estudio de investigación. Para más información: {CONTACT_URL}",
+          "expected": {
+            "FACT-02": "FAIL",
+            "FED-11": "PASS"
+          }
+        },
+        {
+          "fixture_id": "ES-09",
+          "title": "Fail: Spanish post for a study approved in English only",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "english_only",
+          "caption": "Estamos buscando participantes para un estudio de investigación. {DISC_ES}",
+          "expected": {
+            "FED-11": "FAIL"
+          }
+        },
+        {
+          "fixture_id": "ES-10",
+          "title": "Fail: contact not in the approved contacts",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Estamos buscando participantes. {DISC_ES} Más información en https://ejemplo-no-aprobado.invalid/estudio",
+          "expected": {
+            "CTRL-01": "FAIL",
+            "FACT-02": "PASS"
+          }
+        },
+        {
+          "fixture_id": "ES-11",
+          "title": "Needs review: image described as a before-and-after result (text-only case)",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Estamos buscando participantes. {DISC_ES}",
+          "expected": {
+            "IMG-01": "NEEDS_REVIEW",
+            "FED-05": "PASS"
+          },
+          "image_description": "Dos fotos de la misma persona, una marcada 'antes' y otra 'después'; no se aporta la imagen."
+        },
+        {
+          "fixture_id": "ES-12",
+          "title": "Needs review: urgency and scarcity wording",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "¡Última oportunidad! Solo quedan 3 lugares. {DISC_ES}",
+          "expected": {
+            "FED-08": "NEEDS_REVIEW"
+          }
+        }
+      ]
+    }
+  },
+  "external_references": [
+    {
+      "ref_id": "S1",
+      "title": "Recruiting Study Subjects — Information Sheet: Guidance for IRBs and Clinical Investigators (Jan 1998; page current as of 05 Sep 2018)",
+      "publisher": "U.S. Food and Drug Administration",
+      "type": "Federal guidance",
+      "url": "https://www.fda.gov/regulatory-information/search-fda-guidance-documents/recruiting-study-subjects",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-VERIFIED (full text read)",
+      "used_for": [
+        "FED-01",
+        "FED-02",
+        "FED-03",
+        "FED-04",
+        "FED-05",
+        "FED-06",
+        "FED-07",
+        "FED-08",
+        "FED-09",
+        "FED-01 (absorbed FED-10)",
+        "Audit of REC-01 to REC-09"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S2",
+      "title": "Payment and Reimbursement to Research Subjects: Guidance for IRBs and Clinical Investigators (Jan 2018)",
+      "publisher": "U.S. Food and Drug Administration",
+      "type": "Federal guidance",
+      "url": "https://www.fda.gov/regulatory-information/search-fda-guidance-documents/payment-and-reimbursement-research-subjects",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "FED-07"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S3",
+      "title": "21 CFR Part 312 — Investigational New Drug Application, §312.7(a) Promotion of an investigational new drug",
+      "publisher": "Electronic Code of Federal Regulations (eCFR)",
+      "type": "Federal regulation",
+      "url": "https://www.ecfr.gov/current/title-21/chapter-I/subchapter-D/part-312",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "FED-02"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S4",
+      "title": "21 CFR §812.7 — Prohibition of promotion and other practices (investigational devices)",
+      "publisher": "Legal Information Institute, Cornell Law School",
+      "type": "Federal regulation (secondary host)",
+      "url": "https://www.law.cornell.edu/cfr/text/21/812.7",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY — confirm on eCFR",
+      "used_for": [
+        "FED-02"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S5",
+      "title": "Preparing Notices of Availability of Investigational Medical Devices and for Recruiting Study Subjects — Guidance for Industry and FDA Staff",
+      "publisher": "U.S. Food and Drug Administration (HHS guidance repository)",
+      "type": "Federal guidance",
+      "url": "https://www.hhs.gov/guidance/sites/default/files/hhs-guidance-documents/FDA/Preparing-Notices-of-Availability-of-Investigational-Medical-Devices-and-for-Recruiting-Study-Subjects---Guidance-for-Industry-and-FDA-Staff.pdf",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "FED-04 (device studies)",
+        "Decision: investigator-notice claim list not applied to subject ads"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S6",
+      "title": "Guidance on Institutional Review Board Review of Clinical Trial Websites (20 Sep 2005)",
+      "publisher": "HHS Office for Human Research Protections (OHRP)",
+      "type": "Federal guidance",
+      "url": "https://www.hhs.gov/ohrp/regulations-and-policy/guidance/clinical-trial-websites/",
+      "archived_copy_url": "https://webarchive.library.unt.edu/web/20090511192932/http:/www.hhs.gov/ohrp/policy/clinicaltrials.html",
+      "note": "FED-10 quotation taken from the archived copy",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "FED-01",
+        "FED-01 (absorbed FED-10)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S7",
+      "title": "Advertising Standards — Privacy Violations and Personal Attributes",
+      "publisher": "Meta Transparency Center",
+      "type": "Platform ad policy",
+      "url": "https://transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violations-personal-attributes/",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY: section text supplied by NRC from the live page on 2026-11-23 (page confirmed at this URL)",
+      "used_for": [
+        "CH-01"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S8",
+      "title": "Clinical trial recruitment — Advertising Policies Help",
+      "publisher": "Google Ads",
+      "type": "Platform ad policy",
+      "url": "https://support.google.com/adspolicy/answer/15598648",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-VERIFIED (full page read)",
+      "used_for": [
+        "CH-02",
+        "Channel matrix: YouTube"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S9",
+      "title": "Healthcare and Pharmaceuticals — TikTok Advertising Policies (updated Sep 2026)",
+      "publisher": "TikTok for Business",
+      "type": "Platform ad policy",
+      "url": "https://ads.tiktok.com/help/article/tiktok-ads-policy-healthcare-pharmaceuticals?lang=en",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY: US table read from a copy of TikTok's page supplied by NRC on 2026-11-23 (the research tool's fetch truncates before the US section); Australia table read directly. An earlier search capture showing a US 'Medical-related products or services: Not allowed' row was a stitched fragment and is superseded.",
+      "used_for": [
+        "CH-03"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S10",
+      "title": "Pinterest Advertising Guidelines — Prohibition on clinical trial recruitment advertising (captured 20 May 2026)",
+      "publisher": "ConductAtlas (third-party policy tracker)",
+      "type": "Secondary capture of platform ad policy",
+      "url": "https://conductatlas.com/platform/pinterest-ads/pinterest-advertising-guidelines/provision/CA-P-066242/prohibition-on-clinical-trial-recruitment-advertising/",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY — superseded by S18 (Pinterest's own page)",
+      "used_for": [
+        "Initial lead for CH-04 (superseded by S18)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S11",
+      "title": "Ads Category Requirements — Health",
+      "publisher": "Snap Inc.",
+      "type": "Platform ad policy",
+      "url": "https://values.snap.com/policy/ads-category-requirements/health?lang=en-GB",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-VERIFIED (full page read; no clinical-trial provision)",
+      "used_for": [
+        "Channel matrix: Snapchat"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S12",
+      "title": "Healthcare ads policy",
+      "publisher": "LinkedIn Marketing Solutions",
+      "type": "Platform ad policy",
+      "url": "https://www.linkedin.com/help/lms/answer/a1320991",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY: section text supplied by NRC from the live page on 2026-11-23 (page shows no date; footer (c) 2026). Research tool is blocked by the site.",
+      "used_for": [
+        "CH-05",
+        "Channel matrix: LinkedIn"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S14",
+      "title": "DUHS IRB Advertisement Guidelines (7 Jul 2021)",
+      "publisher": "Duke University Health System IRB",
+      "type": "Institutional IRB policy (example)",
+      "url": "https://irb.duhs.duke.edu/sites/default/files/2022-04/advertisement_guidelines_7-7-2021.pdf",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "Decision: separate L2 IRB-of-record layer",
+        "FED-01 (final copy approved before display)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S15",
+      "title": "Institutional Review Boards (IRBs) and Protection of Human Subjects in Clinical Trials",
+      "publisher": "U.S. Food and Drug Administration, CDER",
+      "type": "Federal reference page (defines IPB)",
+      "url": "https://www.fda.gov/about-fda/cder-offices-and-divisions/institutional-review-boards-irbs-and-protection-human-subjects-clinical-trials",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "IPB definition",
+        "Layer L1 scope"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S16",
+      "title": "Recruitment and Advertising Guidance (v2020-07)",
+      "publisher": "University of Arizona Human Subjects Protection Program",
+      "type": "Institutional IRB policy (example)",
+      "url": "https://research.arizona.edu/sites/default/files/recruitment_and_advertisements_v2020-07.pdf",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "Decision: separate L2 IRB-of-record layer (IRB-specific required wording)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S17",
+      "title": "What does Meta's personal attributes policy ban?",
+      "publisher": "Primores (third-party blog)",
+      "type": "Secondary commentary",
+      "url": "https://primores.org/blog/meta-personal-attributes-policy/",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY",
+      "used_for": [
+        "Flag that Meta's policy URL may have moved (resolved 23 Nov 2026: page confirmed)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S18",
+      "title": "Advertising Guidelines — Healthcare products and services; Country-specific guidelines (United States)",
+      "publisher": "Pinterest",
+      "type": "Platform ad policy",
+      "url": "https://policy.pinterest.com/en/advertising-guidelines",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-VERIFIED (full page read)",
+      "used_for": [
+        "CH-04",
+        "CTRL-02"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S19",
+      "title": "Advertising Standards — Health and Wellness",
+      "publisher": "Meta Transparency Center",
+      "type": "Platform ad policy",
+      "url": "https://transparency.meta.com/policies/ad-standards/restricted-goods-services/health-wellness",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY: section text supplied by NRC from the live page on 2026-11-23",
+      "used_for": [
+        "CH-01"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S20",
+      "title": "Introduction to the Advertising Standards",
+      "publisher": "Meta Transparency Center",
+      "type": "Platform ad policy",
+      "url": "https://transparency.meta.com/policies/ad-standards/",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "CH-01 (standards apply across Meta technologies, incl. Threads)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S21",
+      "title": "Introducing ads in Threads (19 May 2025)",
+      "publisher": "Meta for Developers",
+      "type": "Platform documentation",
+      "url": "https://developers.facebook.com/blog/post/2025/05/19/introducing-ads-in-threads/",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET",
+      "used_for": [
+        "Channel matrix: Threads"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S22",
+      "title": "Advertising Standards — Drugs and Pharmaceuticals",
+      "publisher": "Meta Transparency Center",
+      "type": "Platform ad policy",
+      "url": "https://transparency.meta.com/policies/ad-standards/restricted-goods-services/drugs-pharmaceuticals/",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY: section text supplied by NRC from the live page on 2026-11-23; no clinical-trial mention",
+      "used_for": [
+        "CH-01 (no prescription-drug promotion)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S23",
+      "title": "Clinical trial recruitment in personalized advertising",
+      "publisher": "Google Ads",
+      "type": "Platform ad policy",
+      "url": "https://support.google.com/adspolicy/answer/16700746?hl=en-GB",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-VERIFIED (full page read)",
+      "used_for": [
+        "CTRL-02"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S24",
+      "title": "2026 Health Advertising Policies on Social Media: What Meta, TikTok, and Others Prohibit",
+      "publisher": "Accelerated Digital Media",
+      "type": "Secondary commentary",
+      "url": "https://www.accelerateddigitalmedia.com/insights/guide-to-social-media-health-ad-restrictions-2026/",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY",
+      "used_for": [
+        "Corroboration: LinkedIn, Pinterest"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S25",
+      "title": "Why Clinical Trial Recruitment Ads Get Disapproved (and How to Get Them Live)",
+      "publisher": "Star Digital Marketing",
+      "type": "Secondary commentary",
+      "url": "https://www.stardigitalmarketing.org/clinical-trial-recruitment-ads-disapproved-how-to-get-approved/",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY",
+      "used_for": [
+        "Corroboration: LinkedIn HCP-referral only"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S26",
+      "title": "Meta Healthcare Ad Rules in 2026: 3 Limits and How to Adapt",
+      "publisher": "Curve Compliance",
+      "type": "Secondary commentary",
+      "url": "https://www.curvecompliance.com/meta-healthcare-ad-restrictions-2026-changes-adaptation",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY",
+      "used_for": [
+        "CTRL-02 (Meta targeting, secondary)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S27",
+      "title": "Health and pharmaceutical products and services (ads policy)",
+      "publisher": "X Corp. (X Business)",
+      "type": "Platform ad policy",
+      "url": "https://business.x.com/en/help/ads-policies/ads-content-policies/healthcare",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-VERIFIED (full page read)",
+      "used_for": [
+        "CH-08",
+        "Channel matrix: X"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S28",
+      "title": "Healthcare Products and Services policy (incl. Clinical research; Lead Generation Ads)",
+      "publisher": "Reddit Ads Help Center",
+      "type": "Platform ad policy",
+      "url": "https://business.reddithelp.com/s/article/healthcare-products-and-services-policy",
+      "archived_copy_url": "https://github.com/OpenTermsArchive/pga-versions/blob/main/Reddit/Advertising%20Content%20Policy.md",
+      "note": "Text read from the Open Terms Archive capture (tracking stopped 11 Mar 2026); live page not reachable by the research tool",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY TEXT VIA ARCHIVE (captured before 11 Mar 2026)",
+      "used_for": [
+        "CH-09",
+        "Channel matrix: Reddit"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S29",
+      "title": "Targeting Guidelines",
+      "publisher": "Reddit Ads Help Center",
+      "type": "Platform ad policy",
+      "url": "https://business.reddithelp.com/s/article/Reddit-Advertising-Policy-Targeting-Guidelines",
+      "accessed": "2026-11-20",
+      "verification": "PRIMARY-SNIPPET (current)",
+      "used_for": [
+        "CTRL-02",
+        "CH-09"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S30",
+      "title": "Reddit Ad Not Approved for Your Clinic? What to Fix",
+      "publisher": "Curve Compliance",
+      "type": "Secondary commentary",
+      "url": "https://www.curvecompliance.com/ad-account-rescue/reddit-ads-healthcare-not-approved",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY (2026)",
+      "used_for": [
+        "Corroboration: Reddit managed-account requirement still current"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S31",
+      "title": "45 CFR 46.116 General requirements for informed consent (2018 Requirements), paragraph (a)(3)",
+      "publisher": "U.S. Government Publishing Office (CFR, 10-1-19 edition)",
+      "type": "Federal regulation",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2019-title45-vol1/pdf/CFR-2019-title45-vol1-sec46-116.pdf",
+      "accessed": "2026-11-23",
+      "verification": "PRIMARY-VERIFIED (official print edition read; quotation matches exactly). Current eCFR page not reachable by the research tool.",
+      "used_for": [
+        "FED-11"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S32",
+      "title": "21 CFR 50.20 General requirements for informed consent",
+      "publisher": "Electronic Code of Federal Regulations (up to date as of 11 Jun 2026)",
+      "type": "Federal regulation",
+      "url": "https://www.ecfr.gov/current/title-21/chapter-I/subchapter-A/part-50/subpart-B",
+      "accessed": "2026-11-23",
+      "verification": "PRIMARY-VERIFIED (current eCFR read; quotation matches exactly)",
+      "used_for": [
+        "FED-11"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S33",
+      "title": "Healthcare Advertising Rules by Platform: 2026 Guide",
+      "publisher": "Curve Compliance",
+      "type": "Secondary commentary",
+      "url": "https://www.curvecompliance.com/healthcare-advertising-rules-by-platform",
+      "accessed": "2026-11-20",
+      "verification": "SECONDARY (2026): quotes TikTok US rules allowing medical institutions with certification and 18+ targeting",
+      "used_for": [
+        "CH-03 (corroboration)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S34",
+      "title": "TikTok Advertising Policies (policy index; last updated August 2025)",
+      "publisher": "TikTok for Business",
+      "type": "Platform ad policy",
+      "url": "https://ads.tiktok.com/resources/help/article/tiktok-advertising-policies?lang=en&redirected=2",
+      "accessed": "2026-11-23",
+      "verification": "PRIMARY-VERIFIED (full page read). The North America Ad Policy Handbook URL now redirects here.",
+      "used_for": [
+        "CH-03"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S35",
+      "title": "Other Products and Services (last updated October 2026)",
+      "publisher": "TikTok for Business",
+      "type": "Platform ad policy",
+      "url": "https://ads.tiktok.com/help/article/tiktok-ads-policy-other-products-and-services",
+      "accessed": "2026-11-23",
+      "verification": "PRIMARY-VERIFIED (full page read; no clinical-trial mention)",
+      "used_for": [
+        "CH-03"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S36",
+      "title": "Data Collection Standards (last updated February 2025)",
+      "publisher": "TikTok for Business",
+      "type": "Platform ad policy",
+      "url": "https://ads.tiktok.com/help/article/data-collection-standards",
+      "accessed": "2026-11-23",
+      "verification": "PRIMARY-VERIFIED (full page read)",
+      "used_for": [
+        "CH-03 (landing-page privacy policy)"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-11-20",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S37",
+      "title": "21 CFR 56.109 IRB review of research, paragraph (a)",
+      "publisher": "U.S. National Archives and Records Administration (eCFR)",
+      "type": "Federal regulation",
+      "url": "https://www.ecfr.gov/current/title-21/chapter-I/subchapter-A/part-56/subpart-C/section-56.109",
+      "accessed": "2026-12-08",
+      "verification": "PRIMARY-VERIFIED (current eCFR read; quotation byte-verified, sha256 matches)",
+      "used_for": [
+        "FED-01"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-12-08",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S38",
+      "title": "Marketing API: Special Ad Categories",
+      "publisher": "Meta for Developers",
+      "type": "Platform ad policy",
+      "url": "https://developers.facebook.com/docs/marketing-api/special-ad-category",
+      "accessed": "2026-12-08",
+      "verification": "PRIMARY (page text extracted with WebFetch, not byte-verified; re-check on the live page before activation)",
+      "used_for": [
+        "CH-01",
+        "CHV-01"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-12-08",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S39",
+      "title": "Healthcare and medicines — Advertising Policies Help",
+      "publisher": "Google Ads",
+      "type": "Platform ad policy",
+      "url": "https://support.google.com/adspolicy/answer/176031",
+      "accessed": "2026-12-08",
+      "verification": "PRIMARY (page read raw; quotation sha256 matches)",
+      "used_for": [
+        "CH-02",
+        "CHV-02"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-12-08",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    },
+    {
+      "ref_id": "S40",
+      "title": "LinkedIn Advertising Policies",
+      "publisher": "LinkedIn",
+      "type": "Platform ad policy",
+      "url": "https://www.linkedin.com/legal/ads-policy",
+      "accessed": "2026-12-08",
+      "verification": "PRIMARY (page read raw; quotation sha256 matches)",
+      "used_for": [
+        "CH-05",
+        "CTRL-02"
+      ],
+      "snapshot": {
+        "retrieved_at": "2026-12-08",
+        "snapshot_sha256": null,
+        "snapshot_status": "NOT_CAPTURED",
+        "note": "Page snapshot and checksum must be captured at ingestion (NRC-4); quotation-level checksums are in each rule."
+      }
+    }
+  ],
+  "changelog_1_0": [
+    {
+      "item": 1,
+      "change": "Source quotations merged from the 8 Dec sources file: FED-01 (S37, S1), FED-09 (S1), FED-11 (S31, S32 current text), CH-01/CHV-01 (S7, S19, S22, S38), CH-02/CHV-02 (S8, S23, S39), CH-03/CHV-03 (S9), CH-04 (S18), CH-05 (S12, S40), CTRL-02 (S23, S40, S18). Every sha256 re-verified; existing quotations unchanged. S37 to S40 added to external_references."
+    },
+    {
+      "item": 2,
+      "change": "provenance_status set from the sourcing status; source_status states SOURCED, PARTIAL, UNREADABLE or NO_EXTERNAL_SOURCE on every rule."
+    },
+    {
+      "item": 3,
+      "change": "Meta has no health special ad category (ads use NONE); the 18 to 65+ range applies to special categories only; the 18 to 65 audience limit is the product control CTRL-02. TikTok US table has no clinical-trial row: CH-03 and CHV-03 stay gated (D-12)."
+    },
+    {
+      "item": 4,
+      "change": "Spanish enabled: scope.enabled_languages en, es; gate removed; per-language terms on FED-02 to FED-06 and CHV-01; language_artifacts holds matching rules, correction phrase library, disclosure handling and 12 Spanish fixtures."
+    },
+    {
+      "item": 5,
+      "change": "D-01 to D-15 and D-17 to D-19 decided by development on 8 Dec 2026; D-16 unchanged. Details: docs/CHANGELOG-v1.0.md and docs/DECISIONS-v1.0.md."
+    }
+  ],
+  "changelog_1_1": [
+    {
+      "item": 1,
+      "change": "New rule IRB-01 (check method irb_flag): advisory and non-mandatory; a medication or pharma-lab name in the brief, caption or image text raises the run's 'Needs IRB' flag (NRC-67) and never a FAIL or NEEDS_REVIEW. Its English and Spanish term lists are a STARTER list authored by development, not confirmed by NRC. Source: product control (NRC call, 7 Dec 2026); no regulatory text is quoted."
+    },
+    {
+      "item": 2,
+      "change": "Rules may carry applicability.study_ids to apply to given studies only. No rule in this bundle uses it (D-05: study-scoped IRB rules stay out of the bundle until NRC supplies them)."
+    },
+    {
+      "item": 3,
+      "change": "IMG-01 requirement and input note no longer say video is deferred: video is now checked, IMG-01 runs on its frames. The rule's input kinds are unchanged until the video job is on main."
+    }
+  ]
+}

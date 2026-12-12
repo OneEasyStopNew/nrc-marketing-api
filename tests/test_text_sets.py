@@ -24,6 +24,7 @@ from app.services.providers.text_judge import (
     SimulatedTextJudge,
 )
 from app.services.validations import (
+    TEXT_SUGGESTION_JOB_KIND,
     VALIDATION_JOB_KINDS,
     VALIDATION_RUN_EVENT,
 )
@@ -60,6 +61,18 @@ class CountingJudge(SimulatedTextJudge):
         return await super().judge(request)
 
 
+# A suggestion job that ran before its fields is put back a few seconds out (WAIT_SECONDS plus
+# the worker's handling). Only that wait: a model retry has counted an attempt, and tests that
+# hold a field back use an hour, far past this window.
+_SUGGESTION_WAIT_WINDOW_SECONDS = 30
+_SUGGESTION_WAIT_DUE = text(
+    "UPDATE outbox_events SET available_at = now() WHERE processed_at IS NULL"
+    " AND available_at > now() AND available_at <= now() + make_interval(secs => :wait)"
+    " AND job_id IN (SELECT id FROM jobs WHERE kind = :kind AND attempt_count = 0)"
+    " RETURNING id"
+)
+
+
 async def _work(
     sessions: Sessions,
     scenario: SimulatedJudgeScenario = SCENARIO.PASS_ALL,
@@ -68,15 +81,20 @@ async def _work(
     **settings: Any,
 ) -> int:
     handler = ValidationJobHandler(judge=judge or SimulatedTextJudge(scenario))
-    return await run_once(
-        sessions,
-        {},
-        None,
-        get_settings().model_copy(update=settings),
-        event_handlers={
-            VALIDATION_RUN_EVENT: JobRunHandler(dict.fromkeys(VALIDATION_JOB_KINDS, handler))
-        },
-    )
+    run_settings = get_settings().model_copy(update=settings)
+    handlers = {VALIDATION_RUN_EVENT: JobRunHandler(dict.fromkeys(VALIDATION_JOB_KINDS, handler))}
+    ran = await run_once(sessions, {}, None, run_settings, event_handlers=handlers)
+    # Leased before its fields, the suggestion job waits and misses this pass (flaky in CI):
+    # bring only that short wait forward and run again.
+    for _ in range(3):
+        async with sessions() as db:
+            params = {"kind": TEXT_SUGGESTION_JOB_KIND, "wait": _SUGGESTION_WAIT_WINDOW_SECONDS}
+            moved = (await db.execute(_SUGGESTION_WAIT_DUE, params)).all()
+            await db.commit()
+        if not moved:
+            break
+        ran += await run_once(sessions, {}, None, run_settings, event_handlers=handlers)
+    return ran
 
 
 async def _creative(

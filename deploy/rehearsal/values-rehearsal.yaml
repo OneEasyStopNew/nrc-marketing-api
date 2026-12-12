@@ -18,10 +18,13 @@ worker:
     limits: {memory: 64Mi}
   terminationGracePeriodSeconds: 5
 
-# Staging keeps the media worker at 0 replicas (no live malware scanner yet), so its Deployment is
-# rendered and installed here with no pod; the stand-in has no media worker. A tag of its own: the
-# chart refuses the API image for it.
+# Staging runs the media worker (NRC-69), but the stand-in has no media worker image, so the
+# rehearsal keeps it at 0: its Deployment is rendered and installed here with no pod, and the
+# ServiceAccount check skips it. On staging infra makes media-worker with its Pod Identity
+# (nrc-platform-infra k8s/00-namespace-serviceaccounts.yaml). A tag of its own: the chart refuses
+# the API image for it.
 mediaWorker:
+  replicas: 0
   image:
     repository: nrc-standin
     tag: media-worker
