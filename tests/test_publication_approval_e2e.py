@@ -636,10 +636,10 @@ def video_validation_on() -> Iterator[None]:
     get_settings.cache_clear()
 
 
-@pytest.mark.usefixtures("video_validation_on")
-async def test_an_approved_reel_with_a_passing_video_validation_is_scheduled(scene: Scene) -> None:
-    # NRC-9: a Facebook Reel names its uploaded video, the video passes its validation, the
-    # reviewer approves it, and the publication is accepted through the real guard.
+async def _scheduled_reel(scene: Scene) -> tuple[httpx.Response, str]:
+    # A Facebook Reel names its uploaded video, the video passes its validation, the reviewer
+    # approves it and the publication is posted through the real guard. Returns the response
+    # and the video's asset id.
     tenant = scene.world.a
     asset = await video_asset(scene.connection, tenant)
     created = await scene.client.post(
@@ -689,7 +689,42 @@ async def test_an_approved_reel_with_a_passing_video_validation_is_scheduled(sce
         asset_id=UUID(asset),
     )
     body["approval_manifest_hash"] = view["manifest_sha256"]
-    response = await scene.post(body)
+    return await scene.post(body), asset
+
+
+@pytest.mark.usefixtures("video_validation_on")
+async def test_an_approved_reel_with_a_passing_video_validation_is_scheduled(scene: Scene) -> None:
+    response, asset = await _scheduled_reel(scene)
 
     assert response.status_code == 202, response.text
     assert (response.json()["content_type"], response.json()["asset_id"]) == ("short_video", asset)
+
+
+@pytest.mark.usefixtures("video_validation_on")
+async def test_a_reel_whose_stored_video_version_changes_after_scheduling_is_blocked_unsent(
+    scene: Scene,
+) -> None:
+    # NRC-9: the approval and the passing video validation are of one stored version of the
+    # video. If that object is written again before dispatch, nothing is sent to Meta.
+    response, asset = await _scheduled_reel(scene)
+    assert response.status_code == 202, response.text
+    assert response.json()["state"] == "QUEUED"
+
+    async def overwritten(db: AsyncSession) -> None:
+        # Same bytes, new S3 version id (the object was uploaded again).
+        await db.execute(
+            update(Asset).where(Asset.id == UUID(asset)).values(s3_version_id="v2-rewritten")
+        )
+
+    await scene.owner(overwritten)
+    assert await scene.run(publishing=_real_guard(scene)) == 1
+
+    body = await _read(scene, response.json()["publication_id"])
+    assert (body["state"], body["state_code"]) == ("BLOCKED", "APPROVAL_NOT_FRESH")
+    assert '"ASSET_CHANGED"' in body["state_message"]
+    # No provider call of any kind, no write, and no media URL was signed for it.
+    assert scene.meta.calls == []
+    assert scene.meta.sends() == 0
+    assert scene.instagram.calls == []
+    assert scene.media.signed == []
+    assert ("ASSET_CHANGED", "dispatch") in await _invalidations(scene)
