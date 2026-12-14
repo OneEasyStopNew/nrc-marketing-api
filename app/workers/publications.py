@@ -71,6 +71,7 @@ from app.schemas.channel_capabilities import ContentType, Network
 from app.schemas.social_access import DispatchAuthorization
 from app.services import dispatch_gate, jobs
 from app.services.channel_accounts import decrypt_account_token
+from app.services.creative_owners import owner_of
 from app.services.providers.instagram_publisher import (
     CONTAINER_GONE,
     DAILY_LIMIT_SUBCODE,
@@ -543,6 +544,7 @@ class PublicationDispatchHandler:
         """Re-read everything the post depends on, every media item included; raises
         PublicationBlockedError."""
         publisher, instagram = self._p.publisher, self._p.instagram
+        owner = owner_of(publication)
         if publisher is None or (
             publication.channel is AccountChannel.INSTAGRAM and instagram is None
         ):
@@ -551,11 +553,12 @@ class PublicationDispatchHandler:
             db,
             ContentTarget(
                 publication.tenant_id,
-                publication.creative_id,
-                publication.creative_version,
+                owner.creative_id,
+                owner.version,
                 publication.content_type,
                 asset_ids,
                 Network(publication.channel.value),
+                owner.kind,
             ),
             step.now,
         )
