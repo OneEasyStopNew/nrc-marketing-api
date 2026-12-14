@@ -770,7 +770,7 @@ class IdentifiablePerson(StrEnum):
 
 
 class CreativeKind(StrEnum):
-    # Which creative an approval or publication is for, and so which table creative_id names.
+    """Which creative an approval or publication is for, and so which table creative_id names."""
 
     # A generated creative (/creatives).
     CREATIVE = "creative"

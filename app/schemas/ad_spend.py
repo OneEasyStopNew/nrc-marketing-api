@@ -127,7 +127,7 @@ class SpendDay(ApiModel):
 
 
 class ReportStatus(StrEnum):
-    # Whether recruitment totals were recorded for these campaign codes and days.
+    """Whether recruitment totals were recorded for these campaign codes and days."""
 
     REPORTED = "REPORTED"
     # Nothing recorded yet: show "not reported yet", never a zero.
