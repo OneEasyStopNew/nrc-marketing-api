@@ -16,6 +16,7 @@ points: the contract's unit (see TextSpan).
 """
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Protocol
@@ -469,25 +470,37 @@ def phrase_matches(phrases: Iterable[str], text: str) -> list[re.Match[str]]:
     escaped literals. Offsets are into the original text.
     """
     alternatives = "|".join(
-        r"\s+".join(re.escape(word) for word in phrase.split())
+        r"\s+".join(re.escape(_fold_accents(word)) for word in phrase.split())
         for phrase in phrases
         if phrase.strip()
     )
     if not alternatives:
         return []
     pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE)
-    return list(pattern.finditer(text))
+    # Matched on the accent-folded NFC text (same length as the NFC text), so offsets are into the
+    # NFC text: callers take the excerpt from it to keep the writer's accents.
+    return list(pattern.finditer(_fold_accents(text)))
 
 
 def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
+    shown = unicodedata.normalize("NFC", text)
     return [
         Hit(
             f'Uses a phrase the rule "{content.title}" prohibits.',
             span=TextSpan(start=match.start(), end=match.end()),
-            excerpt=match.group(),
+            excerpt=shown[match.start() : match.end()],
         )
-        for match in phrase_matches(content.prohibited_phrases, text)
+        for match in phrase_matches(content.prohibited_phrases, shown)
     ]
+
+
+# The bundle's matching_rules: a e i o u and the diaeresis on u fold to the plain letter (curacion
+# matches curación); ñ stays distinct (año is not ano). One character to one, so spans line up.
+_ACCENT_FOLD: Final = str.maketrans("áéíóúüÁÉÍÓÚÜ", "aeiouuAEIOUU")
+
+
+def _fold_accents(value: str) -> str:
+    return unicodedata.normalize("NFC", value).translate(_ACCENT_FOLD)
 
 
 def applicable_rules(policy: PolicyBundleRead, kind: ValidationInputKind) -> dict[str, PolicyRule]:
