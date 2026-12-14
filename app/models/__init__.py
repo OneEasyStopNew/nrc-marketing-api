@@ -68,6 +68,7 @@ from app.models.validations import (
     TextValidationSet,
     ValidationRun,
     ValidationSpend,
+    VideoStageResult,
 )
 from app.models.x import XConnectSession
 from app.models.youtube import YouTubeConnectSession
@@ -150,6 +151,7 @@ __all__ = [
     "ValidationReport",
     "ValidationRun",
     "ValidationSpend",
+    "VideoStageResult",
     "XConnectSession",
     "YouTubeConnectSession",
 ]
