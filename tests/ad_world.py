@@ -29,7 +29,8 @@ from app.services.providers.meta_ads_api import (
     MetaStatus,
     SimulatedMetaAds,
 )
-from tests.conftest import AuthHeaders, Sessions, World, owner_session
+from scripts.seed_demo import SYNTHETIC_FACTS
+from tests.conftest import ALL_ROLES, AuthHeaders, Sessions, World, owner_session
 from tests.publication_world import CIPHER, FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import API, Api, seed_social_world
 
@@ -151,18 +152,29 @@ class Ads:
         return self.scene.auth(sub, self.tenant, **extra)
 
     async def settings(
-        self, cap: int = 100_000, irb: str = "IRB-2026-0417", apply_url: str | None = None
-    ) -> None:
+        self,
+        cap: int = 100_000,
+        irb: str | None = "IRB-2026-0417",
+        apply_url: str | None = None,
+    ) -> dict[str, Any]:
         response = await self.put_settings(cap, irb, apply_url)
         assert response.status_code == 200, response.text
+        saved: dict[str, Any] = response.json()
+        return saved
 
     async def put_settings(
-        self, cap: int = 100_000, irb: str = "IRB-2026-0417", apply_url: str | None = None
+        self,
+        cap: int = 100_000,
+        irb: str | None = "IRB-2026-0417",
+        apply_url: str | None = None,
     ) -> httpx.Response:
+        # irb=None leaves the field out of the body, as the web does for a study without one.
         url = f"{API}/studies/{self.scene.world.a.study_id}/ad-settings"
         current = await self.client.get(url, headers=self.headers("admin-a"))
         extra = {"If-Match": current.headers["ETag"]} if current.status_code == 200 else {}
-        body: dict[str, Any] = {"irb_number": irb, "monthly_spend_cap": cap, "currency": "USD"}
+        body: dict[str, Any] = {"monthly_spend_cap": cap, "currency": "USD"}
+        if irb is not None:
+            body["irb_number"] = irb
         if apply_url is not None:
             body["apply_url"] = apply_url
         return await self.client.put(url, headers=self.headers("admin-a", **extra), json=body)
@@ -231,6 +243,25 @@ class Ads:
         assert response.status_code == 200, response.text
         items: list[dict[str, Any]] = response.json()["items"]
         return items
+
+    async def add_snapshot(self, version: int, **facts_changes: object) -> None:
+        # The open study's next snapshot: the seeded facts with facts_changes applied.
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            db.add(
+                StudySnapshot(
+                    tenant_id=self.tenant,
+                    study_id=self.scene.world.a.study_id,
+                    version=version,
+                    title="[SYNTHETIC] Open study",
+                    recruitment_status=RecruitmentStatus.RECRUITING,
+                    language=Language.EN,
+                    facts={**SYNTHETIC_FACTS, **facts_changes},
+                    source_ref="synthetic:test-fixture",
+                    approved_by="synthetic-fixture",
+                    approved_at=datetime(2026, 12, 1, tzinfo=UTC),
+                    is_synthetic=True,
+                )
+            )
 
     async def change_study_facts(self, patch: dict[str, Any], drop: tuple[str, ...] = ()) -> str:
         """Edit the facts of the study's only snapshot, which the publication's creative pins.
@@ -305,16 +336,21 @@ async def build_ads(
     scene = Scene(client, auth, connection, world, sessions, guard, FakeMeta(), FakeMedia())
     scene.social = await seed_social_world(connection, world)
     tenant = world.a.tenant_id
-    # lead-a may both publish and approve: the two-person rule must still stop them.
+    # lead-a may both publish and approve: the two-person rule must still stop them. solo-a
+    # holds every role, so acts alone once one-person mode is on (NRC-65).
     async with owner_session(connection, tenant) as db:
         db.add(Membership(tenant_id=tenant, user_sub="lead-a", roles=["publisher", "reviewer"]))
+        db.add(Membership(tenant_id=tenant, user_sub="solo-a", roles=ALL_ROLES))
         await db.flush()
-        db.add(MembershipStudy(tenant_id=tenant, user_sub="lead-a", study_id=world.a.study_id))
+        db.add_all(
+            MembershipStudy(tenant_id=tenant, user_sub=sub, study_id=world.a.study_id)
+            for sub in ("lead-a", "solo-a")
+        )
     api = Api(client, auth, tenant)
     set_id, _ = await api.team(
         "Brand North",
         [scene.social.a_fb, scene.social.a_fb2],
-        ["publisher-a", "reviewer-a", "lead-a"],
+        ["publisher-a", "reviewer-a", "lead-a", "solo-a"],
         "publish",
     )
     scene.set_id = set_id

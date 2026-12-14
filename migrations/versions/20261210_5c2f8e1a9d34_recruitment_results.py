@@ -12,11 +12,11 @@ FORCE, tenant_isolation on app.tenant_id). Grants: marketing_app may read and ad
 revisions (insert-only), and read, add and update current totals; nothing may DELETE.
 marketing_worker gets nothing.
 
-down_revision is PR 86's apply links (b7e3c91d4a52), which sits on PR 83's provider balance
-entries (8985eefe38a6) on main's e9b4d2a68c15 (after release batch 3a).
+down_revision is c9e4b7a1d3f6, the head of release batch 3b (14 Dec), which carries PR 83's
+provider balance entries and PR 86's apply links.
 
 Revision ID: 5c2f8e1a9d34
-Revises: b7e3c91d4a52
+Revises: c9e4b7a1d3f6
 Create Date: 2026-12-10 12:00:00.000000
 """
 
@@ -27,7 +27,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "5c2f8e1a9d34"
-down_revision: str | None = "b7e3c91d4a52"
+down_revision: str | None = "c9e4b7a1d3f6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

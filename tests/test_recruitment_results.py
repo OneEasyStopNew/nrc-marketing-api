@@ -58,7 +58,7 @@ HEADER = "campaign_code,date,lead,contacted,screened,enrolled,not_eligible,lost"
 LABEL = "December export"
 GROUPS = [group.value for group in StageGroup]
 # The revision before NRC-54's tables, and the one before the stage groups.
-TABLES_DOWN_REVISION = "b7e3c91d4a52"
+TABLES_DOWN_REVISION = "c9e4b7a1d3f6"
 STAGE_GROUPS_DOWN_REVISION = "5c2f8e1a9d34"
 TABLES = ("recruitment_result_imports", "recruitment_results", "recruitment_result_revisions")
 # Test-only stage names: the real 16 eClinPro stages are not known yet (TODO in STAGE_GROUPS).
