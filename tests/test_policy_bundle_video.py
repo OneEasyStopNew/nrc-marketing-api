@@ -31,6 +31,7 @@ VIDEO_RULES = frozenset(
         *(f"FED-0{n}" for n in range(2, 10)),
         "FACT-01",
         "FACT-02",
+        "CTRL-01",
         "IMG-01",
         "CHV-01",
         "CHV-02",
@@ -38,8 +39,6 @@ VIDEO_RULES = frozenset(
         "IRB-01",
     }
 )
-# Removed from v1.2.0 by Firoz on 14 Dec: not checked until a judged check has the contact facts.
-REMOVED_RULE = "CTRL-01"
 
 
 def rule_of(document: dict[str, Any], rule_id: str) -> dict[str, Any]:
@@ -62,20 +61,27 @@ def test_v1_2_adds_video_to_the_decided_rules_and_changes_nothing_else() -> None
     assert V1_2["bundle"]["bundle_version"] == "1.2.0"
     assert V1_2["bundle"]["supersedes"] == "1.1.0"
     assert V1_2["bundle"]["bundle_id"] == V1_1["bundle"]["bundle_id"]
-    assert [r["rule_id"] for r in V1_2["rules"]] == [
-        r["rule_id"] for r in V1_1["rules"] if r["rule_id"] != REMOVED_RULE
-    ]
+    assert [r["rule_id"] for r in V1_2["rules"]] == [r["rule_id"] for r in V1_1["rules"]]
     assert {r["rule_id"] for r in V1_2["rules"] if "video" in r["check"].get("inputs", [])} == (
         VIDEO_RULES
     )
     for old in V1_1["rules"]:
-        if old["rule_id"] == REMOVED_RULE:
-            continue
         new = copy.deepcopy(rule_of(V1_2, old["rule_id"]))
-        if old["rule_id"] == "FED-01":
-            # Only its implemented_by link to the removed rule goes.
-            assert new["relations"]["implemented_by"] == []
-            new["relations"]["implemented_by"] = old["relations"]["implemented_by"]
+        if old["rule_id"] == "CTRL-01":
+            # Its contact field and the words that name it change (see the test below); its
+            # version goes up once, with the video input.
+            for holder, key in (
+                (new["applicability"], "requires_context"),
+                (new["check"], "reads_snapshot_fields"),
+            ):
+                assert "study.contact_url" in holder[key]
+                holder[key] = [
+                    "study.approved_contacts" if f == "study.contact_url" else f
+                    for f in holder[key]
+                ]
+            assert new["title"] != old["title"]
+            assert new["requirement"] != old["requirement"]
+            new["title"], new["requirement"] = old["title"], old["requirement"]
         if old["rule_id"] == "CTX-01":
             # Only its contact field changes: contact_url, not approved_contacts (see the test
             # below), with the rule version one higher.
@@ -114,7 +120,7 @@ def test_v1_2_records_the_decision_and_the_change() -> None:
     assert "D-20" in V1_2["changelog_1_2"][0]["change"]
     assert "deferred" not in V1_2["evaluation_contract"]["input_tokens"]
     # Nothing else in the document moved: only the bundle header, the decisions, the changelog,
-    # the input tokens, the rules and what referred to the removed rule differ from v1.1.0.
+    # the input tokens, the rules and the contact references differ from v1.1.0.
     changed = {key for key in V1_2 if V1_2[key] != V1_1.get(key)}
     assert changed == {
         "bundle",
@@ -122,7 +128,6 @@ def test_v1_2_records_the_decision_and_the_change() -> None:
         "decisions",
         "changelog_1_2",
         "evaluation_contract",
-        "retired_rules",
         "language_artifacts",
         "study_context_schema",
     }
@@ -135,10 +140,14 @@ def test_the_study_contact_is_contact_url_and_names_a_real_study_fact() -> None:
     assert "approved_contacts" not in StudyFacts.model_fields
     assert "approved_contacts" not in V1_2["study_context_schema"]
     assert "contact_url" in V1_2["study_context_schema"]
-    ctx = rule_of(V1_2, "CTX-01")
-    for fields in (ctx["applicability"]["requires_context"], ctx["check"]["reads_snapshot_fields"]):
-        assert "study.contact_url" in fields
-        assert "study.approved_contacts" not in fields
+    for rule_id in ("CTX-01", "CTRL-01"):
+        rule = rule_of(V1_2, rule_id)
+        for fields in (
+            rule["applicability"]["requires_context"],
+            rule["check"]["reads_snapshot_fields"],
+        ):
+            assert fields.count("study.contact_url") == 1, rule_id
+            assert "study.approved_contacts" not in fields, rule_id
     slots = V1_2["language_artifacts"]["correction_phrase_library"]["slots"]
     assert next(s for s in slots if s["slot_id"] == "approved_contact")["source"] == (
         "study_snapshot.contact_url"
@@ -152,27 +161,23 @@ def test_the_study_contact_is_contact_url_and_names_a_real_study_fact() -> None:
     assert "approved_contacts" not in json.dumps(scrubbed, ensure_ascii=False)
 
 
-def test_ctrl_01_is_gone_from_v1_2_and_nothing_but_history_names_it() -> None:
-    assert REMOVED_RULE in {r["rule_id"] for r in V1_1["rules"]}
-    assert REMOVED_RULE not in {r["rule_id"] for r in V1_2["rules"]}
+def test_ctrl_01_stays_a_mandatory_exact_match_on_contact_url() -> None:
+    rule = rule_of(V1_2, "CTRL-01")
+    assert rule["outcome_policy"]["mandatory"] is True
+    assert rule["outcome_policy"]["on_violation"] == "FAIL"
+    assert rule["outcome_policy"]["on_missing_evidence"] == "UNABLE_TO_ASSESS"
+    assert "contact_url" in rule["requirement"]
+    assert "approved_contacts" not in rule["requirement"]
+    assert rule["check"]["inputs"] == ["text", "image_ocr", "video"]
     graph = to_graph(verify_document(V1_2))
-    # No node of it is left: not the rule, its interpretation (-I1) or a quotation clause (-Q1).
-    assert [n.node_key for n in graph.nodes if n.node_key.startswith(REMOVED_RULE)] == []
-    assert REMOVED_RULE not in {r.rule_id for r in graph.rules}
-    # What is left in the text is the record of the earlier decision (D-08), D-20 and the change.
-    scrubbed = copy.deepcopy(V1_2)
-    scrubbed.pop("changelog_1_2")
-    scrubbed["decisions"] = [
-        d for d in scrubbed["decisions"] if d["decision_id"] not in {"D-08", "D-20"}
-    ]
-    assert REMOVED_RULE not in json.dumps(scrubbed, ensure_ascii=False)
-    decision = next(d for d in V1_2["decisions"] if d["decision_id"] == "D-20")
-    assert "CTRL-01 removed by Firoz, 14 Dec: not checked" in decision["decision"]
-    assert any(REMOVED_RULE in item["change"] for item in V1_2["changelog_1_2"])
-    # The Spanish fixture written for it is gone; the others no longer expect it.
+    graph_rule = next(r for r in graph.rules if r.rule_id == "CTRL-01")
+    assert graph_rule.mandatory is True
+    # Its provenance node (the interpretation) is still imported, unapproved.
+    assert any(n.node_key == "CTRL-01-I1" and not n.approved for n in graph.nodes)
+    # The Spanish fixtures written for it are kept.
     cases = V1_2["language_artifacts"]["fixtures"]["cases"]
-    assert "ES-10" not in {c["fixture_id"] for c in cases}
-    assert all(REMOVED_RULE not in c["expected"] for c in cases)
+    assert {"ES-01", "ES-10"} <= {c["fixture_id"] for c in cases}
+    assert next(c for c in cases if c["fixture_id"] == "ES-10")["expected"]["CTRL-01"] == "FAIL"
 
 
 def test_the_real_v1_2_bundle_maps_video_onto_exactly_the_decided_rule_nodes() -> None:
@@ -190,7 +195,12 @@ def test_the_real_v1_2_bundle_maps_video_onto_exactly_the_decided_rule_nodes() -
     ]
     assert kinds["FACT-02"] == [ValidationInputKind.TEXT, ValidationInputKind.VIDEO]
     assert kinds["IMG-01"] == [ValidationInputKind.IMAGE, ValidationInputKind.VIDEO]
-    assert REMOVED_RULE not in kinds
+    assert kinds["CTRL-01"] == [
+        ValidationInputKind.TEXT,
+        ValidationInputKind.IMAGE_TEXT,
+        ValidationInputKind.IMAGE,
+        ValidationInputKind.VIDEO,
+    ]
     assert kinds["IRB-01"] == [
         ValidationInputKind.BRIEF,
         ValidationInputKind.TEXT,

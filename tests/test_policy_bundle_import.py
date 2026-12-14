@@ -739,7 +739,7 @@ async def test_v1_2_stores_video_on_the_decided_rule_nodes_and_exports_unchanged
     # D-20: the rules a video is checked against; the active policy's applies_to is these kinds.
     video_rules = {
         *(f"FED-0{n}" for n in range(2, 10)),
-        *("FACT-01", "FACT-02", "IMG-01", "CHV-01", "CHV-02", "CHV-03", "IRB-01"),
+        *("FACT-01", "FACT-02", "CTRL-01", "IMG-01", "CHV-01", "CHV-02", "CHV-03", "IRB-01"),
     }
     await run_import(connection, world, draft, copy.deepcopy(DOCUMENT_V1_2))
 

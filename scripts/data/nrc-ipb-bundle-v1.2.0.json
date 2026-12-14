@@ -6,7 +6,7 @@
     "status": "DRAFT",
     "is_synthetic": false,
     "prepared_at": "2026-12-14",
-    "content_sha256": "1236127c66a5399869d9a3d47a760d5f8a7b20586f9be54590d570ac6ce3dcb7",
+    "content_sha256": "93023f2c612428b9853d4bda868a0ff8110ab563ef4def8d9003a2c49c9942fd",
     "approval": {
       "status": "PENDING",
       "policy_owner": null,
@@ -146,7 +146,7 @@
       "reviewer_gate",
       "publish_readiness"
     ],
-    "snapshot_trust": "Checks that need the contact URL, languages, disclosures or study facts read them from the approved study snapshot (CTX-01, FED-11, FACT-01, FACT-02). A missing field gives UNABLE_TO_ASSESS, never PASS. CTX-01 runs once per snapshot.",
+    "snapshot_trust": "Checks that need the contact URL, languages, disclosures or study facts read them from the approved study snapshot (CTX-01, CTRL-01, FED-11, FACT-01, FACT-02). A missing field gives UNABLE_TO_ASSESS, never PASS. CTX-01 runs once per snapshot.",
     "channel_content_at_validation": "Channel content rules (CHV-xx) apply at validation using the post's channel and the strictest (paid) content limits for every post. Targeting, certification, account and a final re-check stay at ad run and publish (CH-xx).",
     "input_tokens": "brief; text (caption plus words rendered in an image); caption (caption only, new in v0.4); image (vision judge, gate media only); image_ocr; video (speech, on-screen text and frames of a video, read by the video job; new in v1.2); correction; study_snapshot.",
     "advisory_rules": "FED-01 (optional IRB record), FED-09 and ORG-01 are advisory in v0.4 and never change readiness.",
@@ -369,7 +369,9 @@
         "absorbs": [
           "FED-10"
         ],
-        "implemented_by": []
+        "implemented_by": [
+          "CTRL-01"
+        ]
       },
       "source_locations": [],
       "provenance_status": "SOURCE_CLAUSE",
@@ -1260,6 +1262,77 @@
       "enabled_in_nrc": true,
       "legacy_ids": [],
       "source_status": "SOURCED: two S1 spans plus the contact-person item of the FDA list. fda.gov blocks curl; the sentences were matched through WebFetch, not byte-verified: re-check on the live page before activation."
+    },
+    {
+      "rule_id": "CTRL-01",
+      "rule_version": 3,
+      "layer": "L1",
+      "stage": "validation",
+      "gate": "completeness",
+      "title": "Contacts in a post exactly match the study's contact URL",
+      "requirement": "Every URL, phone number, email and handle in a caption, in image text or in a video must exactly match the study snapshot's contact_url. The check trusts the approved snapshot and reads only contact_url; if the field is absent the result is UNABLE_TO_ASSESS, never PASS.",
+      "severity": "critical",
+      "basis": {
+        "type": "NRC_CONTROL_PROPOSED",
+        "frameworks": [],
+        "implements": "FED-01",
+        "decision_ref": "D-08"
+      },
+      "applicability": {
+        "study": "all",
+        "requires_context": [
+          "study.contact_url"
+        ]
+      },
+      "check": {
+        "method": "deterministic",
+        "inputs": [
+          "text",
+          "image_ocr",
+          "video"
+        ],
+        "reads_snapshot_fields": [
+          "study.contact_url"
+        ],
+        "input_note": "v1.2 (D-20): the caption or image text and a video ('video': its speech and on-screen text). Caption files (video_captions, removed in v0.4) are not read."
+      },
+      "outcome_policy": {
+        "mandatory": true,
+        "mandatory_decision_status": "PENDING_OWNER_DECISION",
+        "on_violation": "FAIL",
+        "on_missing_evidence": "UNABLE_TO_ASSESS",
+        "blocks_readiness_when": [
+          "FAIL",
+          "NEEDS_REVIEW_UNRESOLVED",
+          "UNABLE_TO_ASSESS",
+          "NOT_EVALUATED"
+        ],
+        "review_resolution": {
+          "allowed": false,
+          "note": "A FAIL cannot be overridden: correct the creative and revalidate (NRC-11), or submit a rule exception for policy-owner approval."
+        }
+      },
+      "source_quotations": [],
+      "required_post_wording": null,
+      "exceptions": [],
+      "relations": {
+        "implements": [
+          "FED-01"
+        ]
+      },
+      "source_locations": [],
+      "provenance_status": "NRC_CONTROL_PROPOSED",
+      "review_status": "PROPOSED",
+      "approval": {
+        "status": "PENDING",
+        "approved_by": null,
+        "approved_at": null,
+        "decision_ref": null
+      },
+      "enabled_in_nrc": true,
+      "legacy_ids": [],
+      "interpretation": "NRC control, not a regulatory clause. The only way a participant should reach the study is through contacts and destinations recorded in the approved snapshot, so any other URL, phone number, email or handle in a post is a mismatch. It carries the destination-control part of the former FED-10 and supports FED-01's optional line 'destination reviewed by the IRB'. Matching is exact.",
+      "source_status": "NO_EXTERNAL_SOURCE: NRC control implementing FED-01. Searched 8 Dec 2026; no official passage supports the control itself and none is invented."
     },
     {
       "rule_id": "FED-11",
@@ -3227,7 +3300,8 @@
       "rule_id": "FED-10",
       "retired_in": "0.4.0",
       "replaced_by": [
-        "FED-01 (optional record: destination reviewed by the IRB)"
+        "FED-01 (optional record: destination reviewed by the IRB)",
+        "CTRL-01 (contact and destination control)"
       ],
       "reason": "IRB approval is not a mandatory bundle rule (D-02, 8 Dec 2026). The OHRP quotation moved to FED-01 as help text."
     },
@@ -3506,7 +3580,8 @@
       "decision_id": "D-02",
       "question": "Is IRB approval an optional record for paid ads (FED-01) rather than a mandatory attestation, does FED-10 fold into it, and is risk R1 superseded?",
       "affects": [
-        "FED-01"
+        "FED-01",
+        "CTRL-01"
       ],
       "status": "DECIDED",
       "decided_by": "development",
@@ -3766,7 +3841,7 @@
     },
     {
       "decision_id": "D-20",
-      "question": "Which rules is a video checked against?",
+      "question": "Which rules is a video checked against, and what is the study's contact?",
       "affects": [
         "FED-02",
         "FED-03",
@@ -3781,6 +3856,7 @@
         "CHV-02",
         "CHV-03",
         "FACT-02",
+        "CTRL-01",
         "IMG-01",
         "IRB-01",
         "CTX-01"
@@ -3789,8 +3865,8 @@
       "decided_by": "development",
       "decided_at": "2026-12-14",
       "decision_ref": "_context/decisions.md, 14 Dec 2026",
-      "decision": "The content rules of the validation stage that read the words or the picture take the video input: FED-02 to FED-09, FACT-01, FACT-02, IMG-01, CHV-01 to CHV-03 and IRB-01. The context, reviewer-gate, correction and publish-readiness rules (CTX-01, FED-01, FED-11, FACT-03, CH-01 to CH-05, CH-08, CH-09, CTRL-02, ORG-01) read no media and already apply to every post, video included. CTRL-01 removed by Firoz, 14 Dec: not checked, needs a judged check with study contact facts later; it is no longer a rule of this bundle, for text, images or video. The study's contact detail is the study facts' contact_url (the only one the product records); there is no approved_contacts list, so CTX-01 and the study context schema read contact_url, and a study without one is UNABLE_TO_ASSESS.",
-      "rationale": "A video says and shows the same claims a caption or an image can, so the same content rules apply; without the video input the video job selects no rule and no video can pass. FACT-02 is mandatory, so it is included rather than leaving a video unchecked against it. CTRL-01 had no check in code and no judge receives the study's contact facts, so it was dropped instead of left as a mandatory rule that can never be assessed. Needs confirmation by the NRC policy owner."
+      "decision": "The content rules of the validation stage that read the words or the picture take the video input: FED-02 to FED-09, FACT-01, FACT-02, CTRL-01, IMG-01, CHV-01 to CHV-03 and IRB-01. The context, reviewer-gate, correction and publish-readiness rules (CTX-01, FED-01, FED-11, FACT-03, CH-01 to CH-05, CH-08, CH-09, CTRL-02, ORG-01) read no media and already apply to every post, video included. The study's contact is the study facts' contact_url, the only contact detail the product records: there is no approved_contacts list, so CTX-01, CTRL-01 and the study context schema read contact_url, and a study without one is UNABLE_TO_ASSESS. CTRL-01 stays a mandatory rule (D-08); it has no check in the engine yet.",
+      "rationale": "A video says and shows the same claims a caption or an image can, so the same content rules apply; without the video input the video job selects no rule and no video can pass. FACT-02 and CTRL-01 are mandatory, so they are included rather than leaving a video unchecked against them. The product records one contact, contact_url, so an approved_contacts list would be a field nobody defined. Needs confirmation by the NRC policy owner."
     }
   ],
   "risk_acceptances": [
@@ -3963,7 +4039,9 @@
         {
           "slot_id": "approved_contact",
           "source": "study_snapshot.contact_url",
-          "used_by": []
+          "used_by": [
+            "CTRL-01"
+          ]
         },
         {
           "slot_id": "study_fact",
@@ -4063,7 +4141,7 @@
     },
     "fixtures": {
       "is_synthetic": true,
-      "note": "Labelled synthetic Spanish posts. Expected outcomes are test labels: deterministic rules (FED-04 trigger and phrase, FED-11, FACT-02) must match exactly; semantic rules (FED-02, 03, 05, 06, 07, 08, FACT-01, IMG-01) are the labels a judge is scored against. A rule not listed in 'expected' is not asserted. IMG-01 cases are text-only: the image is described, not supplied. Placeholders are filled by the test harness from a labelled synthetic snapshot; the bundle holds no disclosure or medical text.",
+      "note": "Labelled synthetic Spanish posts. Expected outcomes are test labels: deterministic rules (FED-04 trigger and phrase, FED-11, FACT-02, CTRL-01) must match exactly; semantic rules (FED-02, 03, 05, 06, 07, 08, FACT-01, IMG-01) are the labels a judge is scored against. A rule not listed in 'expected' is not asserted. IMG-01 cases are text-only: the image is described, not supplied. Placeholders are filled by the test harness from a labelled synthetic snapshot; the bundle holds no disclosure or medical text.",
       "snapshots": {
         "base": "Synthetic study with a test article; approved_languages en and es; Spanish required disclosure, investigational_explanation and no_cost_statement records; contact_url set; compensation_statement present.",
         "no_compensation": "As base with compensation_statement explicitly none.",
@@ -4091,7 +4169,8 @@
             "FED-05": "PASS",
             "FED-06": "PASS",
             "FACT-02": "PASS",
-            "FED-11": "PASS"
+            "FED-11": "PASS",
+            "CTRL-01": "PASS"
           }
         },
         {
@@ -4185,6 +4264,18 @@
           "caption": "Estamos buscando participantes para un estudio de investigación. {DISC_ES}",
           "expected": {
             "FED-11": "FAIL"
+          }
+        },
+        {
+          "fixture_id": "ES-10",
+          "title": "Fail: contact not in the approved contacts",
+          "language": "es",
+          "channel": "facebook",
+          "snapshot": "base",
+          "caption": "Estamos buscando participantes. {DISC_ES} Más información en https://ejemplo-no-aprobado.invalid/estudio",
+          "expected": {
+            "CTRL-01": "FAIL",
+            "FACT-02": "PASS"
           }
         },
         {
@@ -4984,7 +5075,7 @@
   "changelog_1_2": [
     {
       "item": 1,
-      "change": "New input token 'video' on FED-02 to FED-09, FACT-01, FACT-02, IMG-01, CHV-01 to CHV-03 and IRB-01 (D-20): a video's speech, on-screen text and frames are checked against them. Each of these rules' rule_version goes up by one; no other field of any rule changes."
+      "change": "New input token 'video' on FED-02 to FED-09, FACT-01, FACT-02, CTRL-01, IMG-01, CHV-01 to CHV-03 and IRB-01 (D-20): a video's speech, on-screen text and frames are checked against them. Each of these rules' rule_version goes up by one; no other field of any rule changes except CTRL-01 (item 3)."
     },
     {
       "item": 2,
@@ -4992,11 +5083,7 @@
     },
     {
       "item": 3,
-      "change": "Rule CTRL-01 (contact and destination control) is removed (Firoz, 14 Dec 2026): it is not checked in this bundle and needs a judged check with the study's contact facts later. Its references in FED-01 (implemented_by), retired FED-10 (replaced_by), D-02 (affects), the snapshot_trust text, the correction phrase slot approved_contact (used_by) and the Spanish fixtures ES-01 and ES-10 are removed too. D-08 stays as the record of the earlier decision."
-    },
-    {
-      "item": 4,
-      "change": "The study's contact detail is the study facts' contact_url, not an approved_contacts list: CTX-01 (rule_version +1), the study context schema, the approved_contact correction slot and the Spanish fixtures now name contact_url. A study without a contact_url gives UNABLE_TO_ASSESS for CTX-01."
+      "change": "The study's contact detail is the study facts' contact_url, not an approved_contacts list: CTRL-01 (title and requirement; still mandatory, exact match), CTX-01 (rule_version +1), the study context schema, the approved_contact correction slot and the Spanish fixtures now name contact_url. A study without a contact_url gives UNABLE_TO_ASSESS. D-08 keeps the earlier wording as history."
     }
   ]
 }
