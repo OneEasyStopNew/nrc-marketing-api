@@ -582,11 +582,13 @@ uv run python -m scripts.import_policy_graph --tenant-id <tenant> --bundle-id <b
 # 6. As policy_admin: POST .../transitions {"command": "activate", "reason": "..."}
 ```
 
-The policy bundle document (v1.0, `scripts/data/nrc-ipb-bundle-v1.0.json`) is imported the same
-way, into an empty DRAFT, and checked against its checksums first:
+The policy bundle document is imported the same way, into an empty DRAFT, and checked against its
+checksums first. The go-live version is v1.2.0 (`scripts/data/nrc-ipb-bundle-v1.2.0.json`): v1.1.0
+(v1.0 plus IRB-01) with the `video` input on the rules a video is checked against, so the video
+check selects them. Without `--file` the importer reads v1.0, which has no rule for video.
 
 ```powershell
-uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle>
+uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle> --file scripts/data/nrc-ipb-bundle-v1.2.0.json
 ```
 
 The whole document is stored on the bundle, so nothing is lost. Only the rules that run inside
