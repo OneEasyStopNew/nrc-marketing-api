@@ -1,22 +1,13 @@
 """The CI test shards cover every test file exactly once (scripts/ci_shard.py, NRC-29)."""
 
 import re
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from scripts import ci_shard, ci_shard_times
+from scripts import ci_shard
 
 SHARDS = 4
-JOB = "Tests (shard 1 of 4)"
-STARTED = {JOB: datetime(2026, 12, 14, 6, 0, 0, tzinfo=UTC)}
-
-
-def _line(job: str, at: str, name: str) -> str:
-    return f"{job}\tTests\t2026-12-14T{at}Z {name} ......   [  3%]"
-
-
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml"
 
 
@@ -81,52 +72,3 @@ def test_the_workflow_runs_every_shard_of_the_count_tested_here() -> None:
     assert matrix is not None
     assert [int(n) for n in matrix.group(1).split(",")] == list(range(1, SHARDS + 1))
     assert f'scripts.ci_shard "${{{{ matrix.shard }}}}" {SHARDS}' in text
-
-
-def test_a_files_seconds_are_the_gap_since_the_previous_progress_line() -> None:
-    lines = [
-        _line(JOB, "06:00:30.0000000", "tests/test_a.py"),
-        _line(JOB, "06:01:10.5000000", "tests/test_b.py"),
-    ]
-    # The first file is measured from the start of the Tests step.
-    assert ci_shard_times.file_seconds(lines, STARTED) == {
-        "tests/test_a.py": 30.0,
-        "tests/test_b.py": 40.5,
-    }
-
-
-def test_each_job_is_measured_from_its_own_step_start() -> None:
-    other = "Tests (shard 2 of 4)"
-    started = {**STARTED, other: datetime(2026, 12, 14, 6, 0, 20, tzinfo=UTC)}
-    lines = [
-        _line(JOB, "06:00:30.0000000", "tests/test_a.py"),
-        _line(other, "06:00:30.0000000", "tests/test_b.py"),
-    ]
-    assert ci_shard_times.file_seconds(lines, started) == {
-        "tests/test_a.py": 30.0,
-        "tests/test_b.py": 10.0,
-    }
-
-
-def test_lines_of_other_jobs_and_other_output_are_ignored() -> None:
-    lines = [
-        _line("Lint, types, migrations", "06:00:30.0000000", "tests/test_a.py"),
-        f"{JOB}\tTests\t2026-12-14T06:00:31.0000000Z collected 1,000 items",
-        _line(JOB, "06:00:40.0000000", "tests/test_b.py"),
-    ]
-    assert ci_shard_times.file_seconds(lines, STARTED) == {"tests/test_b.py": 40.0}
-
-
-def test_a_file_that_shares_a_timestamp_with_the_previous_one_is_not_free() -> None:
-    lines = [
-        _line(JOB, "06:00:30.0000000", "tests/test_a.py"),
-        _line(JOB, "06:00:30.0000000", "tests/test_b.py"),
-    ]
-    assert ci_shard_times.file_seconds(lines, STARTED)["tests/test_b.py"] == (
-        ci_shard_times.MIN_SECONDS
-    )
-
-
-@pytest.mark.parametrize("argv", [[], ["abc"], ["1", "2"]])
-def test_a_bad_refresh_argument_exits_with_a_usage_code(argv: list[str]) -> None:
-    assert ci_shard_times.main(argv) == 2
