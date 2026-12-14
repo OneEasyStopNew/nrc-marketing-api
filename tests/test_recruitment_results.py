@@ -29,7 +29,7 @@ from app.models.ad_spend import BudgetLevel, BudgetType, MetricLevel, PacingStat
 from app.models.recruitment_results import ImportVia, ResultSource, StageGroup
 from app.schemas.recruitment_results import RecruitmentCounts, RecruitmentImportReport
 from app.services import ad_runs, recruitment_stages
-from app.services.ad_audience import PresetAudiencePolicy
+from app.services.ad_audience import build_audience_policy
 from app.services.recruitment_stages import STAGE_GROUPS, StageCount, record_stage_counts
 from app.services.recruitment_writer import TotalsRow, WriteRun, write_totals
 from tests.ad_world import AD_ACCOUNT, SITE, Ads, Clock, FakeMetaAds, build_ads
@@ -107,7 +107,7 @@ def app_overrides(
         api=fake_ads,
         cipher=CIPHER,
         settings=settings[0],
-        audience=PresetAudiencePolicy({"doral": SITE}),
+        audience=build_audience_policy(settings[0]),
         guard=guard,
         clock=clock,
         media=FakeMedia(),

@@ -2,7 +2,6 @@
 # labelled simulator (FakeMetaAds, with scripted refusals and lost answers) and NRC-12's guard
 # is NRC-14's FakeGuard; nothing calls the network or can spend.
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta

@@ -12,8 +12,8 @@ FORCE, tenant_isolation on app.tenant_id). Grants: marketing_app may read and ad
 revisions (insert-only), and read, add and update current totals; nothing may DELETE.
 marketing_worker gets nothing.
 
-down_revision is the head of this branch (b7e3c91d4a52, PR 86's apply links). It is re-pointed
-to the end of the release chain before merge.
+down_revision is PR 86's apply links (b7e3c91d4a52), which sits on PR 83's provider balance
+entries (8985eefe38a6) on main's e9b4d2a68c15 (after release batch 3a).
 
 Revision ID: 5c2f8e1a9d34
 Revises: b7e3c91d4a52
