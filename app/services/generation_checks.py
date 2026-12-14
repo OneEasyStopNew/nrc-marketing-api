@@ -14,7 +14,7 @@ from app.auth.access import TenantContext
 from app.core.errors import GenerationNotEligibleError, VersionConflictError
 from app.models import StudySnapshot
 from app.models.enums import PostFormat, format_spec
-from app.models.studies import RECRUITMENT_OVER
+from app.models.studies import RECRUITMENT_OVER, STUDY_NOT_READY
 from app.services import creatives
 from app.services.eligibility import assert_generation_allowed
 
@@ -45,7 +45,8 @@ async def assert_generation_eligible(
     Raises:
         NotFoundError: no such creative visible to the caller (tenant and study access).
         VersionConflictError: creative_version is not the current one (details.current_version).
-        GenerationNotEligibleError: details.reason names the failed check.
+        GenerationNotEligibleError: details.reason names the failed check; STUDY_NOT_READY
+            also lists details.missing (approved_claims, required_disclosures).
         ValidationNotPassedError: the brief of this version has not passed validation.
     """
     creative = await creatives.get_creative(db, ctx, creative_id)
@@ -67,6 +68,9 @@ async def assert_generation_eligible(
     ).one()
     if latest.recruitment_phase(datetime.now(UTC)) in RECRUITMENT_OVER:
         _not_eligible("STUDY_CLOSED")
+    # An internal draft study (no approved claims or required disclosures yet) never generates.
+    if missing := latest.missing_wording():
+        _not_eligible(STUDY_NOT_READY, missing=[wording.value for wording in missing])
     if creative.language != latest.language:
         _not_eligible("LANGUAGE_NOT_ALLOWED")
     if format_spec(creative.channel, creative.post_format) is None:
@@ -79,5 +83,5 @@ async def assert_generation_eligible(
     )
 
 
-def _not_eligible(reason: str) -> NoReturn:
-    raise GenerationNotEligibleError(details={"reason": reason})
+def _not_eligible(reason: str, **details: object) -> NoReturn:
+    raise GenerationNotEligibleError(details={"reason": reason, **details})

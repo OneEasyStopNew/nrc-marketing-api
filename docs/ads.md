@@ -11,10 +11,11 @@ Money is in the currency's basic unit (cents for USD). Commands that change a ru
 
 | Call | Who | What it does |
 |---|---|---|
-| `PUT /studies/{id}/ad-settings` | admin (`membership:manage`) | IRB number, monthly spend cap, currency. `If-Match` once the row exists. Audited. |
+| `PUT /studies/{id}/ad-settings` | admin (`membership:manage`) | Monthly spend cap, currency, optional IRB number (null or left out when the study has none), optional `apply_url` (the study's page on NRC's Apply to Study site, host in `ADS_APPLY_HOSTS`, else 409 `APPLY_LINK_NOT_ALLOWED`). `If-Match` once the row exists. Audited. |
 | `GET /studies/{id}/ad-settings` | readers of the study | |
 | `POST /ad-runs` | publisher | `publication_id`, `audience` (`site_key`, `radius_miles`, `age_min`, `age_max`), `budget_type` (`DAILY`/`LIFETIME`), `budget_amount`, `start_at`, `end_at`, optional `campaign_code`. `201` with the run, PAUSED (or FAILED/UNKNOWN, see below). |
 | `GET /ad-runs`, `GET /ad-runs/{id}`, `GET /ad-runs/{id}/events` | readers | Only runs of visible studies; others are 404. Reading never calls Meta. |
+| `GET /ad-runs/{id}/results` | readers | NRC-63: spend, impressions and clicks of the run's ad from NRC-54's synced figures, with its `apply_url` and `campaign_code`. `days_synced: 0` before the first sync; `leads` null until NRC's form passes the code through. |
 | `POST /ad-runs/{id}/activate`, `.../resume` | approver, not the creator | Sets ad, ad set, then campaign ACTIVE. |
 | `POST /ad-runs/{id}/pause` | publisher or approver | No `If-Match`: stopping spend never waits for a reload. Pauses the campaign. |
 | `POST /ad-runs/{id}/budget-change` | publisher | Asks for a new amount (same type). Nothing changes on Meta yet. |
@@ -30,12 +31,16 @@ With `ADS_MODE=off` (the default) every ad command answers `501`.
 
 In order: the post is visible, `PUBLISHED`, on Facebook, not simulated, with a real post id; no
 other run for it (`AD_RUN_EXISTS`); the tenant is not stopped; the NRC-12 approval guard still
-passes (a stale approval is refused here, before any write); the study is recruiting and has an
-IRB number (`IRB_NUMBER_MISSING`); the post's link is allowed (below); dates and budget are within
-the bounds; the social set has an ad account that can be managed (`AD_ACCOUNT_MISSING`,
+passes (a stale approval is refused here, before any write); the study is recruiting and has a
+monthly spend cap set (`SPEND_CAP_MISSING`); the post's link is allowed (below); dates and budget
+are within the bounds; the social set has an ad account that can be managed (`AD_ACCOUNT_MISSING`,
 `AD_ACCOUNT_NOT_READY`) in the same currency as the cap; the audience passes NRC-53's seam; the
 monthly cap holds. Refusals are `409 AD_NOT_ALLOWED` with `details.reason`, or `422
 AD_INPUT_INVALID`, or `409 SPEND_CAP_EXCEEDED` with the month and the numbers.
+
+The IRB number is optional (NRC-65, decided 7 Dec): NRC's regulatory team handles IRB by email,
+so a missing IRB number never blocks an ad. When set it is stored with the study's ad settings
+and copied into the run's `CREATE_REQUESTED` event; otherwise that field is `null`.
 
 ## States
 
@@ -54,12 +59,49 @@ change it reads the campaign status and the ad set budget. Nothing is ever creat
 A pause takes over any claim. If a pause lands while an activation is in flight, the pause wins
 and the activation puts the campaign back to PAUSED.
 
+If Meta does not confirm a pause, the run is never reported PAUSED. What happens depends on
+Meta's answer:
+
+- **Retryable** (the answer is lost or times out, Meta is not reachable, throttling codes such as
+  4, 17 and 613, or Meta's transient codes 1 and 2): the run is `UNKNOWN` with `state_code`
+  `PAUSE_UNCONFIRMED` and `pending_operation` `PAUSE`. The worker's sweep pauses it again, no
+  sooner than `ADS_IN_FLIGHT_GRACE_SECONDS` after the last try so two sweeps never send it
+  together, until Meta confirms. Then it is `PAUSED` and the `PAUSED` event has
+  `confirmed_after: PAUSE_UNCONFIRMED`.
+- **Refused for good** (any other Meta error, for example a permission or parameter error, or an
+  invalid token), on a stop that was already unconfirmed or on the worker's own stop (stop-all or
+  ended recruitment, even while the run was `ACTIVE`): the run is `UNKNOWN` with `state_code` `PAUSE_REFUSED`, no pending
+  operation, `operator_action` `PAUSE_IN_ADS_MANAGER`, and a `state_message` that starts with
+  what to do and ends with Meta's reason (for an invalid token it says to reconnect the ad
+  account first). The worker stops retrying it, also while the tenant's ads are stopped or the
+  study no longer recruits. The `META_REFUSED` event carries Meta's code,
+  subcode and message. Once the operator has paused it in Meta Ads Manager and pressed Pause
+  again, it is `PAUSED` with `confirmed_after: PAUSE_REFUSED`.
+
+An activation that runs into either case answers `409 AD_RUN_STATE_CONFLICT` with
+`details.state_code` `PAUSE_UNCONFIRMED` or `PAUSE_REFUSED`. Nothing is ever activated by the
+retry.
+
+`may_be_spending` is true while the ad may deliver: `ACTIVE`, or `UNKNOWN` with
+`ACTIVATION_UNCONFIRMED`, `PAUSE_UNCONFIRMED` or `PAUSE_REFUSED`.
+
+**Web:** while `may_be_spending` is true and the run is `UNKNOWN`, show "May still be spending"
+with `state_message`, and keep Pause available. With `PAUSE_UNCONFIRMED`, refresh until `PAUSED`.
+With `operator_action` `PAUSE_IN_ADS_MANAGER`, show it as an action for the operator: pause the
+campaign in Meta Ads Manager, then press Pause again.
+
 ## Two people
 
 Activation, resume and budget approval need `approval:decide` and a different person from the
 creator (activation) or the requester (budget). `SECOND_PERSON_REQUIRED` (403) otherwise. Who and
 when are stored on the run and in `ad_run_events`. Every event of a run carries the run's
 `simulated` label in its details; only the tenant's controls (study ad settings, stop) have none.
+
+In a tenant with one-person mode on (NRC-65), a login holding every role (`acts_alone` in
+`GET /context`) may activate and resume its own run and approve its own budget change. The
+`ACTIVATED` (or `RECONCILED`) and `BUDGET_CHANGED` events then carry `one_person_mode: true`, with
+the same user as creator and actor, or as `requested_by` and `approved_by`. Logins with fewer
+roles still need a second person.
 
 ## Monthly cap
 
@@ -81,7 +123,9 @@ Example: $20/day for 7 days in one month is `(7 + 1) × 2000 × 1.25 = 20,000` c
 
 The connector worker, every `ADS_SWEEP_INTERVAL_SECONDS` (live mode only), pauses runs that may be
 delivering when the study's latest snapshot is closed or past its end date, or the tenant is
-stopped. Audited with `actor` null and `reason` `RECRUITMENT_ENDED` or `EMERGENCY_STOP`. The worker
+stopped, and retries every pause Meta has not confirmed (`UNKNOWN` with a `PAUSE` claim, keeping
+the run's `pause_reason`). Audited with `actor` null and `reason` `RECRUITMENT_ENDED`,
+`EMERGENCY_STOP` or the retried pause's reason. The worker
 gets `SELECT, UPDATE` on `ad_runs`, `INSERT` on `ad_run_events`, `SELECT` on `tenant_ad_controls`
 and `social_set_ad_accounts` (that one granted by NRC-54's migration), and `EXECUTE` on `ad_runs_to_pause(batch)`.
 
@@ -167,15 +211,35 @@ reading the post's text from the Graph API and comparing it with the approved ve
 Meta finding: an ad built from an existing post (`object_story_id`) shows the post as it is. The
 API does not reliably add a link or a call-to-action button to an existing Facebook post (the
 `call_to_action` field is documented for existing Instagram posts). A traffic objective without
-a link and CTA is refused (error 2446383). So **the post itself must carry NRC's apply link**.
+a link and CTA is refused (error 2446383).
 
-- Today NRC-14 publishes no link posts, so runs use `OUTCOME_ENGAGEMENT` / `POST_ENGAGEMENT`.
-- When NRC-63 lets the publish guard allow links on `ADS_APPLY_HOSTS`, a post with an https link
-  on those hosts runs as `OUTCOME_TRAFFIC` / `LINK_CLICKS`. Any other link is refused
-  (`APPLY_LINK_NOT_ALLOWED`).
+So a **link ad is its own copy of the approved post**: the creative carries
+`object_story_spec.link_data` (an unpublished Page post) with the approved caption as `message`,
+the approved image as `picture`, the apply link as `link` and an `APPLY_NOW` call to action whose
+link equals `link` (Meta's rule). The organic post stays as published; NRC-14 is unchanged.
+
+Where the link comes from:
+
+1. The post's own `destination_url`, when the version has one (host in `ADS_APPLY_HOSTS`, else
+   `APPLY_LINK_NOT_ALLOWED`). NRC-14 still refuses publishing such a version organically.
+2. Otherwise the study's `apply_url` from its ad settings (set by a tenant admin).
+3. Neither: the run promotes the post for engagement (`OUTCOME_ENGAGEMENT` / `POST_ENGAGEMENT`).
+
+A link ad needs a text or single-image post. A post with its own link that is anything else is
+refused (`APPLY_LINK_NEEDS_IMAGE_POST`); with only the study's apply page, such a post runs for
+engagement. With a link the run is `OUTCOME_TRAFFIC` / `LINK_CLICKS`.
+
+- What the copy carries is fixed when the run is created, re-read with NRC-14's own content checks
+  (`check_content`), so it is exactly what the approval covered: `ad_message`, and the stored
+  image's bucket, key and version on the run.
+- The image URL Meta fetches is signed when the creative step runs, valid
+  `ASSET_URL_TTL_SECONDS`, and never stored, logged or returned. If it can't be signed the run is
+  FAILED with `MEDIA_STORAGE_UNAVAILABLE` before Meta is called; `retry` continues.
 - `campaign_code` is sent as the creative's `url_tags` (`nrc_cc=<code>`, param from
-  `ADS_CAMPAIGN_CODE_PARAM`), which Meta appends to clicked links. A code without a link is
-  refused.
+  `ADS_CAMPAIGN_CODE_PARAM`), which Meta appends to clicked links. Without one in the request the
+  module makes `nrc-<first 12 hex of the run id>`. A code without a link is refused.
+- Leads per code: NRC's apply form has to keep `nrc_cc`; until it does, `results.leads` is null
+  and NRC reports leads by code from its side (NRC-54 shows them as pending).
 
 ## Meta calls (Marketing API, pinned `META_GRAPH_VERSION=v26.0`; v27.0 is current)
 
@@ -183,7 +247,7 @@ a link and CTA is refused (error 2446383). So **the post itself must carry NRC's
 |---|---|
 | Campaign | `POST act_<id>/campaigns`: `objective`, `special_ad_categories=[]`, `is_adset_budget_sharing_enabled=false`, `status=PAUSED` |
 | Ad set | `POST act_<id>/adsets`: `daily_budget` or `lifetime_budget`, `start_time`, `end_time`, `billing_event=IMPRESSIONS`, `bid_strategy=LOWEST_COST_WITHOUT_CAP`, targeting (custom location radius in miles, ages, `advantage_audience: 0`), `status=PAUSED` |
-| Creative | `POST act_<id>/adcreatives`: `object_story_id`, `url_tags` |
+| Creative | `POST act_<id>/adcreatives`: `object_story_id`, `url_tags`; a link ad sends `object_story_spec` (`page_id`, `link_data`: `link`, `message`, `picture`, `call_to_action` `APPLY_NOW`) instead of `object_story_id` |
 | Ad | `POST act_<id>/ads`: `adset_id`, `creative`, `status=PAUSED` |
 | Lookup | `GET act_<id>/<edge>?filtering=[name EQUAL]`, matched again on our side |
 | Pause, activate, budget | `POST <object id>` with `status` or the budget field; `GET <object id>` to reconcile |
@@ -219,7 +283,7 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 | `ADS_AUDIENCE_MIN_RADIUS_MILES` / `ADS_AUDIENCE_MAX_RADIUS_MILES` | 1 / 50 | each 1–50 whole miles, min not above max |
 | `ADS_INTERESTS_ALLOWED` | `false` | closed; see Audience |
 | `ADS_INTEREST_DENY_TERMS` | empty | comma separated, lower-cased, no duplicates; used only when interests are allowed |
-| `ADS_APPLY_HOSTS` | empty | Comma-separated hosts the post's link may point to |
+| `ADS_APPLY_HOSTS` | empty | Comma-separated hosts an apply link (the post's own, or a study's `apply_url`) may point to |
 | `ADS_CAMPAIGN_CODE_PARAM` | `nrc_cc` | |
 | `ADS_MIN_DAILY_BUDGET` / `ADS_MAX_DAILY_BUDGET` / `ADS_MAX_LIFETIME_BUDGET` | 500 / 50,000 / 500,000 | cents |
 | `ADS_MAX_RUN_DAYS` | 92 | |
@@ -255,8 +319,15 @@ simulator made, so a demo can go from post to ad with nothing reaching Meta or s
 - **Access**: Standard (now "Limited") access is enough for our own ad accounts; Advanced needs App
   Review (NRC-51).
 - **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
-  each study's IRB number and cap.
-- **Pending elsewhere:** link posts (NRC-63 and the web), spend reporting (NRC-54).
+  each study's monthly cap (and the IRB number where the study has one).
+- **Link ads, to check on the sandbox (NRC-63):** a creative with `link_data.picture` set to the
+  signed S3 URL is accepted and shows the approved image; `APPLY_NOW` with `OUTCOME_TRAFFIC`;
+  `url_tags` reach the apply page as `nrc_cc`. If Meta refuses `picture`, switch to uploading the
+  image to `act_<id>/adimages` and sending `image_hash`.
+- **NRC to confirm:** the Apply to Study host for `ADS_APPLY_HOSTS`, and whether their form keeps
+  `nrc_cc`.
+- **Pending elsewhere:** the web (apply page field on the study's ad settings, results on the ad
+  screen), spend reporting (NRC-54).
 - **Needs NRC (NRC-53):** coordinates for the four site presets, with labels equal to the study's
   site names; confirmation that health recruitment ads run with no special ad category; and
   Vishnu's answer on third-person copy and on the interest deny list.
@@ -267,8 +338,12 @@ simulator made, so a demo can go from post to ad with nothing reaching Meta or s
 
 ## Rollback
 
+NRC-63's migration `b7e3c91d4a52` downgrades to `057e0b4c6512` and drops `study_ad_settings.apply_url`
+and the link-ad columns on `ad_runs`; existing link ads keep running on Meta as created.
+
 Set `ADS_MODE=off` (commands answer 501; the worker stops sweeping). Before that, press the
 emergency stop so every campaign is paused on Meta. The migration `cffa90ce0c04` downgrades to
 `7f19e5eae716` (NRC-54) and drops the four tables and the function; the ads stay paused on Meta
 and can be deleted in Ads Manager. The worker keeps `SELECT` on `social_set_ad_accounts`, which
-NRC-54's migration owns.
+NRC-54's migration owns. NRC-65's `057e0b4c6512` (IRB number optional) sits under NRC-63's; rolling it
+back writes `IRB-NOT-SET` into settings rows that have no IRB number, then restores NOT NULL.
