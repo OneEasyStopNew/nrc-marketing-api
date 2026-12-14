@@ -43,6 +43,7 @@ from app.schemas.validations import (
     SourceReference,
     TextSpan,
 )
+from app.services.canonical_text import canonicalise
 from app.services.policy_context.manifest import ContextManifest
 from app.services.providers.text_judge import JudgeRuleAnswer
 
@@ -53,7 +54,9 @@ NOT_CHECKED: Final = "No automated check exists for this rule yet."
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
 # checks-v3 (NRC-67): runs carry the IRB flag, so an older stored run is never reused for one.
-EVALUATION_VERSION: Final = "checks-v3"
+# checks-v4 (NRC-53): the phrase rules match on the canonical text, so a stored PASS for wording
+# that hid a phrase behind a zero-width or look-alike character is never reused.
+EVALUATION_VERSION: Final = "checks-v4"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -115,7 +118,8 @@ class _PhraseCheck:
 
 
 # Every pattern is linear (no nested quantifiers) and inputs are capped at 4000 characters.
-# re.ASCII keeps \b and [0-9] to ASCII, so look-alike digits never count as an amount or age.
+# re.ASCII keeps \b and [0-9] to ASCII; the phrase checks run on the canonical text, where
+# look-alike signs and digits are already plain (canonical_text.py).
 _FLAGS: Final = re.IGNORECASE | re.ASCII
 PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     _PhraseCheck(
@@ -156,7 +160,8 @@ PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     ),
 )
 PAYMENT_CHECK: Final = PHRASE_CHECKS[5]
-_DISCLOSURE_RULE: Final = "REC-07"
+# Also the rule a video's disclosure timing and readability check is merged into.
+DISCLOSURE_RULE_ID: Final = "REC-07"
 _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bresearch study\b", _FLAGS),
     re.compile(r"\bvoluntary\b", _FLAGS),
@@ -234,15 +239,21 @@ class _NotApplicable:
 
 def _phrase_check(check: _PhraseCheck) -> _Check:
     def run(text: str, facts: StudyFacts) -> list[Hit]:
-        return [
-            Hit(
-                check.explanation,
-                span=TextSpan(start=match.start(), end=match.end()),
-                excerpt=match.group(),
-                correction=check.suggested_correction,
+        # Matched on the canonical form (hidden characters, look-alike letters, signs and digits
+        # folded: api#109), reported against the original text the author wrote.
+        canonical = canonicalise(text)
+        hits: list[Hit] = []
+        for match in check.pattern.finditer(canonical.text):
+            start, end = canonical.source_span(match.start(), match.end())
+            hits.append(
+                Hit(
+                    check.explanation,
+                    span=TextSpan(start=start, end=end),
+                    excerpt=text[start:end],
+                    correction=check.suggested_correction,
+                )
             )
-            for match in check.pattern.finditer(text)
-        ]
+        return hits
 
     return run
 
@@ -322,7 +333,7 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
 # shortcut: study-fact checks are keyed by rule id; move to a fact-check field on
 # policy_rules when NRC-4's schema lands.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {
-    _DISCLOSURE_RULE: _disclosure,
+    DISCLOSURE_RULE_ID: _disclosure,
     _FACTS_RULE: _study_facts,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
@@ -391,6 +402,28 @@ def without_pass(evaluation: Evaluation) -> Evaluation:
             gate.model_copy(update={"outcome": _settled_at_most(gate.outcome)})
             for gate in evaluation.gates
         ],
+    )
+
+
+def with_media_hold(evaluation: Evaluation, hold: str | None) -> Evaluation:
+    """The media gate and the run NEEDS_REVIEW at most (FAIL stands), with a coverage gap that
+    says why: a technical restriction on the media (authorization, limits) that no policy PASS
+    can bypass. A gate the rules didn't produce is added, so readiness always sees it."""
+    if hold is None:
+        return evaluation
+    gates = [
+        gate.model_copy(update={"outcome": strictest([gate.outcome, Outcome.NEEDS_REVIEW])})
+        if gate.gate is Gate.MEDIA
+        else gate
+        for gate in evaluation.gates
+    ]
+    if not any(gate.gate is Gate.MEDIA for gate in gates):
+        gates.append(GateResult(gate=Gate.MEDIA, outcome=Outcome.NEEDS_REVIEW))
+    return replace(
+        evaluation,
+        outcome=strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
+        gates=gates,
+        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
     )
 
 
