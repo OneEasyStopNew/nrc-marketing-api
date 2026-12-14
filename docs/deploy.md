@@ -136,9 +136,12 @@ deploy, so old credentials can't come back; its notice says which. The pods refe
 connecting answers 501 and its posts are BLOCKED with `PUBLISHING_DISABLED`. Any other error
 reading the entry (access denied, throttling) stops the deploy. The step is
 `deploy/build-secrets.sh`, tested with stub `aws`, `kubectl` and `jq`
-(`tests/test_build_secrets.py`). Pods read a Secret only when they start: the next deploy of a
-new commit rolls the pods onto the Secrets as built (or deleted); a redeploy of the same commit
-needs a restart of the API and the connector worker. The callback URIs and modes are plain values
+(`tests/test_build_secrets.py`). Pods read a Secret only when they start, so the step also
+hashes each channel's Secrets Manager version id (or "absent") into `CHANNEL_SECRETS_HASH`; the
+workflow passes it to the chart as `channelSecretsHash`, which becomes the
+`checksum/channel-secrets` annotation on the API and connector worker pod templates. A changed,
+removed or restored entry therefore rolls both Deployments, even when the same commit is
+deployed again, and the next step checks both rolled out onto this deploy's hash. The callback URIs and modes are plain values
 (`THREADS_OAUTH_REDIRECT_URI`, `LINKEDIN_OAUTH_REDIRECT_URI`, `X_OAUTH_REDIRECT_URI`,
 `THREADS_APP_MODE`, `LINKEDIN_APP_MODE`, `X_ACCESS_MODE`) and each callback URI must be
 registered in that network's app.

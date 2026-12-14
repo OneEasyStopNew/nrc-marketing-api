@@ -454,6 +454,82 @@ def test_channel_ids_and_secrets_stay_out_of_the_configmap() -> None:
         assert not set(keys) & set(env)
 
 
+def _pod_annotations(template: str) -> str:
+    # The annotations block of the Deployment's pod template, as text.
+    text = (CHART / "templates" / template).read_text(encoding="utf-8")
+    match = re.search(
+        r"^  template:\n.*?^      annotations:\n((?: {8}[^\n]*\n)+)", text, re.M | re.S
+    )
+    assert match is not None, template
+    return match.group(1)
+
+
+def test_channel_secrets_hash_is_on_the_api_and_connector_worker_pod_templates() -> None:
+    # Pods read envFrom Secrets at start: the deploy's hash rolls both when a channel Secret
+    # changes or goes, even at the same commit (checksum/env covers only .Values.env).
+    block = (
+        "        {{- with .Values.channelSecretsHash }}\n"
+        "        # Channel Secrets hash: a change rolls the pods (envFrom is read at start).\n"
+        "        checksum/channel-secrets: {{ . | quote }}\n"
+        "        {{- end }}\n"
+    )
+    for template in ("api.yaml", "worker.yaml"):
+        annotations = _pod_annotations(template)
+        # Right after checksum/env, as the last annotation of the pod template.
+        assert annotations.endswith(
+            "        checksum/env: {{ toYaml .Values.env | sha256sum }}\n" + block
+        ), template
+    # Only the two that read the channel Secrets (and nothing else) carry it.
+    carriers = [
+        path.name
+        for path in sorted((CHART / "templates").glob("*.yaml"))
+        if "checksum/channel-secrets" in path.read_text(encoding="utf-8")
+    ]
+    assert carriers == ["api.yaml", "worker.yaml"]
+    assert re.search(
+        r"^channelSecretsHash: \"\"$", (CHART / "values.yaml").read_text("utf-8"), re.M
+    )
+
+
+def test_only_staging_passes_the_channel_secrets_hash() -> None:
+    workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    flag = '--set-string channelSecretsHash="${CHANNEL_SECRETS_HASH:?not set by the Secrets step}"'
+    # The plan and the upgrade render the same values.
+    assert workflow.count(flag) == 2
+    for phase in ("plan", "deploy"):
+        step = re.search(rf"helm-deploy\.sh {phase} .*?{re.escape(flag)}", workflow, re.S)
+        assert step is not None, phase
+        assert "\n      - " not in step.group(0), phase
+    # Production starts with no channel Secrets: its pods and values stay as they were.
+    assert "channelSecretsHash" not in PRODUCTION_WORKFLOW.read_text(encoding="utf-8")
+    assert "channelSecretsHash" not in (CHART / "values-production.yaml").read_text("utf-8")
+    assert "channelSecretsHash" not in (CHART / "values-staging.yaml").read_text("utf-8")
+
+
+def test_staging_checks_that_both_consumers_rolled_out_after_the_upgrade() -> None:
+    workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    upgrade = workflow.index("- name: Upgrade the release")
+    verify = workflow.index("- name: Both consumers rolled out onto the channel Secrets")
+    show = workflow.index("- name: Show what is running")
+    assert upgrade < verify < show
+    step = workflow[verify:show]
+    assert "for deploy in marketing-api connector-worker; do" in step
+    assert 'rollout status "deployment/$deploy" --timeout=5m' in step
+    assert "annotations.checksum/channel-secrets" in step
+    assert '[ "$got" != "$CHANNEL_SECRETS_HASH" ]' in step
+    # Both names are the staging Deployments' (values-staging api.name / worker.name).
+    values = (CHART / "values-staging.yaml").read_text(encoding="utf-8")
+    assert "  name: marketing-api\n" in values
+    assert "  name: connector-worker\n" in values
+    # Helm's own rollback on a failed upgrade stays.
+    assert "--rollback-on-failure" in (ROOT / "deploy" / "helm-deploy.sh").read_text("utf-8")
+
+
+def test_build_secrets_hands_the_hash_to_the_next_steps_through_the_environment() -> None:
+    script = BUILD_SECRETS.read_text(encoding="utf-8")
+    assert 'echo "CHANNEL_SECRETS_HASH=$channel_hash" >> "$GITHUB_ENV"' in script
+
+
 def _staging_settings_with_channels(monkeypatch: pytest.MonkeyPatch) -> Settings:
     # Fake stand-ins for the three optional Secrets (the real ones live in Secrets Manager).
     base = _staging_settings(monkeypatch)

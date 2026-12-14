@@ -359,6 +359,24 @@ jobs:
             --set api.targetGroupBinding.name=old-binding > "$staging"
           expect "binding name can match an existing binding" \
             '[select(.kind == "TargetGroupBinding" and .metadata.labels."nrc-marketing/target-group" == "api") | .metadata.name] | join(",")' old-binding
+          # The deploy's channel Secrets hash lands on the API and connector worker pod templates
+          # only, and a different hash at the same commit and images changes nothing else.
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set-string channelSecretsHash=hash-one > "$staging"
+          expect "channel Secrets hash on the API and connector worker pods only" \
+            '[select(.kind == "Deployment") | .metadata.name + "=" + (.spec.template.metadata.annotations."checksum/channel-secrets" // "none")] | sort | join(",")' \
+            connector-worker=hash-one,marketing-api=hash-one,media-worker=none,policy-worker=none
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set-string channelSecretsHash=hash-two > "$RUNNER_TEMP/staging-two.yaml"
+          changed="$(diff "$staging" "$RUNNER_TEMP/staging-two.yaml" | grep -c '^[<>]' || true)"
+          if [ "$changed" != 4 ]; then
+            echo "::error::a new channel Secrets hash changed $changed lines, expected the 2 annotations (4 diff lines)"
+            exit 1
+          fi
+          echo "OK: a new channel Secrets hash changes only the two pod annotations"
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" > "$staging"
+          expect "no channel Secrets annotation without a hash" \
+            '[select(.kind == "Deployment") | .spec.template.metadata.annotations."checksum/channel-secrets" // "none"] | unique | join(",")' none
           # Other environments can leave the media and policy workers out.
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
             --set mediaWorker.enabled=false --set policyWorker.enabled=false > "$staging"

@@ -34,6 +34,11 @@ secrets:
   # whose Secret is missing stays off instead of the pod failing to start.
   optional: []
 
+# Set by the deploy (--set-string) when the channel Secrets are built: it goes on the API and
+# connector worker pod templates, so a changed, removed or restored Secret restarts both.
+# Empty leaves the annotation out.
+channelSecretsHash: ""
+
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 10001

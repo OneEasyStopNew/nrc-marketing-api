@@ -14,14 +14,19 @@ field() {
     || { echo "secret $1 has no usable '$2'" >&2; return 1; }
 }
 enc() { jq -rn --arg v "$1" '$v | @uri'; }
-# <secret id>: succeeds when Secrets Manager has the entry, fails when it was never
-# created (or has no value yet). Any other error (access, throttling) stops the deploy.
+# <secret id>: succeeds when Secrets Manager has the entry and sets $version to its current
+# version id (not a secret); fails when it was never created (or has no value yet). Any other
+# error (access, throttling) stops the deploy.
 present() {
-  local err
-  if err="$(aws secretsmanager get-secret-value --secret-id "$1" \
-      --query ARN --output text 2>&1 >/dev/null)"; then
+  local out err errfile="$RUNNER_TEMP/present.err"
+  if out="$(aws secretsmanager get-secret-value --secret-id "$1" \
+      --query VersionId --output text 2>"$errfile")"; then
+    rm -f "$errfile"
+    version="$out"
     return 0
   fi
+  err="$(cat "$errfile")"
+  rm -f "$errfile"
   if grep -q ResourceNotFoundException <<<"$err"; then
     return 1
   fi
@@ -89,10 +94,16 @@ EOF
 # Threads (NRC-34), LinkedIn (NRC-36), X (NRC-71), for the API and the connector worker.
 # Optional in the pods (secrets.optional): a missing entry keeps that channel off. Its Secret
 # from an earlier deploy is deleted, so pods started from now on can't pick up old credentials.
+
+# Pods read a Secret only when they start. channel_state gets one line per channel (the entry's
+# Secrets Manager version id, or "absent"); its hash goes to the chart as channelSecretsHash,
+# so a changed, removed or restored entry changes both pod templates, even at the same commit.
 # <secret id> <k8s Secret> <id key> <secret key> <ID ENV> <SECRET ENV>
+channel_state=""
 channel_secret() {
-  local id secret deleted
+  local id secret deleted version
   if ! present "$1"; then
+    channel_state+="$2 absent"$'\n'
     deleted="$(kubectl -n "$NAMESPACE" delete secret "$2" --ignore-not-found)"
     if [[ -n "$deleted" ]]; then
       echo "::notice::$1 is not in Secrets Manager: deleted the old Secret $2, that channel is off"
@@ -101,6 +112,7 @@ channel_secret() {
     fi
     return 0
   fi
+  channel_state+="$2 $version"$'\n'
   id="$(field "$1" "$3")"
   secret="$(field "$1" "$4")"
   echo "::add-mask::$secret"
@@ -111,3 +123,10 @@ channel_secret "$THREADS_SECRET" marketing-threads app_id app_secret \
 channel_secret "$LINKEDIN_SECRET" marketing-linkedin client_id client_secret \
   LINKEDIN_CLIENT_ID LINKEDIN_CLIENT_SECRET
 channel_secret "$X_SECRET" marketing-x client_id client_secret X_CLIENT_ID X_CLIENT_SECRET
+
+channel_hash="$(printf '%s' "$channel_state" | sha256sum | cut -d ' ' -f 1)"
+echo "Channel Secrets state: $channel_hash"
+# The next workflow steps read it as $CHANNEL_SECRETS_HASH.
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+  echo "CHANNEL_SECRETS_HASH=$channel_hash" >> "$GITHUB_ENV"
+fi

@@ -1,6 +1,7 @@
 # Stand-ins for aws, kubectl and jq used by tests/test_build_secrets.py: only the calls
 # deploy/build-secrets.sh makes. State lives in files under $STUB_STATE; every call is logged.
 
+import hashlib
 import json
 import os
 import re
@@ -45,7 +46,9 @@ def aws(args: list[str]) -> int:
                 sys.stderr.write("An error occurred (ResourceNotFoundException): not found\n")
                 return 254
             text = stored.read_text(encoding="utf-8")
-            _out(text if query == "SecretString" else ARN_PREFIX + secret_id)
+            # A version id follows the content, as a new Secrets Manager version does.
+            versions = {"VersionId": "v-" + hashlib.sha256(text.encode()).hexdigest()[:12]}
+            _out(text if query == "SecretString" else versions.get(query, ARN_PREFIX + secret_id))
             return 0
         case _:
             sys.stderr.write(f"aws stub: unexpected call {args}\n")

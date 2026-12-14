@@ -138,6 +138,7 @@ jobs:
 
       # Plain k8s Secrets rebuilt on every deploy (no External Secrets yet). RDS rotates the
       # nrc_admin password, so it is read fresh each time. Values never reach the log or argv.
+      # The step also sets CHANNEL_SECRETS_HASH for the steps below (see "Upgrade the release").
       - name: Build the database and channel Secrets from Secrets Manager
         env:
           DB_HOST: nrc-stg.proxy-c8pockw8afo3.us-east-1.rds.amazonaws.com
@@ -160,7 +161,8 @@ jobs:
           deploy/helm-deploy.sh plan -f "$CHART/values-staging.yaml" \
             --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
             --set mediaWorker.image.repository="$WORKER_REPOSITORY" \
-            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
+            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG" \
+            --set-string channelSecretsHash="${CHANNEL_SECRETS_HASH:?not set by the Secrets step}"
 
       # deploy/helm-deploy.sh explains the first cutover; the rehearsal runs this same script.
       - name: Upgrade the release
@@ -170,7 +172,25 @@ jobs:
           deploy/helm-deploy.sh deploy -f "$CHART/values-staging.yaml" \
             --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
             --set mediaWorker.image.repository="$WORKER_REPOSITORY" \
-            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
+            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG" \
+            --set-string channelSecretsHash="${CHANNEL_SECRETS_HASH:?not set by the Secrets step}"
+
+      # The API and the connector worker read the channel Secrets (envFrom) only at start. The
+      # hash on both pod templates changes with any channel Secret, so even a rerun at the same
+      # commit with a source removed restarts both; this checks that it did.
+      - name: Both consumers rolled out onto the channel Secrets
+        run: |
+          set -euo pipefail
+          for deploy in marketing-api connector-worker; do
+            kubectl -n "$NAMESPACE" rollout status "deployment/$deploy" --timeout=5m
+            got="$(kubectl -n "$NAMESPACE" get "deployment/$deploy" \
+              -o 'jsonpath={.spec.template.metadata.annotations.checksum/channel-secrets}')"
+            if [ "$got" != "$CHANNEL_SECRETS_HASH" ]; then
+              echo "$deploy runs channel Secrets state [$got], this deploy built [$CHANNEL_SECRETS_HASH]" >&2
+              exit 1
+            fi
+            echo "$deploy rolled out on channel Secrets state $CHANNEL_SECRETS_HASH"
+          done
 
       - name: Show what is running
         if: always()
