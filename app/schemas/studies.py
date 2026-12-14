@@ -108,6 +108,7 @@ class TextLimits(ApiModel):
     caption_max_chars: int
     image_text_max_chars: int
     image_text_max_lines: int
+    video_script_max_chars: int = Field(description="Video formats only (NRC-9).")
     headline_max_chars: int
     audience_max_chars: int
     visual_instructions_max_chars: int

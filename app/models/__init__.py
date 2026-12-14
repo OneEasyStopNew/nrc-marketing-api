@@ -3,11 +3,12 @@
 from app.models.ad_accounts import SocialSetAdAccount
 from app.models.ad_runs import AdRun, AdRunEvent, StudyAdSettings, TenantAdControl
 from app.models.ad_spend import AdCampaign, AdCampaignAd, AdDailyMetric, AdSpendSync
+from app.models.analytics_exports import AnalyticsExport
 from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
-from app.models.creatives import Creative, CreativeVersion
+from app.models.creatives import Creative, CreativeMediaItem, CreativeVersion
 from app.models.data_deletion import DataDeletionRequest
 from app.models.idempotency import IdempotencyRecord
 from app.models.jobs import CreditReservation, Job, JobOperatorAction, OutboxEvent, ProviderSpend
@@ -58,7 +59,14 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
-from app.models.usage import ProviderBalanceEntry
+from app.models.usage import (
+    BillingAlert,
+    ProviderBalanceEntry,
+    ProviderUsageBucket,
+    TenantAllocation,
+    UsageBalanceRecord,
+    UsageReconciliationRun,
+)
 from app.models.validation_only import (
     ClientCreative,
     ClientCreativeMedia,
@@ -88,10 +96,12 @@ __all__ = [
     "AdRun",
     "AdRunEvent",
     "AdSpendSync",
+    "AnalyticsExport",
     "Approval",
     "ApprovalInvalidation",
     "Asset",
     "AssetArchiveEvent",
+    "BillingAlert",
     "ChannelAccount",
     "ClientCreative",
     "ClientCreativeMedia",
@@ -100,6 +110,7 @@ __all__ = [
     "ContextManifestRecord",
     "CorrectionProposal",
     "Creative",
+    "CreativeMediaItem",
     "CreativeVersion",
     "CreditReservation",
     "DataDeletionRequest",
@@ -129,6 +140,7 @@ __all__ = [
     "PostInsightMetric",
     "ProviderBalanceEntry",
     "ProviderSpend",
+    "ProviderUsageBucket",
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
@@ -151,13 +163,16 @@ __all__ = [
     "StudySnapshot",
     "Tenant",
     "TenantAdControl",
+    "TenantAllocation",
     "TenantPublishingPause",
     "TextSuggestion",
     "TextValidationSet",
     "ThreadsConnectSession",
     "TikTokAccountProfile",
     "TikTokConnectSession",
+    "UsageBalanceRecord",
     "UsageEvent",
+    "UsageReconciliationRun",
     "ValidationReport",
     "ValidationRun",
     "ValidationSpend",

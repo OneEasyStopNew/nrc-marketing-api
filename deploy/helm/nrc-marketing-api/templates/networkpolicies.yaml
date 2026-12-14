@@ -118,6 +118,26 @@ spec:
     {{- include "nrc.egressBase" $np | nindent 4 }}
     {{- include "nrc.egressAws" $np | nindent 4 }}
 {{- end }}
+{{- if .Values.analyticsExportSweep.enabled }}
+---
+# Analytics export sweep: no inbound traffic; out to Postgres, S3 (HTTPS) and the Pod Identity
+# agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.analyticsExportSweepName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: analytics-export-sweep
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "analytics-export-sweep") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
+{{- end }}
 {{- if .Values.adSpendSync.enabled }}
 ---
 # Ad spend sync job: no inbound traffic; out to Postgres and the Graph API (HTTPS). It uses no AWS
@@ -142,6 +162,26 @@ spec:
         {{- end }}
       ports:
         - {protocol: TCP, port: 443}
+{{- end }}
+{{- if .Values.usageReconcile.enabled }}
+---
+# Usage reconciliation job (NRC-42): no inbound traffic; out to Postgres, Secrets Manager (the
+# Higgsfield key, through the Pod Identity agent) and Higgsfield's usage report (HTTPS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.usageReconcileName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: usage-reconcile
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "usage-reconcile") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
 {{- end }}
 {{- if .Values.postInsights.enabled }}
 ---

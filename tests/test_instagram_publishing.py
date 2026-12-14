@@ -20,7 +20,7 @@ from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.models import ChannelAccount, CreativeVersion, MediaUpload, PublicationAccountBackoff
 from app.models.channel_accounts import AccountState
-from app.models.enums import FORMAT_SPECS, Channel, PostFormat, format_spec
+from app.models.enums import FORMAT_SPECS, Channel, MediaKind, PostFormat, format_spec
 from app.schemas.channel_capabilities import ContentType, Network
 from app.services.channel_capabilities import RECORDS, format_rule
 from app.services.providers.instagram_publisher import (
@@ -898,16 +898,18 @@ def test_the_instagram_story_format_is_a_9_16_jpeg() -> None:
 
 def test_every_channel_offers_both_image_formats_with_a_matching_spec() -> None:
     # Text posts (NRC-14) have no image, so no image spec: see tests/test_text_posts.py.
-    for channel in Channel:
+    # Threads, LinkedIn and X offer no creative formats of their own.
+    for channel in (Channel.FACEBOOK, Channel.INSTAGRAM):
         for post_format in (PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE):
             spec = format_spec(channel, post_format)
             assert spec is not None
             assert spec.channel is channel
             assert Fraction(spec.width_px, spec.height_px) == _ratio(spec.aspect_ratio)
-    # Instagram posts carry no link; Facebook keeps its link fields.
-    assert {spec.channel for spec in FORMAT_SPECS.values() if spec.refused_fields} == {
-        Channel.INSTAGRAM
-    }
+    # Instagram posts carry no link; Facebook keeps its link fields on images. A Reel has no
+    # link on either channel (tests/test_video_post_format.py).
+    assert {spec.channel for spec in FORMAT_SPECS.values()} == {Channel.FACEBOOK, Channel.INSTAGRAM}
+    images = [spec for spec in FORMAT_SPECS.values() if spec.media_kind is MediaKind.IMAGE]
+    assert {spec.channel for spec in images if spec.refused_fields} == {Channel.INSTAGRAM}
 
 
 def test_every_pinned_image_model_can_make_every_format() -> None:

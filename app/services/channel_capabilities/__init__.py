@@ -12,6 +12,8 @@ How a channel plugs in (no schema change per channel):
 """
 
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final
 
@@ -40,6 +42,7 @@ from app.services.channel_capabilities import (
 )
 
 __all__ = [
+    "FLOW_CONTENT_TYPES",
     "PUBLISH_FLOW_NETWORKS",
     "RECORDS",
     "WAITING_FOR_PLATFORM_APPROVAL",
@@ -48,7 +51,9 @@ __all__ = [
     "channel_read",
     "channel_status",
     "connection_state",
+    "flow_sends",
     "format_rule",
+    "parse_aspect_ratio",
     "publishable_types",
     "publishing_available",
     "render_matrix",
@@ -71,8 +76,22 @@ RECORDS: Final[Mapping[Network, CapabilityRecord]] = MappingProxyType(
     }
 )
 # Networks POST /publications and the NRC-14 scheduler send to now (NRC-14 Facebook, NRC-15
-# Instagram). Other connectors have publish clients, but nothing routes a publication to them yet.
-PUBLISH_FLOW_NETWORKS: Final = frozenset({Network.FACEBOOK, Network.INSTAGRAM})
+# Instagram, NRC-34 Threads, NRC-36 LinkedIn, NRC-71 X). TikTok and YouTube have publish clients,
+# but nothing routes a publication to them yet.
+PUBLISH_FLOW_NETWORKS: Final = frozenset(
+    {Network.FACEBOOK, Network.INSTAGRAM, Network.THREADS, Network.LINKEDIN, Network.X}
+)
+# Where the flow sends fewer content types than the record enables: approvals cover text and
+# single image posts for these networks, and an approved image list (NRC-32) for Threads and
+# LinkedIn (app.services.approval_placement.CROSS_NETWORK_FORMATS). No video yet.
+_SINGLE_POSTS: Final = frozenset({ContentType.TEXT, ContentType.IMAGE})
+FLOW_CONTENT_TYPES: Final[Mapping[Network, frozenset[ContentType]]] = MappingProxyType(
+    {
+        Network.THREADS: _SINGLE_POSTS | {ContentType.MULTI_IMAGE},
+        Network.LINKEDIN: _SINGLE_POSTS | {ContentType.MULTI_IMAGE},
+        Network.X: _SINGLE_POSTS,
+    }
+)
 # Networks whose provider has not given this app access yet (no approved developer app, so no
 # credentials and no connector). Their accounts show waiting_for_platform_approval, except a
 # TEST_ONLY account: X stores that only for a listed test account in X_ACCESS_MODE=test_only.
@@ -122,6 +141,15 @@ def format_rule(record: CapabilityRecord, content_type: ContentType) -> FormatRu
     return next((rule for rule in record.formats if rule.content_type is content_type), None)
 
 
+def parse_aspect_ratio(value: str) -> Fraction:
+    # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
+    try:
+        width, height = (Decimal(part) for part in value.split(":"))
+        return Fraction(width) / Fraction(height)
+    except (InvalidOperation, ValueError, ZeroDivisionError) as error:
+        raise ValueError(f"invalid aspect ratio in the capability registry: {value!r}") from error
+
+
 def _waiting(state: AccountState, record: CapabilityRecord) -> bool:
     return record.network in WAITING_FOR_PLATFORM_APPROVAL and state is not AccountState.TEST_ONLY
 
@@ -137,6 +165,12 @@ def availability(state: AccountState, record: CapabilityRecord | None) -> Availa
     return Availability.TEST_ONLY if state is AccountState.TEST_ONLY else Availability.AVAILABLE
 
 
+def flow_sends(network: Network, content_type: ContentType) -> bool:
+    # Whether the publish flow routes this content type to the network (FLOW_CONTENT_TYPES).
+    types = FLOW_CONTENT_TYPES.get(network)
+    return types is None or content_type in types
+
+
 def publishable_types(state: AccountState, record: CapabilityRecord | None) -> list[ContentType]:
     # Content types this app can publish to an account in this state now.
     if record is None or availability(state, record) not in PUBLISHABLE_AVAILABILITY:
@@ -144,7 +178,9 @@ def publishable_types(state: AccountState, record: CapabilityRecord | None) -> l
     return [
         rule.content_type
         for rule in record.formats
-        if rule.enabled and rule.support is not Support.UNSUPPORTED
+        if rule.enabled
+        and rule.support is not Support.UNSUPPORTED
+        and flow_sends(record.network, rule.content_type)
     ]
 
 

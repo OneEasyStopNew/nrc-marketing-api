@@ -15,7 +15,6 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from fractions import Fraction
 from types import MappingProxyType
@@ -37,6 +36,7 @@ from app.models import (
 )
 from app.models.enums import (
     TEXT_POST_FORMATS,
+    VIDEO_POST_FORMATS,
     CreativeKind,
     IdentifiablePerson,
     MediaKind,
@@ -51,9 +51,16 @@ from app.schemas.channel_capabilities import CapabilityRecord, ContentType, Form
 from app.schemas.uploads import AuthorizationStatus
 from app.services.approval_gate import StateLoader, report_gate
 from app.services.approval_gate_client import client_version_state
-from app.services.channel_capabilities import capability_record, format_rule, instagram
-from app.services.eligibility import assert_generation_allowed
+from app.services.caption_limits import over_limit
+from app.services.channel_capabilities import (
+    capability_record,
+    format_rule,
+    instagram,
+    parse_aspect_ratio,
+)
+from app.services.eligibility import assert_generation_allowed, assert_video_validated
 from app.services.uploads import authorization_status
+from app.services.validations import AssetPin
 
 
 class BlockReason(StrEnum):
@@ -81,6 +88,9 @@ class BlockReason(StrEnum):
     STUDY_NOT_READY = "STUDY_NOT_READY"
     # The brief has no PASS against the active policy version (new rules, or never validated).
     VALIDATION_NOT_CURRENT = "VALIDATION_NOT_CURRENT"
+    # A video post (NRC-9) whose video has no PASS of exactly this file under the active policy;
+    # details.status and details.validation_run_id as in VALIDATION_NOT_PASSED.
+    VIDEO_NOT_VALIDATED = "VIDEO_NOT_VALIDATED"
     CAPTION_MISSING = "CAPTION_MISSING"
     # Over the network's caption limits (Instagram: 2,200 characters, 30 hashtags, 20 mentions).
     CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
@@ -133,6 +143,8 @@ MESSAGES: Final = {
     "yet, so it is an internal draft and cannot be published.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "
     "policy (the rules may have changed).",
+    BlockReason.VIDEO_NOT_VALIDATED: "The video has not passed video validation against the "
+    "active policy. Validate the video and get it approved again.",
     BlockReason.CAPTION_MISSING: "A text post needs a caption on the approved version.",
     BlockReason.CAPTION_TOO_LONG: "The caption is longer than this network accepts.",
     BlockReason.CAPTION_TOO_MANY_HASHTAGS: "The caption has more hashtags than this network "
@@ -231,6 +243,14 @@ class MediaObject:
     key: str
     version_id: str | None
     mime_type: str
+    # What the Threads, LinkedIn and X publishers bind a post to (and X re-checks the bytes
+    # against): the asset's id, size, SHA-256 and pixel size, and whether it was AI-generated.
+    asset_id: UUID | None = None
+    size_bytes: int | None = None
+    checksum_sha256: str | None = None
+    width_px: int | None = None
+    height_px: int | None = None
+    generated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,6 +328,8 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
                 BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
             ) from None
     check_post_format(row.post_format, target.content_type)
+    if not client and row.post_format in VIDEO_POST_FORMATS:
+        await _check_video_validated(db, target)
     story = target.content_type is ContentType.STORY
     if not story:
         # A Story is sent without its caption, so the caption limits do not apply to it.
@@ -388,13 +410,49 @@ async def _check_client_report(db: AsyncSession, target: ContentTarget) -> None:
         raise blocked(BlockReason.VALIDATION_NOT_CURRENT, status=code.value)
 
 
+async def _check_video_validated(db: AsyncSession, target: ContentTarget) -> None:
+    # The approval gate already required this; re-read at send time like the brief, since a new
+    # policy version makes the video validate again.
+    video_asset_id = await db.scalar(
+        select(CreativeVersion.video_asset_id).where(
+            CreativeVersion.tenant_id == target.tenant_id,
+            CreativeVersion.creative_id == target.creative_id,
+            CreativeVersion.version == target.creative_version,
+        )
+    )
+    asset = None
+    if video_asset_id is not None:
+        asset = (
+            await db.execute(
+                select(Asset.checksum_sha256, Asset.s3_version_id).where(
+                    Asset.tenant_id == target.tenant_id, Asset.id == video_asset_id
+                )
+            )
+        ).one_or_none()
+    if video_asset_id is None or asset is None:
+        raise blocked(BlockReason.VIDEO_NOT_VALIDATED, status="NOT_VALIDATED")
+    pin = AssetPin(video_asset_id, asset.checksum_sha256, asset.s3_version_id)
+    try:
+        await assert_video_validated(
+            db, target.tenant_id, target.creative_id, target.creative_version, pin
+        )
+    except ValidationNotPassedError as error:
+        details = error.details or {}
+        raise blocked(
+            BlockReason.VIDEO_NOT_VALIDATED,
+            status=details.get("status"),
+            validation_run_id=details.get("validation_run_id"),
+        ) from None
+
+
 def item_limits(
     record: CapabilityRecord, content_type: ContentType, mime_type: str
 ) -> ItemLimits | None:
     """The limits one media item of this content type must meet on this network.
 
-    The content type's rule says which file types it takes. A carousel or multi-photo item also
-    meets the network's single image (or video) rule: size and shape. A Story item meets the
+    The content type's rule says which file types it takes; a rule that lists none (Threads'
+    carousel) takes the types of the network's single image or video rule (NRC-34). A carousel
+    or multi-photo item also meets that single rule: size and shape. A Story item meets the
     Story rule and the single image or video size; the Story's stated shape is for video only.
     None when the network has no rule for the content type.
     """
@@ -413,8 +471,9 @@ def item_limits(
     shape: FormatRule | None = single
     if content_type is ContentType.STORY:
         shape = rule if not image else None
+    types = rule.mime_types or (() if single is None else single.mime_types)
     return ItemLimits(
-        rule.mime_types,
+        types,
         max_bytes,
         None if shape is None else shape.min_aspect_ratio,
         None if shape is None else shape.max_aspect_ratio,
@@ -562,6 +621,12 @@ def _check_item(
         key=asset.s3_key,
         version_id=asset.s3_version_id,
         mime_type=asset.mime_type,
+        asset_id=asset.id,
+        size_bytes=asset.size_bytes,
+        checksum_sha256=asset.checksum_sha256,
+        width_px=asset.width_px,
+        height_px=asset.height_px,
+        generated=asset.origin == AssetOrigin.GENERATED.value,
     )
 
 
@@ -602,7 +667,8 @@ def _check_instagram_image(network: Network, asset: Asset) -> None:
 def check_caption(network: Network, caption: str | None) -> None:
     """Check the network's caption limits: length, hashtags and @mentions.
 
-    Length counts characters (code points); Instagram does not say how it counts emoji.
+    Length is counted as the network counts it (caption_limits: weighted on X, emoji as bytes
+    on Threads, characters elsewhere; Instagram does not say how it counts emoji).
 
     Raises:
         PublicationBlockedError: CAPTION_TOO_LONG, CAPTION_TOO_MANY_HASHTAGS or
@@ -610,10 +676,11 @@ def check_caption(network: Network, caption: str | None) -> None:
     """
     if not caption:
         return
-    record = capability_record(network.value)
-    limit = None if record is None else record.text_max_chars
-    if limit is not None and len(caption) > limit:
-        raise blocked(BlockReason.CAPTION_TOO_LONG, length=len(caption), max_chars=limit)
+    too_long = over_limit(network, caption)
+    if too_long is not None:
+        raise blocked(
+            BlockReason.CAPTION_TOO_LONG, length=too_long.length, max_chars=too_long.max_chars
+        )
     tag_limits = _CAPTION_TAG_LIMITS.get(network)
     if tag_limits is None:
         return
@@ -624,15 +691,6 @@ def check_caption(network: Network, caption: str | None) -> None:
     mentions = len(_MENTION.findall(caption))
     if mentions > max_mentions:
         raise blocked(BlockReason.CAPTION_TOO_MANY_MENTIONS, count=mentions, max=max_mentions)
-
-
-def parse_aspect_ratio(value: str) -> Fraction:
-    # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
-    try:
-        width, height = (Decimal(part) for part in value.split(":"))
-        return Fraction(width) / Fraction(height)
-    except (InvalidOperation, ValueError, ZeroDivisionError) as error:
-        raise ValueError(f"invalid aspect ratio in the capability registry: {value!r}") from error
 
 
 def _check_shape(limits: ItemLimits, width: int, height: int) -> None:

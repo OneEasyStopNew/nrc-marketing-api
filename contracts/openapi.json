@@ -1603,6 +1603,263 @@
         }
       }
     },
+    "/v1/marketing/creatives/{creative_id}/media-items": {
+      "put": {
+        "tags": [
+          "creatives"
+        ],
+        "summary": "Set the images of a carousel or multi-photo post, in order",
+        "description": "Requires If-Match: \"<current version>\". NRC-32: a feed_image version on Instagram (carousel) or Facebook (multi-photo post) may list 2 to 10 images in the order they are shown; the list is sent whole every time. Each image must be one of this version's (generated for it, or attached with POST /creatives/{id}/media) or, on Facebook, an uploaded image of the study. Validate every image (POST /validations, input_kind image, one run per asset_id) before asking for the approval manifest: it lists the images in this order and any change of the list (order, an image added or removed) makes an approval stale. Publish with content_type multi_image and exactly these asset_ids in this order. Sending the list it already has changes nothing.",
+        "operationId": "set_media_items",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaItemsSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaItemsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative not found, or an image this version can't list (details.asset_ids).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MEDIA_ITEMS_NOT_SUPPORTED (details.reason POST_FORMAT, MEDIA_ITEM_COUNT or MEDIA_TYPE_MISMATCH) or ASSET_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The version is no longer the current one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "creatives"
+        ],
+        "summary": "The images of a carousel or multi-photo post, in order",
+        "description": "Defaults to the current version. Empty (revision 0) for a single-image post.",
+        "operationId": "get_media_items",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the current one.",
+              "title": "Version"
+            },
+            "description": "Defaults to the current one."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaItemsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/v1/marketing/creatives/{creative_id}/versions": {
       "get": {
         "tags": [
@@ -2809,7 +3066,7 @@
             }
           },
           "429": {
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind (details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
+            "description": "GENERATION_LIMIT_REACHED: details.reason is ACTIVE_JOB_LIMIT (active jobs of this kind; retry when a generation finishes), CREDIT_CEILING (the daily credits of this kind; retry tomorrow) or ALLOCATION_EXHAUSTED (this month's allocation, GET /usage/allocation, can't cover the model's highest price with the generations already admitted; an administrator raises it or it resets next month).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4152,7 +4409,7 @@
           "assets"
         ],
         "summary": "Remove a file from the media library (soft delete)",
-        "description": "Hides the file from GET /media; image validation and attachments will refuse it (409 ASSET_ARCHIVED) once they use library files. Nothing is deleted: records that point at it keep working, and POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files they added; admins any file in the studies they can access. 409 ASSET_IN_USE (details.creatives) while a draft shows it as its current image.",
+        "description": "Hides the file from GET /media; image validation and attachments will refuse it (409 ASSET_ARCHIVED) once they use library files. Nothing is deleted: records that point at it keep working, and POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files they added; admins any file in the studies they can access. 409 ASSET_IN_USE (details.creatives) while a draft shows it as its current image or lists it in its current image list (carousel, multi-photo post).",
         "operationId": "archive_asset",
         "security": [
           {
@@ -4462,7 +4719,7 @@
           "assets"
         ],
         "summary": "Generated images and checked uploads in this tenant, newest first (read-only)",
-        "description": "Only finished images and READY uploads from studies the caller can use; uploads still in progress are in GET /assets/uploads. Files removed from the library are left out unless include_archived=true (needs media:archive). download_url is short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all images tied at its last timestamp, so it may exceed limit.",
+        "description": "Only finished images and READY uploads from studies the caller can use; uploads still in progress are in GET /assets/uploads. Files removed from the library are left out unless include_archived=true (needs media:archive). download_url is short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all images tied at its last timestamp, so it may exceed limit. creative_id lists only one draft's files (generated for it or uploaded for it); a creative the caller can't see gives an empty page. creative_version narrows that to the images generated for one version.",
         "operationId": "list_media",
         "security": [
           {
@@ -4523,6 +4780,44 @@
               "default": "image"
             },
             "description": "image (default) or video. Videos are listed only when asked for."
+          },
+          {
+            "name": "creative_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only files generated or uploaded for this creative.",
+              "title": "Creative Id"
+            },
+            "description": "Only files generated or uploaded for this creative."
+          },
+          {
+            "name": "creative_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With creative_id: only images generated for this version.",
+              "title": "Creative Version"
+            },
+            "description": "With creative_id: only images generated for this version."
           },
           {
             "name": "X-Tenant-Id",
@@ -19394,6 +19689,353 @@
         }
       }
     },
+    "/v1/marketing/analytics/exports": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Request a file of the analytics figures (CSV or JSON), built in the background",
+        "description": "Takes the read endpoints' filters. Returns at once in state queued; poll the Location URL until ready, then call download. The file holds the same aggregates as /analytics/generation, /validation and /social for your studies (and provider spend only with spend:read), and no personal data. A retry with the same Idempotency-Key and body returns the original export with Idempotent-Replayed: true.",
+        "operationId": "create_analytics_export",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyticsExportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsExportRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key reused with another body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "ANALYTICS_EXPORT_LIMIT_REACHED: too many exports queued or running for the tenant (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Export storage is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/exports/{export_id}": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "An analytics export's state",
+        "description": "queued, running, ready, failed or expired. Only the requester sees an export, and only while their studies (and spend:read, if it holds spend) still cover it.",
+        "operationId": "get_analytics_export",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsExportRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such export of yours in this tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/exports/{export_id}/download": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "A short-lived link to a ready export's file",
+        "description": "The link is valid for ANALYTICS_EXPORT_URL_TTL_SECONDS at most and never past the export's expiry; ask again for a fresh one. Do not store or log it.",
+        "operationId": "download_analytics_export",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsExportDownload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such export of yours in this tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ANALYTICS_EXPORT_NOT_READY: details.state is queued, running or failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "ANALYTICS_EXPORT_EXPIRED: request a new one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Export storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/client-creatives": {
       "post": {
         "tags": [
@@ -21045,7 +21687,7 @@
           "usage"
         ],
         "summary": "Generation balance: last console figure less what was billed since, and reserved",
-        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded.",
+        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded. available_to_spend is amount less reserved and safety_reserve; stale is true when the console figure is older than the configured age. billed_since_snapshot is split into confirmed (provider-reported), estimated and at_reserve (counted at the configured reserve because the provider quoted no dollar price: an upper bound, not the charge).",
         "operationId": "get_balance",
         "security": [
           {
@@ -21390,6 +22032,308 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AttemptPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/alerts": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Billing alerts: low balance, stale figure, recharge needed, unconfirmed usage",
+        "description": "Opened and cleared by the hourly usage reconciliation; at most one open per kind. Open alerts first, then the most recently cleared (last 50). Read-only.",
+        "operationId": "list_billing_alerts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingAlertList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/allocation": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "This organisation's monthly cap on image generation spend, and its use",
+        "description": "Separate from the provider balance. No cap (amount null) until an administrator sets one. While one is set, POST /creative-jobs answers 429 with details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what remains after the generations already admitted and not priced yet, and a job the worker prices above what remains fails ALLOCATION_EXHAUSTED, unbilled.",
+        "operationId": "get_allocation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAllocationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Set or remove this organisation's monthly cap on image generation spend",
+        "description": "Insert-only and audited (who, when): the latest setting is in force. null removes the cap. Applies to generations created this month, including ones already billed.",
+        "operationId": "set_allocation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantAllocationSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAllocationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/forecasts": {
+      "post": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "How many images a plan can afford, and whether the whole plan fits",
+        "description": "Read-only: nothing is stored or reserved (no Idempotency-Key). Checks the plan against available_to_spend of GET /usage/balance, capped by the monthly allocation. Prices per attempt come from this organisation's provider-confirmed generations (price_source USAGE), else the checked estimates (PINNED); token-priced models get a range up to the reserve. status UNAVAILABLE with reason NO_BALANCE or STALE_BALANCE when no current console figure is recorded, VIDEO_NOT_PRICED for a video line, MODEL_NOT_ENABLED for a model that isn't enabled. 422 above USAGE_FORECAST_MAX_ITEMS lines.",
+        "operationId": "forecast_usage",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForecastRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forecast"
                 }
               }
             }
@@ -24670,6 +25614,281 @@
         ],
         "title": "AdjudicationCreate"
       },
+      "AllocationPeriod": {
+        "type": "string",
+        "enum": [
+          "MONTH"
+        ],
+        "title": "AllocationPeriod"
+      },
+      "AnalyticsExportCreate": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date",
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date",
+            "description": "Last local day counted (inclusive)."
+          },
+          "time_zone": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+            "title": "Time Zone",
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+            "examples": [
+              "Asia/Kolkata"
+            ]
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id",
+            "description": "Only this study. Without it, every study you can access."
+          },
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat",
+            "description": "csv: one row per figure (report, section, item, metric, value). json: the three analytics responses as the read endpoints return them.",
+            "default": "csv"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "time_zone"
+        ],
+        "title": "AnalyticsExportCreate"
+      },
+      "AnalyticsExportDownload": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Export Id"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name",
+            "examples": [
+              "nrc-analytics-2026-11-01-to-2026-11-30.csv"
+            ]
+          },
+          "download_url": {
+            "type": "string",
+            "title": "Download Url",
+            "description": "Short-lived; do not store or log it."
+          },
+          "download_url_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Download Url Expires At"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "When the export itself expires."
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "format",
+          "file_name",
+          "download_url",
+          "download_url_expires_at",
+          "size_bytes",
+          "checksum_sha256",
+          "expires_at"
+        ],
+        "title": "AnalyticsExportDownload"
+      },
+      "AnalyticsExportFilters": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "time_zone": {
+            "type": "string",
+            "title": "Time Zone"
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "time_zone",
+          "study_id"
+        ],
+        "title": "AnalyticsExportFilters"
+      },
+      "AnalyticsExportRead": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Export Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExportState",
+            "description": "queued, running, ready (download it), failed (request a new one) or expired (past its retention; the file is deleted)."
+          },
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/AnalyticsExportFilters"
+          },
+          "study_count": {
+            "type": "integer",
+            "title": "Study Count",
+            "description": "Studies the figures cover, fixed when requested."
+          },
+          "includes_spend": {
+            "type": "boolean",
+            "title": "Includes Spend",
+            "description": "Whether provider spend is in the file (the requester had spend:read)."
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code",
+            "description": "Why it failed, e.g. ATTEMPTS_EXHAUSTED or STORAGE_UNAVAILABLE."
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes",
+            "description": "Set once ready."
+          },
+          "checksum_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum Sha256",
+            "description": "Hex SHA-256 of the file, once ready."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "When the file is deleted (ANALYTICS_EXPORT_RETENTION_SECONDS after it was ready). Null until ready."
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "state",
+          "format",
+          "filters",
+          "study_count",
+          "includes_spend",
+          "failure_code",
+          "size_bytes",
+          "checksum_sha256",
+          "created_at",
+          "started_at",
+          "completed_at",
+          "expires_at"
+        ],
+        "title": "AnalyticsExportRead"
+      },
       "AnalyticsNetwork": {
         "type": "string",
         "enum": [
@@ -24812,7 +26031,32 @@
               }
             ],
             "title": "Channel Account Id",
-            "description": "The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, CHANNEL_RULES_NOT_CHECKED); null when it concerns the draft itself."
+            "description": "The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG, MEDIA_ITEMS_NOT_SUPPORTED); null when it concerns the draft itself."
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "NRC-32: the image of a multi-image manifest this blocker is about (for example IMAGE_NOT_VALIDATED); absent otherwise."
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position",
+            "description": "That image's place in assets, from 0; absent with asset_id."
           }
         },
         "type": "object",
@@ -25092,7 +26336,23 @@
                 "type": "null"
               }
             ],
-            "description": "The version's image; null when none yet."
+            "description": "The version's image, or for a video format its uploaded video (video_asset_id); null when none yet. With assets, the first of them."
+          },
+          "assets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ManifestAsset"
+                },
+                "type": "array",
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assets",
+            "description": "NRC-32: the images of a carousel or multi-photo post in the order they are shown (PUT /creatives/{id}/media-items). A dispatch must publish exactly these, in this order. Absent (not null) for a single-image post, so its canonical JSON and hash stay as before."
           },
           "study": {
             "$ref": "#/components/schemas/ManifestStudy"
@@ -25114,7 +26374,7 @@
             },
             "type": "array",
             "title": "Validation Runs",
-            "description": "Latest stored run per required input kind (brief, caption text, image)."
+            "description": "Latest stored run per required input kind (brief, caption text, and the image, or the video for a video format: the video run is the reference to the NRC-9 validation that cleared asset). With assets, one image run per image, in the images' order, each naming its asset_id."
           },
           "media_authorizations": {
             "items": {
@@ -25122,7 +26382,7 @@
             },
             "type": "array",
             "title": "Media Authorizations",
-            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media), or each upload of a validation-only version. Empty for a generated image."
+            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media), behind each image of assets, or each upload of a validation-only version. Empty for a generated image."
           },
           "validation_report": {
             "anyOf": [
@@ -26616,7 +27876,7 @@
                 "type": "null"
               }
             ],
-            "description": "This organisation's share of a shared balance; none is set."
+            "description": "This organisation's monthly allocation (GET /usage/allocation), separate from the provider balance; null when no cap is set. confirmed_used is what was billed this month (provider-confirmed, else estimated)."
           },
           "low_threshold": {
             "type": "string",
@@ -26687,6 +27947,97 @@
             "examples": [
               "0.094000"
             ]
+          },
+          "billed_confirmed_since_snapshot": {
+            "type": "string",
+            "title": "Billed Confirmed Since Snapshot",
+            "description": "Part of billed_since_snapshot the provider reported itself: confirmed from its hourly usage report when that hour's count matched exactly.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "billed_estimated_since_snapshot": {
+            "type": "string",
+            "title": "Billed Estimated Since Snapshot",
+            "description": "Part of billed_since_snapshot counted at the job's estimate (the provider reports no cost per request): the quote when it gave one, or a job priced before the estimate's basis was recorded.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "billed_at_reserve_since_snapshot": {
+            "type": "string",
+            "title": "Billed At Reserve Since Snapshot",
+            "description": "Part of billed_since_snapshot counted at the configured reserve because the provider quoted no dollar price (Marketing Studio). An upper bound, not the charge.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "snapshot_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Age Seconds",
+            "description": "Seconds since the console figure was taken; null when none."
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale",
+            "description": "True when the console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS: the amount may be out of date. Null when nothing is recorded."
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At",
+            "description": "When the hourly usage reconciliation last worked out this balance; null before its first run (or with nothing recorded)."
+          },
+          "unconfirmed_since_snapshot": {
+            "type": "integer",
+            "title": "Unconfirmed Since Snapshot",
+            "description": "Billed generations since the console figure whose cost the provider has not confirmed yet (counted at their estimate or the reserve).",
+            "default": 0
+          },
+          "safety_reserve": {
+            "type": "string",
+            "title": "Safety Reserve",
+            "description": "Kept back from available_to_spend (a setting).",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "available_to_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To Spend",
+            "description": "amount - reserved - safety_reserve, never below zero: what new generations may use. Null when nothing is recorded. Only right when one organisation uses the provider account (production): organisations sharing an account (staging) each count only their own spending, so each sees more than is left."
           }
         },
         "type": "object",
@@ -26701,7 +28052,14 @@
           "basis",
           "snapshot",
           "billed_since_snapshot",
-          "top_ups_since_snapshot"
+          "top_ups_since_snapshot",
+          "billed_confirmed_since_snapshot",
+          "billed_estimated_since_snapshot",
+          "billed_at_reserve_since_snapshot",
+          "snapshot_age_seconds",
+          "stale",
+          "safety_reserve",
+          "available_to_spend"
         ],
         "title": "Balance"
       },
@@ -26932,6 +28290,102 @@
         ],
         "title": "BalanceSource"
       },
+      "BillingAlertKind": {
+        "type": "string",
+        "enum": [
+          "LOW_BALANCE",
+          "STALE_SNAPSHOT",
+          "RECHARGE_NEEDED",
+          "UNCONFIRMED_USAGE"
+        ],
+        "title": "BillingAlertKind"
+      },
+      "BillingAlertList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillingAlertRead"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Open alerts first, then the most recently cleared; at most 50."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BillingAlertList"
+      },
+      "BillingAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BillingAlertKind",
+            "description": "LOW_BALANCE: what is left after running generations is at or below low_threshold. STALE_SNAPSHOT: the latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS; record a new one. RECHARGE_NEEDED: the provider refused a generation for lack of funds since the latest figure or top-up; add funds in its console, then record the top-up. UNCONFIRMED_USAGE: billed generations of a fixed-price model the provider's usage report has not confirmed after USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted at their estimate. Token-priced models often stay estimated and never raise it."
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "cleared_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared At",
+            "description": "Null while the alert is open."
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "LOW_BALANCE only: what was left when the alert opened."
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "UNCONFIRMED_USAGE only: generations unconfirmed when the alert opened."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "opened_at",
+          "cleared_at",
+          "amount",
+          "count"
+        ],
+        "title": "BillingAlertRead"
+      },
       "BlockerCode": {
         "type": "string",
         "enum": [
@@ -26948,12 +28402,17 @@
           "IMAGE_MISSING",
           "CAPTION_MISSING",
           "IMAGE_NOT_VALIDATED",
+          "VIDEO_MISSING",
+          "VIDEO_NOT_VALIDATED",
           "MEDIA_AUTHORIZATION_MISSING",
           "MEDIA_AUTHORIZATION_EXPIRED",
           "MEDIA_CHANNEL_NOT_PERMITTED",
           "PLACEMENT_MISSING",
           "ACCOUNT_FORMAT_NOT_SUPPORTED",
-          "CHANNEL_RULES_NOT_CHECKED"
+          "CHANNEL_RULES_NOT_CHECKED",
+          "CAPTION_TOO_LONG",
+          "MEDIA_ITEMS_NOT_SUPPORTED",
+          "ASSET_ARCHIVED"
         ],
         "title": "BlockerCode"
       },
@@ -27431,7 +28890,10 @@
         "type": "string",
         "enum": [
           "facebook",
-          "instagram"
+          "instagram",
+          "threads",
+          "linkedin",
+          "x"
         ],
         "title": "Channel"
       },
@@ -29345,7 +30807,34 @@
               }
             ],
             "title": "Image Text",
-            "description": "Leave out for an image without text."
+            "description": "Leave out for an image without text. Image formats only."
+          },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "Video formats only: what the video says and shows, in order."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats only (media_kind video): what the video says and shows, in order. Refused on image formats (422, type not_on_format), as image_text is refused on video formats."
+          },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats only: an uploaded video of the creative's study that passed inspection (an asset_id from GET /media) and meets the channel's limits for the format (type, duration, width:height). Refused on image formats (422, type not_on_format)."
           },
           "language": {
             "$ref": "#/components/schemas/Language"
@@ -29661,6 +31150,31 @@
             "title": "Image Text",
             "description": "Null when the image has no text."
           },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats: the script; null when none."
+          },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats: the uploaded video of this version; null until one is chosen."
+          },
           "language": {
             "$ref": "#/components/schemas/Language"
           },
@@ -29739,6 +31253,8 @@
           "current_prompt",
           "caption",
           "image_text",
+          "video_script",
+          "video_asset_id",
           "language",
           "channel",
           "post_format",
@@ -29791,6 +31307,33 @@
               }
             ],
             "title": "Image Text"
+          },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "Video formats only: what the video says and shows, in order."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats only (media_kind video): what the video says and shows, in order. Refused on image formats (422, type not_on_format), as image_text is refused on video formats."
+          },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats only: an uploaded video of the creative's study that passed inspection (an asset_id from GET /media) and meets the channel's limits for the format (type, duration, width:height). Refused on image formats (422, type not_on_format)."
           },
           "headline": {
             "anyOf": [
@@ -30003,6 +31546,31 @@
             ],
             "title": "Image Text"
           },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats: the script; null when none."
+          },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats: the uploaded video of this version; null until one is chosen."
+          },
           "study_snapshot_id": {
             "type": "string",
             "format": "uuid",
@@ -30064,6 +31632,8 @@
           "current_prompt",
           "caption",
           "image_text",
+          "video_script",
+          "video_asset_id",
           "study_snapshot_id",
           "language",
           "channel",
@@ -31001,6 +32571,14 @@
         "title": "ExecutionState",
         "description": "Execution state of a job. It says nothing about whether content passed validation."
       },
+      "ExportFormat": {
+        "type": "string",
+        "enum": [
+          "csv",
+          "json"
+        ],
+        "title": "ExportFormat"
+      },
       "ExportManifest": {
         "properties": {
           "status": {
@@ -31076,6 +32654,17 @@
         ],
         "title": "ExportManifest",
         "description": "A review draft. It carries no approval and causes no publication."
+      },
+      "ExportState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "ready",
+          "failed",
+          "expired"
+        ],
+        "title": "ExportState"
       },
       "ExtractionCode": {
         "type": "string",
@@ -31208,6 +32797,426 @@
           "needs_human_decision"
         ],
         "title": "Finding"
+      },
+      "Forecast": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus",
+            "description": "UNAVAILABLE when there is no current balance or a line has no price; the lines that have one are still priced."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NO_BALANCE, STALE_BALANCE, or the first unpriced line's reason."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the forecast was made. Nothing is stored."
+          },
+          "balance_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance As Of",
+            "description": "as_of of GET /usage/balance."
+          },
+          "available_to_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To Spend",
+            "description": "available_to_spend of GET /usage/balance; null when unavailable or stale."
+          },
+          "allocation_remaining": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocation Remaining",
+            "description": "What remains of the monthly allocation; null with no cap."
+          },
+          "spendable": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spendable",
+            "description": "The lower of available_to_spend and allocation_remaining."
+          },
+          "regeneration_allowance": {
+            "type": "string",
+            "title": "Regeneration Allowance",
+            "description": "Extra attempts counted per usable image (0.5: one regeneration in two)."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost",
+            "description": "Sum of cost; null if a line is unpriced."
+          },
+          "total_cost_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost Max",
+            "description": "Sum of cost_max; null if a line is unpriced."
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastFit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FITS: total_cost_max is within spendable. MAY_FIT: only total_cost is. DOES_NOT_FIT: total_cost is more. Null when status is UNAVAILABLE. Not a reservation: each generation is priced and reserved again when it is submitted."
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "status",
+          "reason",
+          "as_of",
+          "balance_as_of",
+          "available_to_spend",
+          "allocation_remaining",
+          "spendable",
+          "regeneration_allowance",
+          "items",
+          "total_cost",
+          "total_cost_max",
+          "fit"
+        ],
+        "title": "Forecast"
+      },
+      "ForecastFit": {
+        "type": "string",
+        "enum": [
+          "FITS",
+          "MAY_FIT",
+          "DOES_NOT_FIT"
+        ],
+        "title": "ForecastFit"
+      },
+      "ForecastItem": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this line has no price: VIDEO_NOT_PRICED or MODEL_NOT_ENABLED."
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price",
+            "description": "Expected price per attempt: the latest provider-confirmed price of a fixed-price model, the average confirmed price of a token-priced one, else the pinned estimate."
+          },
+          "unit_price_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price Max",
+            "description": "Highest price per attempt: unit_price for a fixed-price model, the per-image cost cap (GENERATION_MAX_COST_USD_PER_IMAGE) for a token-priced one, whose quote can be anything up to it."
+          },
+          "price_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastPriceSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where unit_price comes from: USAGE (provider-confirmed generations of this organisation, within USAGE_PRICE_MAX_AGE_DAYS) or PINNED (the checked estimate)."
+          },
+          "price_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price As Of",
+            "description": "When unit_price was confirmed or checked."
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "description": "count at unit_price, with the regeneration allowance."
+          },
+          "cost_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Max",
+            "description": "count at unit_price_max, with the regeneration allowance."
+          },
+          "affordable_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affordable Min",
+            "description": "Usable images of this model alone that what can be spent covers at unit_price_max; null without a balance."
+          },
+          "affordable_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affordable Max",
+            "description": "The same at unit_price; null without a balance."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "model",
+          "count",
+          "status",
+          "reason",
+          "unit_price",
+          "unit_price_max",
+          "price_source",
+          "price_as_of",
+          "cost",
+          "cost_max",
+          "affordable_min",
+          "affordable_max"
+        ],
+        "title": "ForecastItem"
+      },
+      "ForecastItemRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind",
+            "default": "image"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$",
+            "title": "Model"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "description": "Usable images planned."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "count"
+        ],
+        "title": "ForecastItemRequest"
+      },
+      "ForecastPriceSource": {
+        "type": "string",
+        "enum": [
+          "USAGE",
+          "PINNED"
+        ],
+        "title": "ForecastPriceSource"
+      },
+      "ForecastRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastItemRequest"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items",
+            "description": "The plan, one line per model. At most USAGE_FORECAST_MAX_ITEMS lines (422 above it)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ForecastRequest"
+      },
+      "ForecastStatus": {
+        "type": "string",
+        "enum": [
+          "AVAILABLE",
+          "UNAVAILABLE"
+        ],
+        "title": "ForecastStatus"
+      },
+      "ForecastUnavailableReason": {
+        "type": "string",
+        "enum": [
+          "NO_BALANCE",
+          "STALE_BALANCE",
+          "VIDEO_NOT_PRICED",
+          "MODEL_NOT_ENABLED"
+        ],
+        "title": "ForecastUnavailableReason"
       },
       "FormatRule": {
         "properties": {
@@ -33238,7 +35247,7 @@
           },
           "channel": {
             "$ref": "#/components/schemas/Channel",
-            "description": "The account's network. An Instagram image draft may also cover Facebook Pages; a Facebook draft never covers Instagram accounts."
+            "description": "The account's network. An Instagram image draft may also cover Facebook Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts may also cover Threads, LinkedIn and X accounts where the network takes the image, and an image list Threads and LinkedIn accounts where their multi-image rule takes it."
           }
         },
         "type": "object",
@@ -33286,6 +35295,18 @@
           "height_px": {
             "type": "integer",
             "title": "Height Px"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms",
+            "description": "Videos only (NRC-9): the inspected duration in milliseconds."
           }
         },
         "type": "object",
@@ -33338,7 +35359,7 @@
               }
             ],
             "title": "Script",
-            "description": "No scripts yet (video formats); always null in v1."
+            "description": "The version's video script (video formats, NRC-9); null for images and for a video without one."
           }
         },
         "type": "object",
@@ -33459,14 +35480,14 @@
                 },
                 "type": "array",
                 "maxItems": 10,
-                "minItems": 2
+                "minItems": 1
               },
               {
                 "type": "null"
               }
             ],
             "title": "Channel Accounts",
-            "description": "approval-manifest-v2 only: every account the approval covers, in the order the reviewer chose them. Absent (not null) from a single-account manifest, so its canonical JSON and hash stay as in v1."
+            "description": "approval-manifest-v2 only: every account the approval covers, in the order the reviewer chose them; two or more, or one on another network than the draft's. Absent (not null) from a manifest for one account on the draft's network, so its canonical JSON and hash stay as in v1."
           },
           "audience": {
             "anyOf": [
@@ -33690,6 +35711,19 @@
           "policy_bundle_version": {
             "type": "integer",
             "title": "Policy Bundle Version"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "NRC-32, image runs of a manifest with assets only: the image this run checked. Absent (not null) otherwise, so single-image manifests hash as before."
           }
         },
         "type": "object",
@@ -33873,7 +35907,7 @@
               "$ref": "#/components/schemas/Channel"
             },
             "type": "array",
-            "maxItems": 2,
+            "maxItems": 5,
             "title": "Permitted Channels",
             "description": "Channels the authorization covers; empty means none recorded."
           },
@@ -34209,6 +36243,90 @@
         ],
         "title": "MediaItem",
         "description": "A finished generated image, or an upload that passed inspection, the caller can see."
+      },
+      "MediaItemsRead": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "description": "How many times the list was set for this version; 0 when it never was (a single-image post, asset_ids empty)."
+          },
+          "asset_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Asset Ids",
+            "description": "In the order they are shown."
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By",
+            "description": "Who set this list; null when it never was."
+          },
+          "set_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "revision",
+          "asset_ids",
+          "set_by",
+          "set_at"
+        ],
+        "title": "MediaItemsRead",
+        "description": "A version's image list now. Approvals bind it: any change makes them stale."
+      },
+      "MediaItemsSet": {
+        "properties": {
+          "asset_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 2,
+            "title": "Asset Ids",
+            "description": "2 or more images, no repeats; the version's network sets the maximum (Instagram and Facebook 10, GET /channel-accounts/{id}/capabilities: multi_image max_items). Each is an image of this version (generated for it, or an upload's Instagram copy attached to it) or, on Facebook, an uploaded image of the study."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_ids"
+        ],
+        "title": "MediaItemsSet",
+        "description": "The images of a carousel or multi-photo post, in the order they are shown (NRC-32)."
       },
       "MediaKind": {
         "type": "string",
@@ -37423,6 +39541,7 @@
         "enum": [
           "feed_image",
           "story_image",
+          "short_video",
           "text"
         ],
         "title": "PostFormat"
@@ -37438,7 +39557,7 @@
           "has_image": {
             "type": "boolean",
             "title": "Has Image",
-            "description": "False for a text post: the caption is the whole post, with no image to generate or attach, so the image fields below are null."
+            "description": "False for a text post (the caption is the whole post, so the image fields below are null) and for a video format (media_kind says video; no image is generated)."
           },
           "aspect_ratio": {
             "anyOf": [
@@ -37499,7 +39618,42 @@
               }
             ],
             "title": "Mime Type",
-            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only). Null for a text post."
+            "description": "Image formats: the type generated images are stored as (image/png, or image/jpeg on Instagram, which takes JPEG only). Video formats: the type the uploaded video must be (video/mp4). Null for a text post."
+          },
+          "media_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "image: the version's image is generated or attached. video: the version takes an uploaded video and is never generated. Null for a text post."
+          },
+          "min_duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Duration Seconds",
+            "description": "Video formats: the shortest video the channel takes. Null otherwise."
+          },
+          "max_duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Duration Seconds",
+            "description": "Video formats: the longest video the channel takes; uploads have their own limit too (GET /assets/upload-limits). Null otherwise."
           }
         },
         "type": "object",
@@ -37512,7 +39666,10 @@
           "height_px",
           "link_fields",
           "refused_fields",
-          "mime_type"
+          "mime_type",
+          "media_kind",
+          "min_duration_seconds",
+          "max_duration_seconds"
         ],
         "title": "PostFormatOption"
       },
@@ -43742,6 +45899,129 @@
         ],
         "title": "SyncTrigger"
       },
+      "TenantAllocationRead": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "The monthly cap; null when none is set."
+          },
+          "period": {
+            "$ref": "#/components/schemas/AllocationPeriod",
+            "description": "MONTH: generations created in the current calendar month (UTC)."
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Period Start"
+          },
+          "billed": {
+            "type": "string",
+            "title": "Billed",
+            "description": "Billed this month: the provider-confirmed cost, else the estimate.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "Held for generations still running.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining",
+            "description": "amount - billed - reserved, never below zero; null with no cap. A new generation is refused (429 ALLOCATION_EXHAUSTED) when the model's highest price is more than this."
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By"
+          },
+          "set_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "period",
+          "period_start",
+          "billed",
+          "reserved",
+          "remaining",
+          "set_by",
+          "set_at"
+        ],
+        "title": "TenantAllocationRead"
+      },
+      "TenantAllocationSet": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "This organisation's monthly cap on image generation spend, in USD; null removes the cap. Required (send null explicitly)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "TenantAllocationSet"
+      },
       "TenantMembershipRead": {
         "properties": {
           "tenant_id": {
@@ -43807,6 +46087,11 @@
             "type": "integer",
             "title": "Image Text Max Lines"
           },
+          "video_script_max_chars": {
+            "type": "integer",
+            "title": "Video Script Max Chars",
+            "description": "Video formats only (NRC-9)."
+          },
           "headline_max_chars": {
             "type": "integer",
             "title": "Headline Max Chars"
@@ -43835,6 +46120,7 @@
           "caption_max_chars",
           "image_text_max_chars",
           "image_text_max_lines",
+          "video_script_max_chars",
           "headline_max_chars",
           "audience_max_chars",
           "visual_instructions_max_chars",

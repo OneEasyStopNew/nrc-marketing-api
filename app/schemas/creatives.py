@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from app.models.creatives import MAX_MEDIA_ITEMS
 from app.models.enums import (
     BriefField,
     CallToAction,
@@ -26,12 +27,22 @@ from app.schemas.common import (
     PromptText,
     RequestModel,
     SiteName,
+    VideoScriptText,
     VisualInstructionsText,
 )
 from app.schemas.validations import ValidationRunSummary
 
 _SITE_HELP = "One of the study snapshot's sites, exactly; leave out when not tied to one site."
 _LINK_HELP = "https only."
+_VIDEO_ASSET_HELP = (
+    "Video formats only: an uploaded video of the creative's study that passed inspection (an "
+    "asset_id from GET /media) and meets the channel's limits for the format (type, duration, "
+    "width:height). Refused on image formats (422, type not_on_format)."
+)
+_VIDEO_SCRIPT_HELP = (
+    "Video formats only (media_kind video): what the video says and shows, in order. Refused "
+    "on image formats (422, type not_on_format), as image_text is refused on video formats."
+)
 
 
 class CreativeCreate(RequestModel):
@@ -39,8 +50,10 @@ class CreativeCreate(RequestModel):
     prompt: PromptText
     caption: CaptionText | None = None
     image_text: ImageText | None = Field(
-        default=None, description="Leave out for an image without text."
+        default=None, description="Leave out for an image without text. Image formats only."
     )
+    video_script: VideoScriptText | None = Field(default=None, description=_VIDEO_SCRIPT_HELP)
+    video_asset_id: UUID | None = Field(default=None, description=_VIDEO_ASSET_HELP)
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -67,6 +80,8 @@ class CreativeUpdate(RequestModel):
     current_prompt: PromptText | None = None
     caption: CaptionText | None = None
     image_text: ImageText | None = None
+    video_script: VideoScriptText | None = Field(default=None, description=_VIDEO_SCRIPT_HELP)
+    video_asset_id: UUID | None = Field(default=None, description=_VIDEO_ASSET_HELP)
     headline: HeadlineText | None = None
     call_to_action: CallToAction | None = None
     destination_url: DestinationUrl | None = Field(default=None, description=_LINK_HELP)
@@ -118,6 +133,10 @@ class CreativeRead(_BriefFields):
     current_prompt: str
     caption: str | None
     image_text: str | None = Field(description="Null when the image has no text.")
+    video_script: str | None = Field(description="Video formats: the script; null when none.")
+    video_asset_id: UUID | None = Field(
+        description="Video formats: the uploaded video of this version; null until one is chosen."
+    )
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -150,6 +169,10 @@ class CreativeVersionRead(_BriefFields):
     current_prompt: str
     caption: str | None
     image_text: str | None
+    video_script: str | None = Field(description="Video formats: the script; null when none.")
+    video_asset_id: UUID | None = Field(
+        description="Video formats: the uploaded video of this version; null until one is chosen."
+    )
     study_snapshot_id: UUID
     language: Language
     channel: Channel
@@ -202,3 +225,36 @@ class AttachedMedia(ApiModel):
         description="What changed besides the re-encode, e.g. padded (white bars to reach 4:5 "
         "or 1.91:1; nothing is cropped), downscaled, converted_to_srgb, first_frame_only."
     )
+
+
+class MediaItemsSet(RequestModel):
+    """The images of a carousel or multi-photo post, in the order they are shown (NRC-32)."""
+
+    asset_ids: list[UUID] = Field(
+        min_length=2,
+        max_length=MAX_MEDIA_ITEMS,
+        description="2 or more images, no repeats; the version's network sets the maximum "
+        "(Instagram and Facebook 10, GET /channel-accounts/{id}/capabilities: multi_image "
+        "max_items). Each is an image of this version (generated for it, or an upload's "
+        "Instagram copy attached to it) or, on Facebook, an uploaded image of the study.",
+    )
+
+    @model_validator(mode="after")
+    def _no_repeats(self) -> Self:
+        if len(set(self.asset_ids)) != len(self.asset_ids):
+            raise ValueError("asset_ids must not repeat an image")
+        return self
+
+
+class MediaItemsRead(ApiModel):
+    """A version's image list now. Approvals bind it: any change makes them stale."""
+
+    creative_id: UUID
+    creative_version: int
+    revision: int = Field(
+        description="How many times the list was set for this version; 0 when it never was "
+        "(a single-image post, asset_ids empty)."
+    )
+    asset_ids: list[UUID] = Field(description="In the order they are shown.")
+    set_by: str | None = Field(description="Who set this list; null when it never was.")
+    set_at: datetime | None

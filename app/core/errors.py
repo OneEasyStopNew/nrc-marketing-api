@@ -402,6 +402,14 @@ class MediaAttachNotSupportedError(ConflictError):
     default_message = "Uploaded images can be attached to Instagram feed posts only."
 
 
+class MediaItemsNotSupportedError(ConflictError):
+    # The version can't be a carousel or multi-photo post with these images (NRC-32).
+    # details.reason: POST_FORMAT (channel, post_format), MEDIA_ITEM_COUNT (count, min_items,
+    # max_items) or MEDIA_TYPE_MISMATCH (position, mime_type).
+    code = "MEDIA_ITEMS_NOT_SUPPORTED"
+    default_message = "These images can't be one post on this version's network."
+
+
 class MediaNotConvertibleError(AppError):
     # The upload cannot be made into an image Instagram takes. details.reason: MEDIA_TOO_SMALL,
     # MEDIA_TOO_LARGE, MEDIA_CORRUPT, MEDIA_UNSUPPORTED_TYPE or MEDIA_CHANGED (the stored file no
@@ -411,7 +419,8 @@ class MediaNotConvertibleError(AppError):
 
 
 class AssetInUseError(ConflictError):
-    # details.creatives: the drafts showing this file as their current image.
+    # details.creatives: the drafts showing this file as their current image or listing it in
+    # their current image list (NRC-32).
     code = "ASSET_IN_USE"
     default_message = "This file is in use. Remove it from the drafts that use it first."
 
@@ -479,7 +488,8 @@ class UploadLimitError(AppError):
 
 
 class GenerationLimitError(AppError):
-    # details.reason is ACTIVE_JOB_LIMIT or CREDIT_CEILING.
+    # details.reason is a GenerationLimitReason: ACTIVE_JOB_LIMIT, CREDIT_CEILING or
+    # ALLOCATION_EXHAUSTED.
     code = "GENERATION_LIMIT_REACHED"
     default_message = "The tenant's generation limit is reached. Try again later."
     retryable = True
@@ -490,6 +500,25 @@ class ValidationLimitError(AppError):
     code = "VALIDATION_LIMIT_REACHED"
     default_message = "Too many validations are running. Try again when one finishes."
     retryable = True
+
+
+class AnalyticsExportLimitError(AppError):
+    # The tenant has ANALYTICS_EXPORT_MAX_ACTIVE_PER_TENANT exports queued or running.
+    code = "ANALYTICS_EXPORT_LIMIT_REACHED"
+    default_message = "Too many exports are being prepared. Try again when one is ready."
+    retryable = True
+
+
+class AnalyticsExportNotReadyError(ConflictError):
+    # details.state: queued or running (try again later), or failed (request a new export).
+    code = "ANALYTICS_EXPORT_NOT_READY"
+    default_message = "This export has no file to download."
+
+
+class AnalyticsExportExpiredError(AppError):
+    # Past its retention: the file is deleted or about to be. Request a new export.
+    code = "ANALYTICS_EXPORT_EXPIRED"
+    default_message = "This export has expired. Request a new one."
 
 
 class ValidationBudgetError(AppError):

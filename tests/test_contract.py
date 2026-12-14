@@ -27,6 +27,7 @@ from app.schemas.ad_runs import (
 )
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
 from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
+from app.schemas.analytics_exports import AnalyticsExportDownload, AnalyticsExportRead
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
@@ -38,7 +39,12 @@ from app.schemas.channel_accounts import (
 )
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
-from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
+from app.schemas.creatives import (
+    AttachedMedia,
+    CreativeRead,
+    CreativeVersionPage,
+    MediaItemsRead,
+)
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobOperatorActionRead, JobRead
 from app.schemas.linkedin import (
     LinkedInAccountRead,
@@ -91,7 +97,15 @@ from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
 from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
-from app.schemas.usage import AttemptPage, Balance, BalanceEntryRead, PriceList
+from app.schemas.usage import (
+    AttemptPage,
+    Balance,
+    BalanceEntryRead,
+    BillingAlertList,
+    Forecast,
+    PriceList,
+    TenantAllocationRead,
+)
 from app.schemas.validation_only import (
     ClientCreativeRead,
     ClientCreativeVersionRead,
@@ -146,6 +160,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AdRunResultsRead,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
+        AnalyticsExportDownload,
+        AnalyticsExportRead,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalPage,
@@ -156,6 +172,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AttachedMedia,
         Balance,
         BalanceEntryRead,
+        BillingAlertList,
         CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
@@ -169,6 +186,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeVersionPage,
         DraftPage,
         ErrorBody,
+        Forecast,
         GenerationAnalytics,
         GenerationEligibility,
         GenerationModelList,
@@ -180,6 +198,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         LinkedInAccountRead,
         LinkedInConnectionRead,
         LinkedInConnectStarted,
+        MediaItemsRead,
         MediaPage,
         MeRead,
         MetaConnectStarted,
@@ -224,6 +243,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         StudySaved,
         StudySearchPage,
         StudySnapshotPage,
+        TenantAllocationRead,
         TextSetAccepted,
         TextSetRead,
         ThreadsConnectionRead,

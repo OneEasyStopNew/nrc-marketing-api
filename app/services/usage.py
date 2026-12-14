@@ -29,8 +29,8 @@ from sqlalchemy.orm import aliased
 from app.auth.access import TenantContext
 from app.core.config import Settings
 from app.core.errors import FieldValidationError
-from app.models import Asset, Creative, Job, ProviderBalanceEntry, Study
-from app.models.enums import ExecutionState
+from app.models import Asset, Creative, Job, ProviderBalanceEntry, Study, UsageBalanceRecord
+from app.models.enums import EstimateBasis, ExecutionState
 from app.models.jobs import SpendState
 from app.models.usage import BalanceEntryKind
 from app.schemas.jobs import JobKind
@@ -52,6 +52,7 @@ from app.schemas.usage import (
     Price,
     PriceList,
 )
+from app.services import allocations
 from app.services.analytics.common import usd_from_micros
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.spend import usd_micros
@@ -74,14 +75,81 @@ def _billed_micros() -> ColumnElement[int]:
     return func.coalesce(Job.provider_cost_actual_usd_micros, Job.provider_cost_estimate_usd_micros)
 
 
+def _confirmed() -> ColumnElement[bool]:
+    # The provider reported this job's cost itself.
+    return Job.provider_cost_actual_usd_micros.is_not(None)
+
+
+def _at_reserve() -> ColumnElement[bool]:
+    # Counted at the configured reserve: the provider quoted no dollar price and reported no cost.
+    return and_(
+        Job.provider_cost_actual_usd_micros.is_(None),
+        Job.provider_estimate_basis == EstimateBasis.RESERVE_CEILING,
+    )
+
+
+def snapshot_age_seconds(as_of: datetime, now: datetime) -> int:
+    # Never negative: a figure dated slightly ahead of the server clock is zero seconds old.
+    return max(0, int((now - as_of).total_seconds()))
+
+
+def is_stale(age_seconds: int, max_age_hours: int) -> bool:
+    # Exactly at the limit is still fresh; one second over is stale.
+    return age_seconds > max_age_hours * 3600
+
+
 # ---- Balance
 
 
-async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> Balance:
-    provider = provider_name(settings)
+@dataclass(frozen=True, slots=True)
+class BalanceFigures:
+    """One tenant's balance figures in micro-USD, as GET /usage/balance and the hourly
+    reconciliation (its COMPUTED record) both read them."""
+
+    reserved: int
+    # The latest console figure; None when nothing is recorded.
+    snapshot: ProviderBalanceEntry | None
+    top_ups: int = 0
+    last_top_up: datetime | None = None
+    billed: int = 0
+    last_billed: datetime | None = None
+    confirmed: int = 0
+    at_reserve: int = 0
+    # Billed generations since the figure with no provider-confirmed cost yet.
+    unconfirmed: int = 0
+
+    @property
+    def amount(self) -> int | None:
+        # Signed: the API floors it at zero, a computed record keeps it as is.
+        if self.snapshot is None:
+            return None
+        return self.snapshot.amount_usd_micros + self.top_ups - self.billed
+
+    @property
+    def estimated(self) -> int:
+        return self.billed - self.confirmed - self.at_reserve
+
+    @property
+    def as_of(self) -> datetime | None:
+        # The latest figure the amount includes: the console figure, a top-up or a billed job.
+        if self.snapshot is None:
+            return None
+        return max(
+            t for t in (self.snapshot.as_of, self.last_top_up, self.last_billed) if t is not None
+        )
+
+    def available_to_spend(self, safety_reserve: int) -> int | None:
+        # The balance (floored at zero) less what running generations hold and the safety reserve.
+        amount = self.amount
+        if amount is None:
+            return None
+        return max(0, max(0, amount) - self.reserved - safety_reserve)
+
+
+async def balance_figures(db: AsyncSession, tenant_id: UUID, provider: str) -> BalanceFigures:
     reserved = await db.scalar(
         select(func.coalesce(func.sum(Job.provider_cost_estimate_usd_micros), 0)).where(
-            Job.tenant_id == ctx.tenant_id,
+            Job.tenant_id == tenant_id,
             Job.provider == provider,
             Job.provider_spend_state == SpendState.RESERVED,
         )
@@ -90,7 +158,7 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
         await db.execute(
             select(ProviderBalanceEntry)
             .where(
-                ProviderBalanceEntry.tenant_id == ctx.tenant_id,
+                ProviderBalanceEntry.tenant_id == tenant_id,
                 ProviderBalanceEntry.provider == provider,
                 ProviderBalanceEntry.kind == BalanceEntryKind.SNAPSHOT,
             )
@@ -98,30 +166,15 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
             .limit(1)
         )
     ).scalar_one_or_none()
-    reserved_usd = usd_from_micros(reserved or 0)
-    low_threshold = usd_from_micros(usd_micros(settings.usage_low_balance_usd))
-    recharge_url = None if settings.usage_recharge_url is None else str(settings.usage_recharge_url)
     if snapshot is None:
-        return Balance(
-            provider=provider,
-            reserved=reserved_usd,
-            low_threshold=low_threshold,
-            recharge_url=recharge_url,
-            source=BalanceSource.UNAVAILABLE,
-            amount=None,
-            as_of=None,
-            basis=None,
-            snapshot=None,
-            billed_since_snapshot=usd_from_micros(0),
-            top_ups_since_snapshot=usd_from_micros(0),
-        )
+        return BalanceFigures(reserved=int(reserved or 0), snapshot=None)
     top_ups = (
         await db.execute(
             select(
                 func.coalesce(func.sum(ProviderBalanceEntry.amount_usd_micros), 0),
                 func.max(ProviderBalanceEntry.as_of),
             ).where(
-                ProviderBalanceEntry.tenant_id == ctx.tenant_id,
+                ProviderBalanceEntry.tenant_id == tenant_id,
                 ProviderBalanceEntry.provider == provider,
                 ProviderBalanceEntry.kind == BalanceEntryKind.TOP_UP,
                 ProviderBalanceEntry.as_of > snapshot.as_of,
@@ -131,22 +184,86 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
     billed_at = func.coalesce(Job.completed_at, Job.updated_at)
     billed = (
         await db.execute(
-            select(func.coalesce(func.sum(_billed_micros()), 0), func.max(billed_at)).where(
-                Job.tenant_id == ctx.tenant_id,
+            select(
+                func.coalesce(func.sum(_billed_micros()), 0),
+                func.max(billed_at),
+                func.coalesce(func.sum(_billed_micros()).filter(_confirmed()), 0),
+                func.coalesce(func.sum(_billed_micros()).filter(_at_reserve()), 0),
+                func.count().filter(~_confirmed()),
+            ).where(
+                Job.tenant_id == tenant_id,
                 Job.provider == provider,
                 Job.provider_spend_state == SpendState.COMMITTED,
                 billed_at > snapshot.as_of,
             )
         )
     ).one()
-    top_up_micros, last_top_up = int(top_ups[0]), top_ups[1]
-    billed_micros, last_billed = int(billed[0]), billed[1]
-    amount = max(0, snapshot.amount_usd_micros + top_up_micros - billed_micros)
-    as_of = max(t for t in (snapshot.as_of, last_top_up, last_billed) if t is not None)
+    return BalanceFigures(
+        reserved=int(reserved or 0),
+        snapshot=snapshot,
+        top_ups=int(top_ups[0]),
+        last_top_up=top_ups[1],
+        billed=int(billed[0]),
+        last_billed=billed[1],
+        confirmed=int(billed[2]),
+        at_reserve=int(billed[3]),
+        unconfirmed=int(billed[4]),
+    )
+
+
+async def _reconciled_at(db: AsyncSession, tenant_id: UUID, provider: str) -> datetime | None:
+    # When a usage reconciliation run last computed this tenant's balance (NRC-42).
+    return await db.scalar(
+        select(func.max(UsageBalanceRecord.computed_at)).where(
+            UsageBalanceRecord.tenant_id == tenant_id, UsageBalanceRecord.provider == provider
+        )
+    )
+
+
+async def balance(
+    db: AsyncSession, ctx: TenantContext, settings: Settings, now: datetime
+) -> Balance:
+    provider = provider_name(settings)
+    figures = await balance_figures(db, ctx.tenant_id, provider)
+    snapshot = figures.snapshot
+    reserved_usd = usd_from_micros(figures.reserved)
+    low_threshold = usd_from_micros(usd_micros(settings.usage_low_balance_usd))
+    safety_micros = usd_micros(settings.usage_safety_reserve_usd)
+    recharge_url = None if settings.usage_recharge_url is None else str(settings.usage_recharge_url)
+    reconciled_at = await _reconciled_at(db, ctx.tenant_id, provider)
+    allocation = allocations.for_balance(await allocations.use(db, ctx.tenant_id, provider, now))
+    if snapshot is None:
+        return Balance(
+            provider=provider,
+            reserved=reserved_usd,
+            allocation=allocation,
+            low_threshold=low_threshold,
+            recharge_url=recharge_url,
+            reconciled_at=reconciled_at,
+            unconfirmed_since_snapshot=0,
+            source=BalanceSource.UNAVAILABLE,
+            amount=None,
+            as_of=None,
+            basis=None,
+            snapshot=None,
+            billed_since_snapshot=usd_from_micros(0),
+            top_ups_since_snapshot=usd_from_micros(0),
+            billed_confirmed_since_snapshot=usd_from_micros(0),
+            billed_estimated_since_snapshot=usd_from_micros(0),
+            billed_at_reserve_since_snapshot=usd_from_micros(0),
+            snapshot_age_seconds=None,
+            stale=None,
+            safety_reserve=usd_from_micros(safety_micros),
+            available_to_spend=None,
+        )
+    top_up_micros, billed_micros = figures.top_ups, figures.billed
+    confirmed_micros, reserve_micros = figures.confirmed, figures.at_reserve
+    amount = max(0, figures.amount or 0)
+    age = snapshot_age_seconds(snapshot.as_of, now)
     return Balance(
         source=BalanceSource.LIVE,
         amount=usd_from_micros(amount),
-        as_of=as_of,
+        as_of=figures.as_of,
         basis=BalanceBasis.LEDGER,
         snapshot=BalanceSnapshotRead(
             amount=usd_from_micros(snapshot.amount_usd_micros),
@@ -157,8 +274,20 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
         top_ups_since_snapshot=usd_from_micros(top_up_micros),
         provider=provider,
         reserved=reserved_usd,
+        allocation=allocation,
         low_threshold=low_threshold,
         recharge_url=recharge_url,
+        reconciled_at=reconciled_at,
+        unconfirmed_since_snapshot=figures.unconfirmed,
+        billed_confirmed_since_snapshot=usd_from_micros(confirmed_micros),
+        billed_estimated_since_snapshot=usd_from_micros(
+            billed_micros - confirmed_micros - reserve_micros
+        ),
+        billed_at_reserve_since_snapshot=usd_from_micros(reserve_micros),
+        snapshot_age_seconds=age,
+        stale=is_stale(age, settings.usage_snapshot_max_age_hours),
+        safety_reserve=usd_from_micros(safety_micros),
+        available_to_spend=usd_from_micros(figures.available_to_spend(safety_micros) or 0),
     )
 
 
@@ -328,6 +457,7 @@ def _attempt_rows(ctx: TenantContext, flt: AttemptFilter) -> Subquery:
             Job.updated_at,
             Job.provider_cost_estimate_usd_micros.label("estimate"),
             Job.provider_cost_actual_usd_micros.label("actual"),
+            Job.provider_cost_confirmed_at.label("confirmed_at"),
             Study.title.label("study_title"),
             status,
             outcome,
@@ -358,7 +488,8 @@ def _attempt(row: Row[Any]) -> Attempt:
         confirmed = usd_from_micros(row.actual if row.actual is not None else estimate)
         reported = row.actual is not None
         confirmed_from = ConfirmedFrom.PROVIDER if reported else ConfirmedFrom.ESTIMATE
-        reconciled = row.completed_at or row.updated_at
+        # When the usage report confirmed the cost, else when the job was billed.
+        reconciled = row.confirmed_at or row.completed_at or row.updated_at
     elif status is AttemptStatus.REFUNDED:
         refunded = usd_from_micros(estimate)
         reconciled = row.completed_at or row.updated_at
