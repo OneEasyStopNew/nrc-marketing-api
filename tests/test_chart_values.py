@@ -236,8 +236,9 @@ def test_staging_api_stays_on_one_replica() -> None:
 
 
 def test_the_chart_refuses_simulated_ads_on_more_than_one_api_replica() -> None:
-    # The CI chart job renders it: --set api.replicas=2 or api.hpa.enabled=true must fail with
-    # these messages. Here: the API template runs the guard, and the guard checks both.
+    # The CI chart job renders it with ADS_MODE=simulator set (staging is live): --set
+    # api.replicas=2 or api.hpa.enabled=true must fail with these messages. Here: the API
+    # template runs the guard, and the guard checks both.
     templates = CHART / "templates"
     helpers = (templates / "_helpers.tpl").read_text(encoding="utf-8")
     api = (templates / "api.yaml").read_text(encoding="utf-8")
@@ -253,7 +254,9 @@ def test_the_chart_refuses_simulated_ads_on_more_than_one_api_replica() -> None:
         ("api.hpa.enabled must be false", "--set api.hpa.enabled=true"),
     ):
         assert message in guard
-        assert re.search(rf'refuses "{re.escape(message)}" .*\\\n\s+{re.escape(flag)}', ci)
+        simulator = r"--set env\.ADS_MODE=simulator"
+        pattern = rf'refuses "{re.escape(message)}" .*\\\n\s+{simulator} {re.escape(flag)}'
+        assert re.search(pattern, ci)
 
 
 def test_media_worker_tmp_holds_an_upload_and_a_leftover() -> None:
