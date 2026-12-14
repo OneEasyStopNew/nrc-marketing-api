@@ -1430,7 +1430,7 @@ async def test_authorization_ref_is_stored_without_surrounding_spaces(
 async def test_more_channels_than_exist_are_refused(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World
 ) -> None:
-    # The list is capped at the number of known channels, so a repeated channel cannot fit.
+    # The list is capped at the number of known channels: every channel plus a repeat cannot fit.
     # Instagram is a channel a release can cover since NRC-15.
     both = await _create(
         client,
@@ -1447,7 +1447,7 @@ async def test_more_channels_than_exist_are_refused(
         world,
         authorization={
             "identifiable_person": "no",
-            "permitted_channels": ["facebook", "instagram", "facebook"],
+            "permitted_channels": [channel.value for channel in Channel] + ["facebook"],
         },
     )
 

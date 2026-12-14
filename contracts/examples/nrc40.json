@@ -157,7 +157,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+              "code": "PHRASE_AND_FACT_ONLY"
             }
           ],
           "media_checks": [],
@@ -351,7 +352,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+              "code": "PHRASE_AND_FACT_ONLY"
             }
           ],
           "media_checks": [],
@@ -560,7 +562,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+              "code": "PHRASE_AND_FACT_ONLY"
             }
           ],
           "media_checks": [],
@@ -1524,7 +1527,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+              "code": "PHRASE_AND_FACT_ONLY"
             }
           ],
           "media_checks": [],
@@ -1844,7 +1848,8 @@
             "coverage_gaps": [
               {
                 "rule_id": null,
-                "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+                "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+                "code": "PHRASE_AND_FACT_ONLY"
               }
             ],
             "media_checks": [],
@@ -2086,7 +2091,8 @@
       "latest_sequence": 0,
       "irb_needed": null,
       "irb_suspected": false,
-      "irb_flags": []
+      "irb_flags": [],
+      "gap_acknowledgements_required": []
     }
   },
   "client_approval_manifest_blocked": {
@@ -2179,6 +2185,7 @@
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
+      "gap_acknowledgements_required": [],
       "latest_sequence": 0
     }
   },
@@ -2270,6 +2277,7 @@
       ],
       "reason": "Matches the approved study materials.",
       "adjudications": [],
+      "gap_acknowledgements": [],
       "permission_policy": {
         "policy": "approval-permissions-v1",
         "capability": "approval:decide",

@@ -225,7 +225,51 @@ is simulated, and it is labelled everywhere:
 - Without Meta no real Page can be connected, so add a labelled one:
   `uv run python -m scripts.seed_simulated_page --tenant-id <tenant> --by <operator>` (database
   owner, worker's `TOKEN_ENCRYPTION_KEY`). It is named `<name> (SIMULATED)` and must be added to a
-  social set with a PUBLISH group before anyone can publish to it.
+  social set with a PUBLISH group before anyone can publish to it. Add `--instagram` to also add a
+  labelled Instagram account linked to that Page, so Instagram posts can be tried the same way.
+
+## Threads, LinkedIn and X (NRC-34, NRC-36, NRC-71)
+
+An approval of a Facebook or Instagram text or feed image draft may also cover Threads, LinkedIn
+and X accounts (`CROSS_NETWORK_FORMATS` in `app/services/approval_placement.py`):
+
+| Draft | Threads | LinkedIn | X |
+| --- | --- | --- | --- |
+| text | yes | yes | yes |
+| text with a link | yes, sent as `link_attachment` | `ACCOUNT_FORMAT_NOT_SUPPORTED` | same as LinkedIn |
+| feed image | if the image type and size fit | same | same |
+| feed image list (NRC-32) | carousel, 2-20 images | multi-image post, 2-20 images | `ACCOUNT_FORMAT_NOT_SUPPORTED` |
+| story, video, image with a link | `ACCOUNT_FORMAT_NOT_SUPPORTED` | same | same |
+
+An image list (`PUT /creatives/{id}/media-items`) goes out as one post with `content_type`
+`multi_image` and the approved `asset_ids` in the approved order; another order or another set
+is `APPROVAL_MISMATCH`. Each network's own rule judges the list for its account: its
+`multi_image` count (`MEDIA_ITEMS_NOT_SUPPORTED` with `channel_account_id`), and each image's
+type and size (the same code with `asset_id` and `position`; Threads' carousel rule lists no
+types, so its image rule's JPEG/PNG and 8 MB apply). Each image still needs its own image run
+(`IMAGE_NOT_VALIDATED` with `position`). X's multi-image rule is not enabled, so X takes no list.
+The worker sends Threads a carousel (one item container per image, then the carousel container)
+and LinkedIn a multi-image post (one upload per image), in the approved order.
+
+A Threads text post carries the version's link (`destination_url`) as `link_attachment` while
+Threads' `link` rule is enabled (`sends_link`): the dispatch placement then names the link, so
+the guard compares it with the approved one. Elsewhere a version with a link is still not
+covered (`APPROVAL_PLACEMENT_MISMATCH`), as before.
+
+The caption is counted as each network counts it (X weighted, 280; Threads emoji as bytes, 500);
+over the limit gives `CAPTION_TOO_LONG` at approval and `CAPTION_TOO_LONG` again before sending.
+One cross-network account makes an `approval-manifest-v2` manifest; one account on the draft's
+network keeps v1 and its hash.
+
+The worker runs each send as steps (`app/workers/publication_steps.py`), keeping the network's
+progress in `publication_attempts.provider_progress`. Before the visible call (X post, Threads
+publish, LinkedIn post) it re-checks the approval and commits the progress, so a lost answer
+ends in `UNKNOWN` and is reconciled from the stored ids, never posted twice. A lost connection
+ends in `BLOCKED` with `ACCOUNT_TOKEN_INVALID`. X stays refused (`ACCOUNT_NOT_PUBLISHABLE`,
+`connection_state` `waiting_for_platform_approval`) until it leaves `WAITING_FOR_PLATFORM_APPROVAL`.
+Live sends need `PUBLISHING_MODE=live` and each network's app settings (`docs/threads-accounts.md`,
+`docs/linkedin-accounts.md`, `docs/x-accounts.md`); without them the post is `BLOCKED` with
+`PUBLISHING_DISABLED`.
 
 ## Simulated, pending, out of scope
 
@@ -238,7 +282,7 @@ is simulated, and it is labelled everywhere:
   files are not accepted yet (NRC-3 takes images only), so short video works with assets added
   by other means.
 - **Pending, other tickets:** NRC-8 stored image validation (approving any image). Posting the
-  version's link. Authenticated Meta webhooks with
+  version's link on Facebook, LinkedIn and X (Threads text posts carry it). Authenticated Meta webhooks with
   deduplication need App Review webhooks setup (the state machine already only moves forward).
   Removing a live post after an edit (`delete` capability) is not built: cancel answers with the
   residual risk instead. Load validation of the 60 s p95 target. Frontend screens (Praneeth).

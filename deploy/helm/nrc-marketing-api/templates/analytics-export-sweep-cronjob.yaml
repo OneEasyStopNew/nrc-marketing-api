@@ -1,0 +1,68 @@
+{{- if .Values.analyticsExportSweep.enabled }}
+{{- $sweep := .Values.analyticsExportSweep }}
+{{- $selector := include "nrc.selector" (dict "root" . "component" "analytics-export-sweep") }}
+# Analytics export sweep (NRC-45): one run of `python -m app.workers.analytics_exports` per
+# schedule, as marketing_worker. It marks ready exports past ANALYTICS_EXPORT_RETENTION_SECONDS
+# expired and deletes every version of their files under analytics-exports/. Runs never overlap
+# (it also holds an advisory lock). A failed run is not retried in place: a file that could not
+# be deleted is tried again on the next run. Reads refuse expired exports either way.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "nrc.analyticsExportSweepName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: analytics-export-sweep
+spec:
+  schedule: {{ $sweep.schedule | quote }}
+  timeZone: {{ $sweep.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $sweep.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $sweep.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $sweep.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: analytics-export-sweep
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $sweep.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "nrc.labels" . | nindent 12 }}
+            {{- $selector | nindent 12 }}
+          annotations:
+            checksum/env: {{ toYaml .Values.env | sha256sum }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $sweep.serviceAccount.name }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with $sweep.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $sweep.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: analytics-export-sweep
+              image: {{ include "nrc.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "app.workers.analytics_exports"]
+              envFrom:
+                {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.worker) | nindent 16 }}
+              resources:
+                {{- toYaml $sweep.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+{{- end }}

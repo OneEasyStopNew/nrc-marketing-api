@@ -103,6 +103,14 @@ class ContextNotAvailableError(NotFoundError):
     default_message = "No policy context was stored for this validation run."
 
 
+class RecruitmentFileRejectedError(AppError):
+    # The recruitment results file can't be imported at all (NRC-54): not CSV, a patient-data,
+    # unknown, missing or repeated column, no rows or too many. details: reason and the columns.
+    # The run is still audited; nothing is saved.
+    code = "RECRUITMENT_FILE_REJECTED"
+    default_message = "The file cannot be imported."
+
+
 class ConflictError(AppError):
     code = "CONFLICT"
     default_message = "The request conflicts with the current state."
@@ -178,7 +186,8 @@ class ApprovalManifestMismatchError(ConflictError):
 
 
 class ApprovalNotAllowedError(ConflictError):
-    # details: blockers, missing_adjudications and invalid_adjudications (lists).
+    # details: blockers, missing_adjudications, invalid_adjudications,
+    # missing_gap_acknowledgements and invalid_gap_acknowledgements (lists).
     code = "APPROVAL_NOT_ALLOWED"
     default_message = "This creative version cannot be approved yet."
 
@@ -394,6 +403,14 @@ class MediaAttachNotSupportedError(ConflictError):
     default_message = "Uploaded images can be attached to Instagram feed posts only."
 
 
+class MediaItemsNotSupportedError(ConflictError):
+    # The version can't be a carousel or multi-photo post with these images (NRC-32).
+    # details.reason: POST_FORMAT (channel, post_format), MEDIA_ITEM_COUNT (count, min_items,
+    # max_items) or MEDIA_TYPE_MISMATCH (position, mime_type).
+    code = "MEDIA_ITEMS_NOT_SUPPORTED"
+    default_message = "These images can't be one post on this version's network."
+
+
 class MediaNotConvertibleError(AppError):
     # The upload cannot be made into an image Instagram takes. details.reason: MEDIA_TOO_SMALL,
     # MEDIA_TOO_LARGE, MEDIA_CORRUPT, MEDIA_UNSUPPORTED_TYPE or MEDIA_CHANGED (the stored file no
@@ -403,7 +420,8 @@ class MediaNotConvertibleError(AppError):
 
 
 class AssetInUseError(ConflictError):
-    # details.creatives: the drafts showing this file as their current image.
+    # details.creatives: the drafts showing this file as their current image or listing it in
+    # their current image list (NRC-32).
     code = "ASSET_IN_USE"
     default_message = "This file is in use. Remove it from the drafts that use it first."
 
@@ -485,6 +503,25 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class AnalyticsExportLimitError(AppError):
+    # The tenant has ANALYTICS_EXPORT_MAX_ACTIVE_PER_TENANT exports queued or running.
+    code = "ANALYTICS_EXPORT_LIMIT_REACHED"
+    default_message = "Too many exports are being prepared. Try again when one is ready."
+    retryable = True
+
+
+class AnalyticsExportNotReadyError(ConflictError):
+    # details.state: queued or running (try again later), or failed (request a new export).
+    code = "ANALYTICS_EXPORT_NOT_READY"
+    default_message = "This export has no file to download."
+
+
+class AnalyticsExportExpiredError(AppError):
+    # Past its retention: the file is deleted or about to be. Request a new export.
+    code = "ANALYTICS_EXPORT_EXPIRED"
+    default_message = "This export has expired. Request a new one."
+
+
 class ValidationBudgetError(AppError):
     # NRC-26: the tenant's validation spend in the last 24 hours plus the new jobs' worst case
     # would pass VALIDATION_DAILY_BUDGET_USD_PER_TENANT. Spend leaves the window 24 hours after
@@ -551,6 +588,20 @@ class InvalidSignedRequestError(AppError):
 class FeatureNotAvailableError(AppError):
     code = "NOT_IMPLEMENTED"
     default_message = "This endpoint is part of the agreed contract but is not implemented yet."
+
+
+class RecruitmentImportDisabledError(FeatureNotAvailableError):
+    # NRC-54: the manual recruitment import is switched off (RECRUITMENT_IMPORT_ENABLED, off by
+    # default). NRC Connect's recruitment module is the system of record.
+    code = "RECRUITMENT_IMPORT_DISABLED"
+    default_message = "The recruitment results import is switched off here."
+
+
+class UnmappedRecruitmentStageError(AppError):
+    # NRC-54: the recruitment module sent a stage that is not in STAGE_GROUPS. Nothing is
+    # written; the stage list must be mapped first. details.stages names them.
+    code = "RECRUITMENT_STAGE_UNMAPPED"
+    default_message = "A recruitment stage has no stage group."
 
 
 class AdNotAllowedError(ConflictError):

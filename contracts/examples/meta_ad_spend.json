@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-54 sample responses for ad spend and results per campaign and ad. Every id, name and figure is synthetic (no real sandbox or staging spend has been synced yet: that needs NRC's ad account bound through NRC-51 and access to it). Validated against the API schemas by tests/test_contract.py. Money is a decimal string in the ad account currency (major units). Days are in the ad account's time zone. Admin only (membership:manage).",
+  "_note": "NRC-54 sample responses for ad spend and results per campaign and ad. Every id, name and figure is synthetic (no real sandbox or staging spend has been synced yet: that needs NRC's ad account bound through NRC-51 and access to it). Validated against the API schemas by tests/test_contract.py. Money is a decimal string in the ad account currency (major units). Days are in the ad account's time zone. Admin only (membership:manage). recruitment (NRC-54): NRC's imported leads, screened and enrolled for the campaign codes of the ad runs on a campaign, ad or ad account, and spend / enrolled; status NOT_REPORTED (null counts) until NRC's figures are imported. pending is empty since then.",
   "ad_spend_summary_with_a_pacing_alert": {
     "request": "GET /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-spend?from_date=2026-11-28&to_date=2026-12-04",
     "status": 200,
@@ -134,35 +134,19 @@
           }
         }
       ],
-      "pending": [
-        {
-          "figure": "cost_per_enrolled",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "screened_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "enrolled_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        }
-      ]
+      "recruitment": {
+        "status": "REPORTED",
+        "leads": 31,
+        "screened": 14,
+        "enrolled": 5,
+        "spend": "212.35",
+        "cost_per_enrolled": "42.47",
+        "days_reported": 7,
+        "first_day": "2026-11-28",
+        "last_day": "2026-12-04",
+        "last_recorded_at": "2026-12-05T09:12:00Z"
+      },
+      "pending": []
     }
   },
   "ad_spend_summary_stale_after_a_failed_sync": {
@@ -299,35 +283,19 @@
           }
         }
       ],
-      "pending": [
-        {
-          "figure": "cost_per_enrolled",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "screened_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "enrolled_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        }
-      ]
+      "recruitment": {
+        "status": "NOT_REPORTED",
+        "leads": null,
+        "screened": null,
+        "enrolled": null,
+        "spend": null,
+        "cost_per_enrolled": null,
+        "days_reported": 0,
+        "first_day": null,
+        "last_day": null,
+        "last_recorded_at": null
+      },
+      "pending": []
     }
   },
   "ad_campaigns_page": {
@@ -390,6 +358,18 @@
             "results": 12,
             "cost_per_result": "17.70"
           },
+          "recruitment": {
+            "status": "REPORTED",
+            "leads": 31,
+            "screened": 14,
+            "enrolled": 5,
+            "spend": "212.35",
+            "cost_per_enrolled": "42.47",
+            "days_reported": 7,
+            "first_day": "2026-11-28",
+            "last_day": "2026-12-04",
+            "last_recorded_at": "2026-12-05T09:12:00Z"
+          },
           "last_seen_at": "2026-12-04T14:00:05Z"
         },
         {
@@ -422,6 +402,18 @@
             "clicks": 0,
             "results": null,
             "cost_per_result": null
+          },
+          "recruitment": {
+            "status": "NOT_REPORTED",
+            "leads": null,
+            "screened": null,
+            "enrolled": null,
+            "spend": null,
+            "cost_per_enrolled": null,
+            "days_reported": 0,
+            "first_day": null,
+            "last_day": null,
+            "last_recorded_at": null
           },
           "last_seen_at": "2026-12-04T14:00:05Z"
         }
@@ -472,6 +464,18 @@
             "results": 9,
             "cost_per_result": "16.80"
           },
+          "recruitment": {
+            "status": "REPORTED",
+            "leads": 22,
+            "screened": 10,
+            "enrolled": 4,
+            "spend": "151.20",
+            "cost_per_enrolled": "37.80",
+            "days_reported": 7,
+            "first_day": "2026-11-28",
+            "last_day": "2026-12-04",
+            "last_recorded_at": "2026-12-05T09:12:00Z"
+          },
           "last_seen_at": "2026-12-04T14:00:05Z"
         },
         {
@@ -487,6 +491,18 @@
             "clicks": 105,
             "results": 3,
             "cost_per_result": "20.38"
+          },
+          "recruitment": {
+            "status": "REPORTED",
+            "leads": 9,
+            "screened": 4,
+            "enrolled": 1,
+            "spend": "61.15",
+            "cost_per_enrolled": "61.15",
+            "days_reported": 6,
+            "first_day": "2026-11-29",
+            "last_day": "2026-12-04",
+            "last_recorded_at": "2026-12-05T09:12:00Z"
           },
           "last_seen_at": "2026-12-04T14:00:05Z"
         }
@@ -654,35 +670,19 @@
           }
         }
       ],
-      "pending": [
-        {
-          "figure": "cost_per_enrolled",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "screened_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "enrolled_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        }
-      ]
+      "recruitment": {
+        "status": "NOT_REPORTED",
+        "leads": null,
+        "screened": null,
+        "enrolled": null,
+        "spend": null,
+        "cost_per_enrolled": null,
+        "days_reported": 0,
+        "first_day": null,
+        "last_day": null,
+        "last_recorded_at": null
+      },
+      "pending": []
     }
   },
   "ad_spend_after_meta_throttled_the_sync": {
@@ -819,35 +819,19 @@
           }
         }
       ],
-      "pending": [
-        {
-          "figure": "cost_per_enrolled",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "screened_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        },
-        {
-          "figure": "enrolled_per_campaign",
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
-          "depends_on": [
-            "NRC-54"
-          ]
-        }
-      ]
+      "recruitment": {
+        "status": "NOT_REPORTED",
+        "leads": null,
+        "screened": null,
+        "enrolled": null,
+        "spend": null,
+        "cost_per_enrolled": null,
+        "days_reported": 0,
+        "first_day": null,
+        "last_day": null,
+        "last_recorded_at": null
+      },
+      "pending": []
     }
   },
   "sync_asked_for_too_soon": {

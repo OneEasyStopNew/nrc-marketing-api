@@ -273,7 +273,8 @@
       "coverage_gaps": [
         {
           "rule_id": "REC-01",
-          "reason": "The video's coverage is incomplete (TRANSCRIPT_FAILED: the speech could not be transcribed)."
+          "reason": "The video's coverage is incomplete (TRANSCRIPT_FAILED: the speech could not be transcribed).",
+          "code": null
         }
       ],
       "video_coverage": {

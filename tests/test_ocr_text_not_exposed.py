@@ -35,7 +35,8 @@ from tests.validation_only_world import (
 )
 
 # Words only the image carries: no rule matches them, so no finding quotes them either.
-IMAGE_ONLY_LINE = "Sunflower lighthouse morning 4417"
+# Letters beyond f only, so a random hex id or checksum in a body can never contain one.
+IMAGE_ONLY_LINE = "Sunflower lighthouse morning quartz"
 # Keys of the stored OCR entry (app.services.validations.StoredOcr).
 STORED_OCR_KEYS = frozenset({"ocr", "low_confidence_words"})
 

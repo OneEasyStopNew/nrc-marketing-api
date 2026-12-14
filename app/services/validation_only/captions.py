@@ -39,7 +39,7 @@ from app.models.enums import ExecutionState, Outcome, PolicyContextReason, Valid
 from app.models.validation_only import ComponentKind, ComponentStatus
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
-from app.schemas.validations import CoverageGap, Gate
+from app.schemas.validations import CoverageGap, CoverageGapCode, Gate
 from app.services import rules, validations
 from app.services.jobs import TERMINAL_STATES
 from app.services.policy_context import PolicyContextProvider
@@ -363,7 +363,10 @@ def _stopped_reason(job: Job) -> str:
 
 
 def _context_gap(reason: str) -> CoverageGap:
-    return CoverageGap(reason=validations.CONTEXT_UNAVAILABLE_GAP.format(reason=reason))
+    return CoverageGap(
+        reason=validations.CONTEXT_UNAVAILABLE_GAP.format(reason=reason),
+        code=CoverageGapCode.CONTEXT_UNAVAILABLE,
+    )
 
 
 def _rules_missing(detail: str) -> ComponentResult:

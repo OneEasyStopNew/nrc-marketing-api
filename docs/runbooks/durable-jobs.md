@@ -164,13 +164,14 @@ only resends once a slot is free.
 
 ### Job classes in the connector worker
 
-Every connector worker leases three classes of event, each with its own cap across all replicas:
+Every connector worker leases four classes of event, each with its own cap across all replicas:
 
 | Class | Event | Setting (default) |
 |---|---|---|
 | generation | `job.run` | `GENERATION_MAX_CONCURRENT_EVENTS` (4) |
 | validation (text and image) | `validation.run` | `VALIDATION_MAX_CONCURRENT_EVENTS` (8) |
 | publication | `publication.dispatch` | `PUBLICATION_MAX_CONCURRENT_EVENTS` (4) |
+| analytics export | `analytics_export.run` | `ANALYTICS_EXPORT_MAX_CONCURRENT_EVENTS` (2) |
 
 A class at its cap is skipped until one of its leases ends; its events wait as they are, with
 nothing failed or counted. The classes take turns, so a validation backlog never holds up

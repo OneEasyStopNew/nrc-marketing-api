@@ -295,6 +295,7 @@ async def decide(
     key: str | None = None,
     reason: str | None = None,
     adjudications: list[dict[str, Any]] | None = None,
+    gap_acknowledgements: list[dict[str, Any]] | None = None,
     expected_sequence: int | None = None,
     manifest_sha256: str | None = None,
     account: UUID | None = None,
@@ -319,6 +320,8 @@ async def decide(
         body["reason"] = reason
     if adjudications is not None:
         body["adjudications"] = adjudications
+    if gap_acknowledgements is not None:
+        body["gap_acknowledgements"] = gap_acknowledgements
     # Left out unless given: the web sent neither before NRC-12's post-for-ad question.
     if post_for_ad is not None:
         body["post_for_ad"] = post_for_ad

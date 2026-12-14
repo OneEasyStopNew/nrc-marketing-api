@@ -122,6 +122,7 @@ def test_validation_spend_caps_are_never_negative(field: str) -> None:
         "generation_max_concurrent_events",
         "validation_max_concurrent_events",
         "publication_max_concurrent_events",
+        "analytics_export_max_concurrent_events",
     ],
 )
 def test_job_class_caps_are_bounded_at_exactly_the_limit(field: str) -> None:

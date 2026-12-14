@@ -20,6 +20,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "nrc.usageReconcileName" -}}{{ .Values.usageReconcile.name | default (printf "%s-usage-reconcile" .Release.Name) }}{{- end -}}
 {{- define "nrc.postInsightsName" -}}{{ .Values.postInsights.name | default (printf "%s-post-insights" .Release.Name) }}{{- end -}}
 {{- define "nrc.uploadCleanupName" -}}{{ .Values.uploadCleanup.name | default (printf "%s-upload-cleanup" .Release.Name) }}{{- end -}}
+{{- define "nrc.analyticsExportSweepName" -}}{{ .Values.analyticsExportSweep.name | default (printf "%s-analytics-export-sweep" .Release.Name) }}{{- end -}}
 {{- define "nrc.mediaWorkerName" -}}{{ .Values.mediaWorker.name | default (printf "%s-media-worker" .Release.Name) }}{{- end -}}
 {{- define "nrc.policyWorkerName" -}}{{ .Values.policyWorker.name | default (printf "%s-policy-worker" .Release.Name) }}{{- end -}}
 
@@ -37,8 +38,10 @@ app.kubernetes.io/component: {{ .component }}
 {{ required "image.repository is required" $repository }}:{{ $tag }}
 {{- end -}}
 
-{{/* envFrom for one workload: the shared ConfigMap (unless skipped) plus its Secrets. */}}
+{{/* envFrom for one workload: the shared ConfigMap (unless skipped) plus its Secrets. A Secret
+in secrets.optional may be absent: the pod starts without it and the app keeps that channel off. */}}
 {{- define "nrc.envFrom" -}}
+{{- $optional := .root.Values.secrets.optional | default (list) -}}
 {{- if not .skipConfig }}
 - configMapRef:
     name: {{ .root.Release.Name }}-env
@@ -46,6 +49,9 @@ app.kubernetes.io/component: {{ .component }}
 {{- range .secrets }}
 - secretRef:
     name: {{ . }}
+    {{- if has . $optional }}
+    optional: true
+    {{- end }}
 {{- end }}
 {{- end -}}
 
