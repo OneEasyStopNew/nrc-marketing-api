@@ -45,6 +45,8 @@ from app.schemas.analytics import (
 RATE_DIGITS: Final = 4
 # Money is stored as integer micro-USD and sent as USD with this many places.
 USD_DECIMAL_PLACES: Final = 6
+# A timestamptz column; nullable ones (published_at) are filtered by in_window anyway.
+Timestamp = SQLColumnExpression[datetime] | SQLColumnExpression[datetime | None]
 _TIME_ZONE_NAMES = table("pg_timezone_names", column("name", Text))
 
 
@@ -63,11 +65,11 @@ class Scope:
     def time_zone(self) -> ColumnElement[str]:
         return cast(literal(self.window.time_zone), Text)
 
-    def local_day(self, timestamp: SQLColumnExpression[datetime]) -> ColumnElement[date]:
+    def local_day(self, timestamp: Timestamp) -> ColumnElement[date]:
         # timezone(zone, timestamptz) gives the wall-clock time there; DST is the database's job.
         return cast(func.timezone(self.time_zone(), timestamp), Date)
 
-    def in_window(self, timestamp: SQLColumnExpression[datetime]) -> ColumnElement[bool]:
+    def in_window(self, timestamp: Timestamp) -> ColumnElement[bool]:
         return (timestamp >= self.window.start_at) & (timestamp < self.window.end_at)
 
 

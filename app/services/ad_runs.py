@@ -308,6 +308,11 @@ async def _event(
     study_id: UUID | None = None,
     details: dict[str, object] | None = None,
 ) -> None:
+    if run_id is not None:
+        # Every row of a run carries the run's simulated label, so the audit alone tells a
+        # rehearsal on the labelled simulator from a live ad (usually already in the session).
+        run = await db.get(AdRun, run_id)
+        details = {**(details or {}), "simulated": None if run is None else run.simulated}
     # The id is made here so the INSERT needs no RETURNING (which needs SELECT): the worker role
     # may insert audit rows but not read them.
     await db.execute(
@@ -514,6 +519,25 @@ def _require_manage(row: SocialSetAdAccount) -> None:
             "AD_ACCOUNT_NOT_READY",
             "The ad account cannot be managed now.",
             reasons=capabilities.reasons,
+        )
+
+
+def _require_deliverable(row: SocialSetAdAccount) -> None:
+    # Turning ads on (activate, resume) needs an account Meta will deliver on: refused while a
+    # payment failed, the account is disabled, under review or closed, or its spending limit in
+    # Meta is used up (an ACTIVE account at its cap delivers nothing). Creating paused ads and
+    # pausing stay allowed, so nothing waits on a fix to stop spending.
+    _require_manage(row)
+    capabilities = meta_ads.capabilities(row)
+    if not capabilities.can_deliver:
+        state = meta_ads.payment(row)
+        raise _not_allowed(
+            "AD_ACCOUNT_NOT_READY",
+            state.message or "Meta will not deliver ads on this account now.",
+            reasons=capabilities.reasons,
+            payment_state=state.state.value,
+            spend_cap_reached=meta_ads.spend_cap_reached(row),
+            billing_url=state.billing_url,
         )
 
 
@@ -1297,6 +1321,7 @@ async def activate(
         raise _busy(run, action)
     if await tenant_stopped(db, ctx.tenant_id):
         raise AdsStoppedError()
+    _require_deliverable(await _ad_account(db, run))
     claim = await _claim_live(db, rt, run, AdOperation.ACTIVATE, ctx.principal.sub)
     campaign_id = run.meta_campaign_id
     ids = [i for i in (run.meta_ad_id, run.meta_ad_set_id, campaign_id) if i is not None]

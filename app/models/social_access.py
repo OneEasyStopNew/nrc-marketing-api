@@ -60,6 +60,9 @@ class AccessEventAction(StrEnum):
     # enters an alert state (AHEAD, OVER_BUDGET) or leaves it.
     AD_PACING_ALERT = "AD_PACING_ALERT"
     AD_PACING_CLEARED = "AD_PACING_CLEARED"
+    # NRC-13: a data deletion request from Meta or Threads removed the connecting person's
+    # data from the account (app/services/provider_callbacks.py). details hold no personal data.
+    ACCOUNT_DATA_DELETED = "ACCOUNT_DATA_DELETED"
     # Written by the dispatch gate (app/services/dispatch_gate.py).
     DISPATCH_ALLOWED = "DISPATCH_ALLOWED"
     DISPATCH_BLOCKED = "DISPATCH_BLOCKED"

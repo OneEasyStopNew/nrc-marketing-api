@@ -16,6 +16,7 @@ points: the contract's unit (see TextSpan).
 """
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Protocol
@@ -51,7 +52,8 @@ PHRASE_AND_FACT_GAP: Final = CoverageGap(
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
-EVALUATION_VERSION: Final = "checks-v1"
+# checks-v3 (NRC-67): runs carry the IRB flag, so an older stored run is never reused for one.
+EVALUATION_VERSION: Final = "checks-v3"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -99,6 +101,9 @@ class Hit:
     span: TextSpan | None = None
     excerpt: str | None = None
     correction: str | None = None
+    # Not a breach of the rule but something a person must confirm (an age range inside the
+    # approved one): the rule is NEEDS_REVIEW, not FAIL, unless another hit fails it.
+    review: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,12 +289,24 @@ def _study_facts(text: str, facts: StudyFacts) -> list[Hit]:
 
 
 def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
+    low, high = int(match.group(1)), int(match.group(2))
+    review = False
     if facts.min_age is None or facts.max_age is None:
         explanation = "States an age range, but the approved study facts give none."
         correction = None
+    elif facts.min_age <= low <= high <= facts.max_age:
+        # Narrower than approved: nothing false is claimed, but eligible people are told they
+        # can't join. A person decides (NRC to confirm); outside the approved range still fails.
+        explanation = (
+            f"States ages {low} to {high}, narrower than the approved range of "
+            f"{facts.min_age} to {facts.max_age}: eligible people are left out. "
+            "Use the approved range, or a reviewer decides at approval."
+        )
+        correction = f"aged {facts.min_age} to {facts.max_age}"
+        review = True
     else:
         explanation = (
-            f"States ages {match.group(1)} to {match.group(2)}, but the approved range is "
+            f"States ages {low} to {high}, but the approved range is "
             f"{facts.min_age} to {facts.max_age}."
         )
         correction = f"aged {facts.min_age} to {facts.max_age}"
@@ -298,6 +315,7 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
         span=TextSpan(start=match.start(), end=match.end()),
         excerpt=match.group(),
         correction=correction,
+        review=review,
     )
 
 
@@ -443,25 +461,46 @@ def _normalise(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
-def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
-    if not content.prohibited_phrases:
-        return []
-    # Whole words by lookaround rather than \b: Unicode-aware (phrases may be Spanish) and right
-    # for a phrase that starts or ends with a symbol. A space in a phrase matches any whitespace
-    # run. Linear: the alternatives are escaped literals.
+def phrase_matches(phrases: Iterable[str], text: str) -> list[re.Match[str]]:
+    """Every whole-word, case-insensitive match of any phrase, in text order.
+
+    Whole words by lookaround rather than \\b: Unicode-aware (phrases may be Spanish) and right
+    for a phrase that starts or ends with a symbol. A space in a phrase matches any whitespace
+    run. A blank phrase is skipped (it would match everywhere). Linear: the alternatives are
+    escaped literals. Offsets are into the original text.
+    """
     alternatives = "|".join(
-        r"\s+".join(re.escape(word) for word in phrase.split())
-        for phrase in content.prohibited_phrases
+        r"\s+".join(re.escape(_fold_accents(word)) for word in phrase.split())
+        for phrase in phrases
+        if phrase.strip()
     )
+    if not alternatives:
+        return []
     pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE)
+    # Matched on the accent-folded NFC text (same length as the NFC text), so offsets are into the
+    # NFC text: callers take the excerpt from it to keep the writer's accents.
+    return list(pattern.finditer(_fold_accents(text)))
+
+
+def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
+    shown = unicodedata.normalize("NFC", text)
     return [
         Hit(
             f'Uses a phrase the rule "{content.title}" prohibits.',
             span=TextSpan(start=match.start(), end=match.end()),
-            excerpt=match.group(),
+            excerpt=shown[match.start() : match.end()],
         )
-        for match in pattern.finditer(text)
+        for match in phrase_matches(content.prohibited_phrases, shown)
     ]
+
+
+# The bundle's matching_rules: a e i o u and the diaeresis on u fold to the plain letter (curacion
+# matches curación); ñ stays distinct (año is not ano). One character to one, so spans line up.
+_ACCENT_FOLD: Final = str.maketrans("áéíóúüÁÉÍÓÚÜ", "aeiouuAEIOUU")
+
+
+def _fold_accents(value: str) -> str:
+    return unicodedata.normalize("NFC", value).translate(_ACCENT_FOLD)
 
 
 def applicable_rules(policy: PolicyBundleRead, kind: ValidationInputKind) -> dict[str, PolicyRule]:
@@ -479,9 +518,10 @@ def summarise(
 ) -> Evaluation:
     """Turn per-rule hits into rule results, gates, findings and an outcome.
 
-    A rule with hits FAILs, a checked rule without hits PASSes, and a rule with no check is
-    UNABLE_TO_ASSESS (reported as a coverage gap). `unassessed` gives the reason for such a rule
-    (default NOT_CHECKED); a rule in `not_applicable` is NOT_APPLICABLE with that reason.
+    A rule with hits FAILs (NEEDS_REVIEW when every hit is a review hit), a checked rule without
+    hits PASSes, and a rule with no check is UNABLE_TO_ASSESS (reported as a coverage gap).
+    `unassessed` gives the reason for such a rule (default NOT_CHECKED); a rule in
+    `not_applicable` is NOT_APPLICABLE with that reason.
     """
     reasons = unassessed or {}
     exempt = not_applicable or {}
@@ -561,14 +601,22 @@ def apply_policy_context(
     A walk cut short names no rule, so it affects every mandatory rule. Search-only codes
     (full-text only, statements cut) are left in the manifest: search never selects a rule.
     """
-    mandatory = {rule.rule_id for rule in manifest.required_rules} | {
-        rule_id for rule_id, rule in rules.items() if rule.mandatory
+    # An irb_flag rule (NRC-67) has no rule result and only raises the "Needs IRB" flag, so it
+    # is never mandatory here and its context gaps neither block the run nor name a rule the run
+    # has no result for (which the approval gate would read as an incomplete validation).
+    flag_only = {
+        rule.rule_id
+        for rule in (*manifest.required_rules, *manifest.optional_rules)
+        if rule.check_type is CheckType.IRB_FLAG
     }
+    mandatory = {
+        rule.rule_id for rule in manifest.required_rules if rule.rule_id not in flag_only
+    } | {rule_id for rule_id, rule in rules.items() if rule.mandatory}
     changes: dict[str, tuple[RuleResultValue, str]] = {}
     gaps: list[CoverageGap] = []
     for item in manifest.missing_context:
         value = _CONTEXT_RESULTS.get(item.code)
-        if value is None:
+        if value is None or item.rule_id in flag_only:
             continue
         reason = CONTEXT_GAP.format(
             code=item.code, detail=f": {item.detail}" if item.detail else ""
@@ -685,7 +733,13 @@ def _settled_at_most(outcome: Outcome) -> Outcome:
 def _result(rule_id: str, hits: Mapping[str, list[Hit]]) -> RuleResultValue:
     if rule_id not in hits:
         return RuleResultValue.UNABLE_TO_ASSESS
-    return RuleResultValue.FAIL if hits[rule_id] else RuleResultValue.PASS
+    rule_hits = hits[rule_id]
+    if not rule_hits:
+        return RuleResultValue.PASS
+    # One hit that breaks the rule fails it; only review hits leave it to a person.
+    if all(hit.review for hit in rule_hits):
+        return RuleResultValue.NEEDS_REVIEW
+    return RuleResultValue.FAIL
 
 
 def _finding(rule: RuleInfo, hit: Hit, region: ImageRegion | None) -> Finding:
@@ -699,5 +753,5 @@ def _finding(rule: RuleInfo, hit: Hit, region: ImageRegion | None) -> Finding:
         image_region=region,
         offending_excerpt=hit.excerpt,
         suggested_correction=hit.correction,
-        needs_human_decision=not rule.mandatory,
+        needs_human_decision=not rule.mandatory or hit.review,
     )

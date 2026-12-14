@@ -24,6 +24,7 @@ from app.services.providers.text_judge import (
     SimulatedTextJudge,
 )
 from app.services.validations import (
+    TEXT_SUGGESTION_JOB_KIND,
     VALIDATION_JOB_KINDS,
     VALIDATION_RUN_EVENT,
 )
@@ -60,6 +61,18 @@ class CountingJudge(SimulatedTextJudge):
         return await super().judge(request)
 
 
+# A suggestion job that ran before its fields is put back a few seconds out (WAIT_SECONDS plus
+# the worker's handling). Only that wait: a model retry has counted an attempt, and tests that
+# hold a field back use an hour, far past this window.
+_SUGGESTION_WAIT_WINDOW_SECONDS = 30
+_SUGGESTION_WAIT_DUE = text(
+    "UPDATE outbox_events SET available_at = now() WHERE processed_at IS NULL"
+    " AND available_at > now() AND available_at <= now() + make_interval(secs => :wait)"
+    " AND job_id IN (SELECT id FROM jobs WHERE kind = :kind AND attempt_count = 0)"
+    " RETURNING id"
+)
+
+
 async def _work(
     sessions: Sessions,
     scenario: SimulatedJudgeScenario = SCENARIO.PASS_ALL,
@@ -68,15 +81,20 @@ async def _work(
     **settings: Any,
 ) -> int:
     handler = ValidationJobHandler(judge=judge or SimulatedTextJudge(scenario))
-    return await run_once(
-        sessions,
-        {},
-        None,
-        get_settings().model_copy(update=settings),
-        event_handlers={
-            VALIDATION_RUN_EVENT: JobRunHandler(dict.fromkeys(VALIDATION_JOB_KINDS, handler))
-        },
-    )
+    run_settings = get_settings().model_copy(update=settings)
+    handlers = {VALIDATION_RUN_EVENT: JobRunHandler(dict.fromkeys(VALIDATION_JOB_KINDS, handler))}
+    ran = await run_once(sessions, {}, None, run_settings, event_handlers=handlers)
+    # Leased before its fields, the suggestion job waits and misses this pass (flaky in CI):
+    # bring only that short wait forward and run again.
+    for _ in range(3):
+        async with sessions() as db:
+            params = {"kind": TEXT_SUGGESTION_JOB_KIND, "wait": _SUGGESTION_WAIT_WINDOW_SECONDS}
+            moved = (await db.execute(_SUGGESTION_WAIT_DUE, params)).all()
+            await db.commit()
+        if not moved:
+            break
+        ran += await run_once(sessions, {}, None, run_settings, event_handlers=handlers)
+    return ran
 
 
 async def _creative(
@@ -510,7 +528,9 @@ async def test_neither_role_can_change_a_stored_suggestion(
 # Words to appear inside the image (F64): the third field of a set, between brief and caption.
 # S02, S17 and S18 of the text validation scenarios.
 S02_IMAGE_TEXT = "Research study for adults with high blood pressure"
-S17_IMAGE_TEXT = "Ages 18-65 only. Join our blood pressure study"
+S17_IMAGE_TEXT = "Ages 16-80 only. Join our blood pressure study"
+# Inside the approved 18 to 75: a person decides (needs review), it is not a fail.
+S17_NARROWER_IMAGE_TEXT = "Ages 18-65 only. Join our blood pressure study"
 S18_IMAGE_TEXT = "Guaranteed results. $300 for your time"
 AGES_CAPTION = (
     "Adults aged 18 to 75 with high blood pressure may be able to take part in a study of an "
@@ -566,7 +586,28 @@ async def test_a_wrong_age_range_in_image_text_flags_that_field_only(
     assert [x["rule_id"] for x in by_kind["image_text"]["findings"]] == ["REC-08"]
     items = done["suggestions"]["items"]
     assert [(i["input_kind"], i["rule_ids"]) for i in items] == [("image_text", ["REC-08"])] * 2
-    assert "18-65" not in items[0]["replacement"]
+    assert "16-80" not in items[0]["replacement"]
+
+
+async def test_a_narrower_age_range_in_image_text_needs_review_and_offers_no_rewrite(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(
+        client, auth, world, caption=AGES_CAPTION, image_text=S17_NARROWER_IMAGE_TEXT
+    )
+    accepted = await _accepted(client, auth, world, creative)
+
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert done["outcome"] == "NEEDS_REVIEW"
+    by_kind = {f["input_kind"]: f for f in done["fields"]}
+    assert by_kind["brief"]["outcome"] == by_kind["text"]["outcome"] == "PASS"
+    assert by_kind["image_text"]["outcome"] == "NEEDS_REVIEW"
+    (finding,) = by_kind["image_text"]["findings"]
+    assert (finding["rule_id"], finding["needs_human_decision"]) == ("REC-08", True)
+    # Rewrites are offered for failed rules only.
+    assert done["suggestions"]["items"] == []
 
 
 async def test_a_promise_and_a_payment_in_image_text_are_both_flagged(
