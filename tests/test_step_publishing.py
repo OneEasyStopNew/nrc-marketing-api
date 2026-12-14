@@ -182,10 +182,17 @@ async def test_a_caption_over_the_network_limit_blocks_the_approval_and_the_publ
 
 
 async def test_an_x_account_waiting_for_platform_access_is_refused(
-    scene: Scene, nets: Networks
+    scene: Scene, nets: Networks, connection: AsyncConnection
 ) -> None:
     account = nets.accounts[AccountChannel.X]
     approved = await approve(scene, [account])
+    # Only a listed test account (TEST_ONLY) may publish to X in test_only; any other waits.
+    async with owner_session(connection, scene.tenant) as db:
+        await db.execute(
+            update(ChannelAccount)
+            .where(ChannelAccount.id == account)
+            .values(state=AccountState.CONNECTED)
+        )
 
     refused = await _post(scene, publication_body(approved, account))
 
