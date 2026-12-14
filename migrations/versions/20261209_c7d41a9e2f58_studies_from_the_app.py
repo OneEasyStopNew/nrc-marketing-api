@@ -13,7 +13,7 @@ study_snapshots gains who saved each snapshot and how: recorded_via ('script', '
 snapshots stored before this.
 
 Revision ID: c7d41a9e2f58
-Revises: e9b4d2a68c15
+Revises: b7e3c91d4a52
 Create Date: 2026-12-09 21:30:00.000000
 """
 
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c7d41a9e2f58"
-down_revision: str | None = "e9b4d2a68c15"
+down_revision: str | None = "b7e3c91d4a52"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

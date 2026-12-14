@@ -11,7 +11,7 @@ Columns only: the tables keep their RLS policies and grants (marketing_app alrea
 INSERT, UPDATE on both; the worker's auto-pause never reads these columns).
 
 Revision ID: b7e3c91d4a52
-Revises: 057e0b4c6512
+Revises: ad2b660b76ec
 Create Date: 2026-12-09 16:00:00.000000
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b7e3c91d4a52"
-down_revision: str | None = "057e0b4c6512"
+down_revision: str | None = "ad2b660b76ec"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

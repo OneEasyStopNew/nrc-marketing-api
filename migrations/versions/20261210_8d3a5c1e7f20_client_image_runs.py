@@ -26,7 +26,7 @@ Re-pointed: down_revision is main's head at the last merge of main (e9b4d2a68c15
 is re-pointed to the end of the release chain if another migration lands first.
 
 Revision ID: 8d3a5c1e7f20
-Revises: e9b4d2a68c15
+Revises: 172336b6f2b3
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -37,7 +37,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "8d3a5c1e7f20"
-down_revision: str | None = "e9b4d2a68c15"
+down_revision: str | None = "172336b6f2b3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
