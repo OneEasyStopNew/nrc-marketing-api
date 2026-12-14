@@ -211,6 +211,25 @@ def test_the_short_edge_cannot_be_above_the_long_edge() -> None:
         _settings(upload_video_max_long_edge=1000, upload_video_max_short_edge=1001)
 
 
+def test_the_job_deadline_must_fit_the_transcript_and_the_model_call_when_video_is_on() -> None:
+    # Two transcriptions of 240 s (the language check can start a second) plus a 45 s model call:
+    # 525 fits, 524 does not.
+    on = {"app_env": "local", "video_validation_mode": "simulator"}
+    assert _settings(**on, validation_job_deadline_seconds=525)
+    with pytest.raises(ValidationError, match="validation_job_deadline_seconds must be at least"):
+        _settings(**on, validation_job_deadline_seconds=524)
+
+
+def test_the_job_deadline_is_not_tied_to_video_settings_while_video_is_off() -> None:
+    assert _settings(video_validation_mode="off", validation_job_deadline_seconds=60)
+
+
+def test_the_default_deadline_fits_the_default_transcribe_timeout() -> None:
+    settings = _settings(app_env="local", video_validation_mode="simulator")
+
+    assert settings.validation_job_deadline_seconds == 600
+
+
 def test_upload_video_types_are_normalised() -> None:
     assert _settings(upload_video_types=" VIDEO/MP4 ").upload_video_types == ("video/mp4",)
 
@@ -475,6 +494,149 @@ def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
         _settings(policy_context_timeout_seconds=10, db_timeout_seconds=10)
 
 
+def test_video_validation_quota_defaults() -> None:
+    settings = _settings()
+
+    assert settings.video_validation_max_active_jobs_per_tenant == 2
+    assert settings.video_validation_max_jobs_per_tenant_per_day == 20
+
+
+@pytest.mark.parametrize(
+    ("field", "low", "high"),
+    [
+        ("video_validation_max_active_jobs_per_tenant", 1, 20),
+        ("video_validation_max_jobs_per_tenant_per_day", 1, 10_000),
+    ],
+)
+def test_video_validation_quotas_accept_exactly_their_limits(
+    field: str, low: int, high: int
+) -> None:
+    assert getattr(_settings(**{field: low}), field) == low
+    assert getattr(_settings(**{field: high}), field) == high
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("video_validation_max_active_jobs_per_tenant", 0),
+        ("video_validation_max_active_jobs_per_tenant", 21),
+        ("video_validation_max_jobs_per_tenant_per_day", 0),
+        ("video_validation_max_jobs_per_tenant_per_day", 10_001),
+    ],
+)
+def test_video_validation_quotas_are_bounded(field: str, bad_value: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
+def test_video_validation_is_off_by_default_and_live_is_a_mode() -> None:
+    assert _settings().video_validation_mode == "off"
+    # Live loads in every environment; what it lacks is reported by missing_live_video_settings.
+    assert _settings(video_validation_mode="live").video_validation_mode == "live"
+
+    with pytest.raises(ValidationError, match="video_validation_mode"):
+        _settings(video_validation_mode="mock")
+
+
+def test_video_provider_defaults() -> None:
+    settings = _settings()
+
+    assert settings.bedrock_video_model_id is None
+    assert settings.video_transcript_s3_prefix == "video-transcripts/"
+    assert settings.video_transcribe_timeout_seconds == 240
+    assert settings.video_model_timeout_seconds == 45
+    assert settings.video_model_max_output_tokens == 4000
+    # Strict first guesses for the language floor, until measured on the staging clips.
+    assert (
+        settings.video_language_min_words,
+        settings.video_language_min_mean_confidence,
+        settings.video_language_low_word_confidence,
+        settings.video_language_max_low_word_share,
+    ) == (5, 0.90, 0.50, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("field", "accepted", "refused"),
+    [
+        ("video_transcribe_timeout_seconds", (30, 1800), (29, 1801)),
+        ("video_model_timeout_seconds", (0.001, 300), (0, 300.001)),
+        ("video_model_max_output_tokens", (256, 8000), (255, 8001)),
+        # The language floor (Vishnu's review of api#57).
+        ("video_language_min_words", (1, 1000), (0, 1001)),
+        ("video_language_min_mean_confidence", (0.001, 1), (0, 1.001)),
+        ("video_language_low_word_confidence", (0.001, 1), (0, 1.001)),
+        ("video_language_max_low_word_share", (0, 0.999), (-0.001, 1)),
+    ],
+)
+def test_video_provider_limits_accept_exactly_their_limits(
+    field: str, accepted: tuple[float, ...], refused: tuple[float, ...]
+) -> None:
+    for value in accepted:
+        assert getattr(_settings(**{field: value}), field) == value
+    for value in refused:
+        with pytest.raises(ValidationError, match=field):
+            _settings(**{field: value})
+
+
+@pytest.mark.parametrize("prefix", ["video-transcripts/", "a/", "a.b_c-d/", "team/video/v1/"])
+def test_the_transcript_prefix_accepts_a_folder(prefix: str) -> None:
+    assert _settings(video_transcript_s3_prefix=prefix).video_transcript_s3_prefix == prefix
+
+
+def test_the_transcript_prefix_is_accepted_at_200_characters_and_refused_at_201() -> None:
+    at_limit = "a" * 199 + "/"
+    assert _settings(video_transcript_s3_prefix=at_limit).video_transcript_s3_prefix == at_limit
+
+    with pytest.raises(ValidationError, match="video_transcript_s3_prefix must be a folder"):
+        _settings(video_transcript_s3_prefix="a" * 200 + "/")
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "/",
+        "no-trailing-slash",
+        "/leading/",
+        "a//b/",
+        "../",
+        "a/../b/",
+        "./",
+        "a b/",
+        "a\n/",
+        "tränscripts/",
+        "a?b/",
+    ],
+)
+def test_the_transcript_prefix_refuses_anything_but_a_folder(prefix: str) -> None:
+    with pytest.raises(ValidationError, match="video_transcript_s3_prefix must be a folder") as e:
+        _settings(video_transcript_s3_prefix=prefix)
+
+    # A field check, not a model validator: the rest of the input (the database URL) isn't echoed.
+    assert "u:p@localhost" not in str(e.value)
+
+
+def test_a_blank_video_model_id_means_unset() -> None:
+    # BEDROCK_VIDEO_MODEL_ID= in .env.example reads as "", which must not become a model named "".
+    for mode in ("off", "simulator"):
+        settings = _settings(app_env="local", video_validation_mode=mode, bedrock_video_model_id="")
+        assert settings.bedrock_video_model_id is None
+    assert _settings(bedrock_video_model_id="  ").bedrock_video_model_id is None
+
+
+@pytest.mark.parametrize("app_env", ["local", "demo"])
+def test_video_validation_simulator_is_allowed_in_development(app_env: str) -> None:
+    settings = _settings(app_env=app_env, video_validation_mode="simulator")
+
+    assert settings.video_validation_mode == "simulator"
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_video_validation_simulator_is_refused_outside_development(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="VIDEO_VALIDATION_MODE=simulator cannot be used"):
+        _settings(app_env=app_env, video_validation_mode="simulator")
+
+
 @pytest.mark.parametrize("app_env", ["local", "demo", "staging"])
 def test_simulated_ads_are_allowed_outside_production(app_env: str) -> None:
     # Staging runs ads in the labelled simulator (NRC-65's evidence); nothing reaches Meta.
@@ -538,6 +700,70 @@ def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
         _settings(policy_context_timeout_seconds=0.0004)
+
+
+def test_video_disclosure_defaults_are_demo_values() -> None:
+    settings = _settings()
+
+    assert settings.video_disclosure_min_visible_ms == 3000
+    assert settings.video_disclosure_min_contrast == 4.5
+    assert settings.video_disclosure_min_height_fraction is None
+    assert settings.video_rule_value_source == "demo"
+
+
+@pytest.mark.parametrize(
+    ("field", "low", "high"),
+    [
+        ("video_disclosure_min_visible_ms", 250, 60_000),
+        ("video_disclosure_min_contrast", 1.0, 21.0),
+        ("video_disclosure_min_height_fraction", 0.0001, 1.0),
+    ],
+)
+def test_video_disclosure_values_accept_exactly_their_limits(
+    field: str, low: float, high: float
+) -> None:
+    assert getattr(_settings(**{field: low}), field) == low
+    assert getattr(_settings(**{field: high}), field) == high
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("video_disclosure_min_visible_ms", 249),
+        ("video_disclosure_min_visible_ms", 60_001),
+        ("video_disclosure_min_contrast", 0.99),
+        ("video_disclosure_min_contrast", 21.01),
+        ("video_disclosure_min_height_fraction", 0),
+        ("video_disclosure_min_height_fraction", 1.0001),
+        ("video_disclosure_min_height_fraction", -0.5),
+    ],
+)
+def test_video_disclosure_values_are_bounded(field: str, bad_value: float) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
+def test_a_blank_minimum_height_means_not_checked() -> None:
+    # VIDEO_DISCLOSURE_MIN_HEIGHT_FRACTION= in .env.example reads as "", which must mean unset.
+    assert (
+        _settings(video_disclosure_min_height_fraction="").video_disclosure_min_height_fraction
+        is None
+    )
+    assert (
+        _settings(video_disclosure_min_height_fraction="  ").video_disclosure_min_height_fraction
+        is None
+    )
+
+
+@pytest.mark.parametrize("source", ["demo", "approved"])
+def test_the_video_rule_value_source_accepts_its_two_values(source: str) -> None:
+    assert _settings(video_rule_value_source=source).video_rule_value_source == source
+
+
+@pytest.mark.parametrize("source", ["", "DEMO", "production", "approve"])
+def test_the_video_rule_value_source_refuses_anything_else(source: str) -> None:
+    with pytest.raises(ValidationError, match="video_rule_value_source"):
+        _settings(video_rule_value_source=source)
 
 
 def test_the_video_clip_cap_defaults_to_two_fifty() -> None:
