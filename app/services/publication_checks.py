@@ -15,7 +15,6 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from fractions import Fraction
 from types import MappingProxyType
@@ -37,6 +36,7 @@ from app.models import (
 )
 from app.models.enums import (
     TEXT_POST_FORMATS,
+    VIDEO_POST_FORMATS,
     CreativeKind,
     IdentifiablePerson,
     MediaKind,
@@ -52,9 +52,15 @@ from app.schemas.uploads import AuthorizationStatus
 from app.services.approval_gate import StateLoader, report_gate
 from app.services.approval_gate_client import client_version_state
 from app.services.caption_limits import over_limit
-from app.services.channel_capabilities import capability_record, format_rule, instagram
-from app.services.eligibility import assert_generation_allowed
+from app.services.channel_capabilities import (
+    capability_record,
+    format_rule,
+    instagram,
+    parse_aspect_ratio,
+)
+from app.services.eligibility import assert_generation_allowed, assert_video_validated
 from app.services.uploads import authorization_status
+from app.services.validations import AssetPin
 
 
 class BlockReason(StrEnum):
@@ -82,6 +88,9 @@ class BlockReason(StrEnum):
     STUDY_NOT_READY = "STUDY_NOT_READY"
     # The brief has no PASS against the active policy version (new rules, or never validated).
     VALIDATION_NOT_CURRENT = "VALIDATION_NOT_CURRENT"
+    # A video post (NRC-9) whose video has no PASS of exactly this file under the active policy;
+    # details.status and details.validation_run_id as in VALIDATION_NOT_PASSED.
+    VIDEO_NOT_VALIDATED = "VIDEO_NOT_VALIDATED"
     CAPTION_MISSING = "CAPTION_MISSING"
     # Over the network's caption limits (Instagram: 2,200 characters, 30 hashtags, 20 mentions).
     CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
@@ -134,6 +143,8 @@ MESSAGES: Final = {
     "yet, so it is an internal draft and cannot be published.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "
     "policy (the rules may have changed).",
+    BlockReason.VIDEO_NOT_VALIDATED: "The video has not passed video validation against the "
+    "active policy. Validate the video and get it approved again.",
     BlockReason.CAPTION_MISSING: "A text post needs a caption on the approved version.",
     BlockReason.CAPTION_TOO_LONG: "The caption is longer than this network accepts.",
     BlockReason.CAPTION_TOO_MANY_HASHTAGS: "The caption has more hashtags than this network "
@@ -317,6 +328,8 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
                 BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
             ) from None
     check_post_format(row.post_format, target.content_type)
+    if not client and row.post_format in VIDEO_POST_FORMATS:
+        await _check_video_validated(db, target)
     story = target.content_type is ContentType.STORY
     if not story:
         # A Story is sent without its caption, so the caption limits do not apply to it.
@@ -395,6 +408,41 @@ async def _check_client_report(db: AsyncSession, target: ContentTarget) -> None:
     )
     if code is not None:
         raise blocked(BlockReason.VALIDATION_NOT_CURRENT, status=code.value)
+
+
+async def _check_video_validated(db: AsyncSession, target: ContentTarget) -> None:
+    # The approval gate already required this; re-read at send time like the brief, since a new
+    # policy version makes the video validate again.
+    video_asset_id = await db.scalar(
+        select(CreativeVersion.video_asset_id).where(
+            CreativeVersion.tenant_id == target.tenant_id,
+            CreativeVersion.creative_id == target.creative_id,
+            CreativeVersion.version == target.creative_version,
+        )
+    )
+    asset = None
+    if video_asset_id is not None:
+        asset = (
+            await db.execute(
+                select(Asset.checksum_sha256, Asset.s3_version_id).where(
+                    Asset.tenant_id == target.tenant_id, Asset.id == video_asset_id
+                )
+            )
+        ).one_or_none()
+    if video_asset_id is None or asset is None:
+        raise blocked(BlockReason.VIDEO_NOT_VALIDATED, status="NOT_VALIDATED")
+    pin = AssetPin(video_asset_id, asset.checksum_sha256, asset.s3_version_id)
+    try:
+        await assert_video_validated(
+            db, target.tenant_id, target.creative_id, target.creative_version, pin
+        )
+    except ValidationNotPassedError as error:
+        details = error.details or {}
+        raise blocked(
+            BlockReason.VIDEO_NOT_VALIDATED,
+            status=details.get("status"),
+            validation_run_id=details.get("validation_run_id"),
+        ) from None
 
 
 def item_limits(
@@ -643,15 +691,6 @@ def check_caption(network: Network, caption: str | None) -> None:
     mentions = len(_MENTION.findall(caption))
     if mentions > max_mentions:
         raise blocked(BlockReason.CAPTION_TOO_MANY_MENTIONS, count=mentions, max=max_mentions)
-
-
-def parse_aspect_ratio(value: str) -> Fraction:
-    # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
-    try:
-        width, height = (Decimal(part) for part in value.split(":"))
-        return Fraction(width) / Fraction(height)
-    except (InvalidOperation, ValueError, ZeroDivisionError) as error:
-        raise ValueError(f"invalid aspect ratio in the capability registry: {value!r}") from error
 
 
 def _check_shape(limits: ItemLimits, width: int, height: int) -> None:
