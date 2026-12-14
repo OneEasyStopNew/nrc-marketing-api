@@ -19,9 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.models import Asset
 from app.models.enums import ImageAdjustment
 from app.schemas.assets import AssetOrigin
+from app.services.channel_capabilities import parse_aspect_ratio
 from app.services.creative_media import instagram_feed_target
 from app.services.media import JpegTarget, MediaRejectedError, to_baseline_jpeg
-from app.services.publication_checks import parse_aspect_ratio
 from tests.approval_flow import create_creative
 from tests.conftest import (
     AuthHeaders,

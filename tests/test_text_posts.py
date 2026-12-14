@@ -144,6 +144,9 @@ async def test_a_facebook_text_draft_is_offered_and_created(
             "link_fields": ["headline", "call_to_action", "destination_url"],
             "refused_fields": [],
             "mime_type": None,
+            "media_kind": None,
+            "min_duration_seconds": None,
+            "max_duration_seconds": None,
         }
     ]
     assert created.status_code == 201, created.text

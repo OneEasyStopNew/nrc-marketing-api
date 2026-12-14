@@ -5,12 +5,12 @@
 # store it (tests/approval_flow.py).
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -32,6 +32,7 @@ from app.workers.publications import Publishing
 from scripts.seed_simulated_page import seed_simulated_page
 from tests.approval_flow import (
     CAPTION,
+    CLEAN_PROMPT,
     add_image,
     create_creative,
     decide,
@@ -49,6 +50,7 @@ from tests.instagram_upload_world import (
 )
 from tests.publication_world import KEY, PUBLICATIONS, FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import Api
+from tests.video_world import finish_video_run, video_asset
 
 # add_image stores generated images in this bucket; the worker signs URLs only for its own one.
 IMAGE_BUCKET = "synthetic-test"
@@ -622,3 +624,107 @@ async def test_an_uploaded_phone_photo_is_attached_approved_and_published_on_ins
     assert_instagram_ready(sent)
     assert scene.instagram.sends() == 1
     assert scene.guard.calls == []
+
+
+@pytest.fixture
+def video_validation_on() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("APP_ENV", "local")
+        patch.setenv("VIDEO_VALIDATION_MODE", "simulator")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+async def _scheduled_reel(scene: Scene) -> tuple[httpx.Response, str]:
+    # A Facebook Reel names its uploaded video, the video passes its validation, the reviewer
+    # approves it and the publication is posted through the real guard. Returns the response
+    # and the video's asset id.
+    tenant = scene.world.a
+    asset = await video_asset(scene.connection, tenant)
+    created = await scene.client.post(
+        "/v1/marketing/creatives",
+        headers=scene.auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(tenant.study_id),
+            "prompt": CLEAN_PROMPT,
+            "caption": CAPTION,
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "short_video",
+            "video_asset_id": asset,
+        },
+    )
+    assert created.status_code == 201, created.text
+    creative_id = created.json()["id"]
+    for kind in ("brief", "text"):
+        await validate(
+            scene.client, scene.auth, tenant.tenant_id, creative_id, 1, kind, scene.sessions
+        )
+    queued = await scene.client.post(
+        "/v1/marketing/validations",
+        headers=scene.auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "creative_id": creative_id,
+            "creative_version": 1,
+            "input_kind": "video",
+            "asset_id": asset,
+        },
+    )
+    assert queued.status_code == 202, queued.text
+    await finish_video_run(
+        scene.connection, scene.world, UUID(queued.json()["validation_run_id"]), "PASS"
+    )
+    view = await get_manifest(
+        scene.client, scene.auth, tenant.tenant_id, creative_id, account=scene.account
+    )
+    assert view["approvable"], view["blockers"]
+    approved = await decide(scene.client, scene.auth, tenant.tenant_id, view)
+    assert approved.status_code == 201, approved.text
+
+    body = scene.body(
+        UUID(creative_id),
+        UUID(approved.json()["approval_id"]),
+        content_type="short_video",
+        asset_id=UUID(asset),
+    )
+    body["approval_manifest_hash"] = view["manifest_sha256"]
+    return await scene.post(body), asset
+
+
+@pytest.mark.usefixtures("video_validation_on")
+async def test_an_approved_reel_with_a_passing_video_validation_is_scheduled(scene: Scene) -> None:
+    response, asset = await _scheduled_reel(scene)
+
+    assert response.status_code == 202, response.text
+    assert (response.json()["content_type"], response.json()["asset_id"]) == ("short_video", asset)
+
+
+@pytest.mark.usefixtures("video_validation_on")
+async def test_a_reel_whose_stored_video_version_changes_after_scheduling_is_blocked_unsent(
+    scene: Scene,
+) -> None:
+    # NRC-9: the approval and the passing video validation are of one stored version of the
+    # video. If that object is written again before dispatch, nothing is sent to Meta.
+    response, asset = await _scheduled_reel(scene)
+    assert response.status_code == 202, response.text
+    assert response.json()["state"] == "QUEUED"
+
+    async def overwritten(db: AsyncSession) -> None:
+        # Same bytes, new S3 version id (the object was uploaded again).
+        await db.execute(
+            update(Asset).where(Asset.id == UUID(asset)).values(s3_version_id="v2-rewritten")
+        )
+
+    await scene.owner(overwritten)
+    assert await scene.run(publishing=_real_guard(scene)) == 1
+
+    body = await _read(scene, response.json()["publication_id"])
+    assert (body["state"], body["state_code"]) == ("BLOCKED", "APPROVAL_NOT_FRESH")
+    assert '"ASSET_CHANGED"' in body["state_message"]
+    # No provider call of any kind, no write, and no media URL was signed for it.
+    assert scene.meta.calls == []
+    assert scene.meta.sends() == 0
+    assert scene.instagram.calls == []
+    assert scene.media.signed == []
+    assert ("ASSET_CHANGED", "dispatch") in await _invalidations(scene)
