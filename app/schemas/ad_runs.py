@@ -33,7 +33,13 @@ class AdAudienceInput(RequestModel):
     site_key: SiteKey = Field(description="A site preset key, e.g. doral.")
     radius_miles: int = Field(ge=1, le=50, description="Radius around the site, in miles.")
     age_min: int = Field(ge=18, le=65)
-    age_max: int = Field(ge=18, le=65, description="65 means 65 and over.")
+    age_max: int = Field(
+        ge=18,
+        le=65,
+        description="Meta reads 65 as 65 and over, so an ad never sends it: 65 is refused for "
+        "every study (409 AD_NOT_ALLOWED, rule AGE_OUTSIDE_STUDY). The highest age is 64, or the "
+        "study's top age when that is lower.",
+    )
 
     @model_validator(mode="after")
     def _ages_in_order(self) -> Self:
