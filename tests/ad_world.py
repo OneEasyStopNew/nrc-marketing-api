@@ -2,6 +2,7 @@
 # simulator, a clock, and a tenant with a social set, its Facebook Pages and a connected ad
 # account. Test modules can't import each other (test_runtime_imports), so it lives here.
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from pydantic import SecretStr
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import AdSitePreset
@@ -35,7 +37,10 @@ AD_RUNS = f"{API}/ad-runs"
 AD_TOKEN = "ad-token-SECRET-nrc52"  # noqa: S105  fake, sealed with the test key only
 AD_ACCOUNT = "900000000000001"
 SITE = AdSitePreset(
-    label="[SYNTHETIC] Doral site", latitude=Decimal("25.819500"), longitude=Decimal("-80.355300")
+    # The label must equal a site of the study's facts (SYNTHETIC_FACTS["sites"]).
+    label="Synthetic Staging Site",
+    latitude=Decimal("25.819500"),
+    longitude=Decimal("-80.355300"),
 )
 
 
@@ -175,7 +180,7 @@ class Ads:
         start = self.clock.now + timedelta(hours=2)
         return {
             "publication_id": publication_id,
-            "audience": {"site_key": "doral", "radius_miles": 15, "age_min": 18, "age_max": 65},
+            "audience": {"site_key": "doral", "radius_miles": 15, "age_min": 18, "age_max": 64},
             "budget_type": "DAILY",
             "budget_amount": 2000,
             "start_at": start.isoformat(),
@@ -226,6 +231,47 @@ class Ads:
         assert response.status_code == 200, response.text
         items: list[dict[str, Any]] = response.json()["items"]
         return items
+
+    async def change_study_facts(self, patch: dict[str, Any], drop: tuple[str, ...] = ()) -> str:
+        """Edit the facts of the study's only snapshot, which the publication's creative pins.
+
+        Returns the snapshot id.
+        """
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            snapshot_id = await db.scalar(
+                text(
+                    "UPDATE study_snapshots SET facts = (facts - CAST(:drop AS text[])) "
+                    "|| CAST(:patch AS jsonb) WHERE study_id = :study RETURNING id"
+                ),
+                {
+                    "drop": list(drop),
+                    "patch": json.dumps(patch),
+                    "study": self.scene.world.a.study_id,
+                },
+            )
+        return str(snapshot_id)
+
+    async def change_copy(
+        self,
+        *,
+        caption: str | None = None,
+        headline: str | None = None,
+        image_text: str | None = None,
+    ) -> None:
+        """Set the copy of the study's creative version (the one that is run)."""
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            await db.execute(
+                text(
+                    "UPDATE creative_versions SET caption = COALESCE(:caption, caption), "
+                    "headline = COALESCE(:headline, headline), "
+                    "image_text = COALESCE(:image_text, image_text)"
+                ),
+                {"caption": caption, "headline": headline, "image_text": image_text},
+            )
+
+    async def run_count(self) -> int:
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            return int(await db.scalar(text("SELECT count(*) FROM ad_runs")) or 0)
 
     async def close_study(self) -> None:
         async with owner_session(self.scene.connection, self.tenant) as db:

@@ -42,7 +42,7 @@ from app.schemas.validations import (
     TextSuggestions,
     ValidationRunRead,
 )
-from app.services import idempotency, rules, validations
+from app.services import idempotency, irb_flag, rules, validations
 from app.services.creatives import visible_to
 
 TEXT_SET_ROUTE: Final = "POST /validations/text-sets"
@@ -83,6 +83,7 @@ async def create_text_set(
         NotFoundError: no such creative or version visible to the caller.
         NoActivePolicyError: the tenant has no policy to validate against.
         ValidationLimitError: the tenant hasn't room for every job this set queues.
+        ValidationBudgetError: the tenant's daily validation budget would be passed.
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
@@ -117,6 +118,9 @@ async def create_text_set(
     # Every queued field and the suggestion job need a slot; all are admitted or none.
     needed = 1 + sum(reused[kind] is None and in_flight[kind] is None for kind in provided)
     await validations.check_active_limit(db, ctx.tenant_id, settings, needed)
+    await validations.check_daily_budget(
+        db, ctx.tenant_id, settings, needed, live=settings.validation_model_mode == "live"
+    )
 
     fields: list[TextSetFieldAccepted] = []
     for kind in provided:
@@ -235,6 +239,8 @@ async def get_text_set(db: AsyncSession, ctx: TenantContext, text_set_id: UUID) 
         fields=fields,
         not_provided=empty,
         suggestions=_suggestions(stored, state),
+        irb_needed=irb_flag.any_needed(field.irb_flag for field in fields),
+        irb_suspected=irb_flag.any_suspected(field.irb_flag for field in fields),
     )
 
 

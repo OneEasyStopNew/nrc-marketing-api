@@ -2,7 +2,9 @@
 # labelled simulator (FakeMetaAds, with scripted refusals and lost answers) and NRC-12's guard
 # is NRC-14's FakeGuard; nothing calls the network or can spend.
 
+import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -24,7 +26,7 @@ from app.models import AdDailyMetric, AdRun, AdRunEvent, SocialSetAdAccount
 from app.models.ad_runs import AdOperation, AdRunState, AdStep, BudgetType, PauseReason
 from app.models.ad_spend import MetricLevel
 from app.services import ad_runs
-from app.services.ad_audience import PresetAudiencePolicy
+from app.services.ad_audience import build_audience_policy
 from app.services.providers.meta_ads_api import MetaAdsError, MetaStatus
 from tests.ad_world import (
     AD_ACCOUNT,
@@ -41,14 +43,30 @@ from tests.publication_world import CIPHER, FakeGuard, FakeMedia
 from tests.social_world import API
 
 
+@dataclass
+class LabelledSimulator(FakeMetaAds):
+    """Staging's ADS_MODE=simulator: the same in-memory objects as SimulatedMetaAds, labelled
+    simulated (FakeMetaAds stands in for live Meta, so it says it isn't)."""
+
+    @property
+    def simulated(self) -> bool:
+        return True
+
+
 @pytest.fixture
 def guard() -> FakeGuard:
     return FakeGuard()
 
 
 @pytest.fixture
-def fake_ads() -> FakeMetaAds:
-    return FakeMetaAds()
+def ads_mode() -> str:
+    # "live" for the fake Meta; a test parametrizes "simulator" for the labelled simulator.
+    return "live"
+
+
+@pytest.fixture
+def fake_ads(ads_mode: str) -> FakeMetaAds:
+    return LabelledSimulator() if ads_mode == "simulator" else FakeMetaAds()
 
 
 @pytest.fixture
@@ -57,10 +75,10 @@ def clock() -> Clock:
 
 
 @pytest.fixture
-def ads_settings() -> Settings:
+def ads_settings(ads_mode: str) -> Settings:
     return get_settings().model_copy(
         update={
-            "ads_mode": "live",
+            "ads_mode": ads_mode,
             "ads_site_presets": {"doral": SITE},
             "ads_apply_hosts": ("apply.example.org",),
         }
@@ -84,7 +102,7 @@ def runtime(
         api=fake_ads,
         cipher=CIPHER,
         settings=ads_settings,
-        audience=PresetAudiencePolicy({"doral": SITE}),
+        audience=build_audience_policy(ads_settings),
         guard=guard,
         clock=clock,
         media=link_media,
@@ -160,7 +178,7 @@ async def test_a_published_post_becomes_a_paused_campaign_ad_set_creative_and_ad
             ]
         },
         "age_min": 18,
-        "age_max": 65,
+        "age_max": 64,
         "targeting_automation": {"advantage_audience": 0},
     }
     assert ads.fake.spec_of(AdStep.CREATIVE).object_story_id == post_id
@@ -269,8 +287,356 @@ async def test_an_unknown_site_is_refused_with_the_rule(ads: Ads) -> None:
     assert response.json()["details"] == {
         "reason": "AUDIENCE_NOT_ALLOWED",
         "rule": "SITE_PRESET_UNKNOWN",
-        "evidence": {"site_key": "tamarac"},
+        "evidence": {"site_key": "tamarac", "known_site_keys": ["doral"]},
     }
+
+
+async def test_ages_wider_than_the_studys_pinned_range_are_refused_and_nothing_is_created(
+    ads: Ads,
+) -> None:
+    await ads.change_study_facts({"min_age": 30, "max_age": 50})
+    publication_id = await ads.published()
+
+    response = await ads.create(publication_id)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert details["reason"] == "AUDIENCE_NOT_ALLOWED"
+    assert details["rule"] == "AGE_OUTSIDE_STUDY"
+    assert details["evidence"] == {
+        "age_min": 18,
+        "age_max": 64,
+        "study_min_age": 30,
+        "study_max_age": 50,
+        "allowed_min": 30,
+        "allowed_max": 50,
+        "meta_min": 18,
+        "meta_max": 65,
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+    # The same post, inside the range: the stored run and the ad set carry the requested ages.
+    audience = {"site_key": "doral", "radius_miles": 15, "age_min": 30, "age_max": 50}
+    created = await ads.create(publication_id, audience=audience)
+    assert created.status_code == 201, created.text
+    assert (created.json()["audience"]["age_min"], created.json()["audience"]["age_max"]) == (
+        30,
+        50,
+    )
+
+
+async def test_a_study_without_ages_is_refused_with_its_snapshot(ads: Ads) -> None:
+    snapshot_id = await ads.change_study_facts({}, drop=("min_age", "max_age"))
+
+    response = await ads.create(await ads.published())
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert details["rule"] == "STUDY_AGE_RANGE_MISSING"
+    assert details["evidence"] == {
+        "study_id": str(ads.scene.world.a.study_id),
+        "snapshot_id": snapshot_id,
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_a_site_that_is_not_one_of_the_studys_sites_is_refused(ads: Ads) -> None:
+    await ads.change_study_facts({"sites": ["Miami Bird Rd"]})
+
+    response = await ads.create(await ads.published())
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert details["rule"] == "SITE_NOT_IN_STUDY"
+    assert details["evidence"] == {
+        "site_key": "doral",
+        "site_label": "Synthetic Staging Site",
+        "study_sites": ["Miami Bird Rd"],
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_copy_that_asks_the_viewers_condition_is_refused_and_nothing_is_created(
+    ads: Ads,
+) -> None:
+    publication_id = await ads.published()
+    await ads.change_copy(caption="Do you have high blood pressure? Join a research study.")
+
+    response = await ads.create(publication_id)
+
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "AD_NOT_ALLOWED"
+    assert body["details"] == {
+        "reason": "AD_COPY_NOT_ALLOWED",
+        "rule": "AD_COPY_PERSONAL_ATTRIBUTE",
+        "evidence": {
+            "field": "caption",
+            "excerpt": "Do you have high blood pressure",
+            "explanation": "Asks or states the viewer's health condition.",
+            "policy_rule": "CH-01",
+        },
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_payment_emphasis_in_the_headline_is_refused_with_the_policy_rule(
+    ads: Ads,
+) -> None:
+    publication_id = await ads.published()
+    await ads.change_copy(headline="Earn $500 for taking part")
+
+    response = await ads.create(publication_id)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["reason"], details["rule"]) == (
+        "AD_COPY_NOT_ALLOWED",
+        "AD_COPY_PAYMENT_EMPHASIS",
+    )
+    assert details["evidence"]["field"] == "headline"
+    assert details["evidence"]["policy_rule"] == "REC-06"
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_text_on_the_image_is_checked_like_the_caption(ads: Ads) -> None:
+    publication_id = await ads.published()
+    await ads.change_copy(image_text="Do you have high blood pressure?")
+
+    response = await ads.create(publication_id)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["reason"], details["rule"]) == (
+        "AD_COPY_NOT_ALLOWED",
+        "AD_COPY_PERSONAL_ATTRIBUTE",
+    )
+    assert details["evidence"]["field"] == "image_text"
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+    # Payment on the image is refused too, and named as the image's text.
+    await ads.change_copy(image_text="$500 for joining")
+    paid = await ads.create(publication_id)
+    assert paid.json()["details"]["rule"] == "AD_COPY_PAYMENT_EMPHASIS"
+    assert paid.json()["details"]["evidence"]["field"] == "image_text"
+
+
+# api#109 (Vishnu): one refusal, the same stop on create, activate and resume. For activate and
+# resume the run exists first and the copy or the study facts change afterwards, which is a run
+# made before the rule applied. Built from code points: written out, they are invisible in a diff.
+ZERO_WIDTH_SPACE = chr(0x200B)
+FULLWIDTH_DOLLAR = chr(0xFF04)
+FULLWIDTH_FIVE = chr(0xFF15)
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    change: Callable[[Ads], Any]
+    reason: str
+    rule: str
+    # The copy field the evidence names; None for an audience rule.
+    field: str | None
+
+
+REFUSALS = {
+    "personal attribute behind a zero-width space": Refusal(
+        lambda ads: ads.change_copy(caption=f"Do you have high blood pre{ZERO_WIDTH_SPACE}ssure?"),
+        "AD_COPY_NOT_ALLOWED",
+        "AD_COPY_PERSONAL_ATTRIBUTE",
+        "caption",
+    ),
+    "payment in full-width characters": Refusal(
+        lambda ads: ads.change_copy(headline=f"Earn {FULLWIDTH_DOLLAR}{FULLWIDTH_FIVE}00 a visit"),
+        "AD_COPY_NOT_ALLOWED",
+        "AD_COPY_PAYMENT_EMPHASIS",
+        "headline",
+    ),
+    "personal attribute on the image": Refusal(
+        lambda ads: ads.change_copy(image_text="Do you have high blood pressure?"),
+        "AD_COPY_NOT_ALLOWED",
+        "AD_COPY_PERSONAL_ATTRIBUTE",
+        "image_text",
+    ),
+    "ages outside the study": Refusal(
+        lambda ads: ads.change_study_facts({"min_age": 30, "max_age": 50}),
+        "AUDIENCE_NOT_ALLOWED",
+        "AGE_OUTSIDE_STUDY",
+        None,
+    ),
+    "site not in the study": Refusal(
+        lambda ads: ads.change_study_facts({"sites": ["Miami Bird Rd"]}),
+        "AUDIENCE_NOT_ALLOWED",
+        "SITE_NOT_IN_STUDY",
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("action", ["create", "activate", "resume"])
+@pytest.mark.parametrize("refusal", list(REFUSALS.values()), ids=list(REFUSALS))
+async def test_a_refusal_stops_create_activate_and_resume_the_same_way(
+    ads: Ads, action: str, refusal: Refusal
+) -> None:
+    run: dict[str, Any] | None = None
+    if action == "create":
+        publication_id = await ads.published()
+        await refusal.change(ads)
+        sent: list[str] = []
+        response = await ads.create(publication_id)
+    elif action == "activate":
+        run = await ads.paused_run()
+        await refusal.change(ads)
+        sent = list(ads.fake.calls)
+        response = await ads.command(run, "activate", "reviewer-a")
+    else:
+        active = await ads.active_run()
+        paused = await ads.client.post(
+            f"{AD_RUNS}/{active['ad_run_id']}/pause", headers=ads.headers("publisher-a")
+        )
+        assert paused.status_code == 200, paused.text
+        run = paused.json()
+        await refusal.change(ads)
+        sent = list(ads.fake.calls)
+        response = await ads.command(run, "resume", "reviewer-a")
+
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["code"] == "AD_NOT_ALLOWED"
+    assert (body["details"]["reason"], body["details"]["rule"]) == (refusal.reason, refusal.rule)
+    if refusal.field is not None:
+        assert body["details"]["evidence"]["field"] == refusal.field
+    # Nothing went to Meta, and nothing stored changed.
+    assert ads.fake.calls == sent
+    if run is None:
+        assert await ads.run_count() == 0
+    else:
+        assert await ads.read(run["ad_run_id"]) == run
+        assert run["state"] == "PAUSED"
+        if action == "resume":
+            assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+
+
+async def test_activating_a_run_whose_copy_would_no_longer_pass_is_refused(ads: Ads) -> None:
+    # A run made before the copy check existed: its approved copy fails today's rules.
+    run = await ads.paused_run()
+    sent = list(ads.fake.calls)
+    await ads.change_copy(caption="Do you have high blood pressure? Join a research study.")
+
+    response = await ads.command(run, "activate", "reviewer-a")
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["reason"], details["rule"]) == (
+        "AD_COPY_NOT_ALLOWED",
+        "AD_COPY_PERSONAL_ATTRIBUTE",
+    )
+    assert ads.fake.calls == sent
+    assert (await ads.read(run["ad_run_id"]))["state"] == "PAUSED"
+
+
+async def test_activating_a_run_with_ages_outside_the_studys_range_is_refused(ads: Ads) -> None:
+    # A run made under NRC-52's preset policy, which never looked at the study's ages.
+    run = await ads.paused_run()
+    sent = list(ads.fake.calls)
+    await ads.change_study_facts({"min_age": 30, "max_age": 50})
+
+    response = await ads.command(run, "activate", "reviewer-a")
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["reason"], details["rule"]) == ("AUDIENCE_NOT_ALLOWED", "AGE_OUTSIDE_STUDY")
+    assert ads.fake.calls == sent
+    assert (await ads.read(run["ad_run_id"]))["state"] == "PAUSED"
+
+
+async def test_resuming_a_run_whose_site_is_no_longer_one_of_the_studys_is_refused(
+    ads: Ads,
+) -> None:
+    run = await ads.active_run()
+    paused = await ads.client.post(
+        f"{AD_RUNS}/{run['ad_run_id']}/pause", headers=ads.headers("publisher-a")
+    )
+    assert paused.status_code == 200, paused.text
+    sent = list(ads.fake.calls)
+    await ads.change_study_facts({"sites": ["Miami Bird Rd"]})
+
+    response = await ads.command(paused.json(), "resume", "reviewer-a")
+
+    assert response.status_code == 409
+    assert response.json()["details"]["rule"] == "SITE_NOT_IN_STUDY"
+    assert ads.fake.calls == sent
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+    assert (await ads.read(run["ad_run_id"]))["state"] == "PAUSED"
+
+
+async def test_a_stale_approval_is_reported_before_the_copy_is_checked(
+    ads: Ads, guard: FakeGuard
+) -> None:
+    publication_id = await ads.published()
+    await ads.change_copy(caption="Do you have high blood pressure?")
+    guard.refusal = ApprovalNotFreshError(details={"stale_reasons": ["POLICY_CHANGED"]})
+
+    response = await ads.create(publication_id)
+
+    assert response.json()["details"]["reason"] == "APPROVAL_NOT_FRESH"
+
+
+async def test_activating_after_the_approval_went_stale_is_refused_and_sends_nothing(
+    ads: Ads, guard: FakeGuard
+) -> None:
+    run = await ads.paused_run()
+    sent = list(ads.fake.calls)
+    guard.refusal = ApprovalNotFreshError(details={"stale_reasons": ["POLICY_CHANGED"]})
+
+    response = await ads.command(run, "activate", "reviewer-a")
+
+    assert response.status_code == 409
+    assert response.json()["details"]["reason"] == "APPROVAL_NOT_FRESH"
+    assert response.json()["details"]["stale_reasons"] == ["POLICY_CHANGED"]
+    assert ads.fake.calls == sent
+    assert (await ads.read(run["ad_run_id"]))["state"] == "PAUSED"
+
+
+async def test_resuming_after_the_approval_went_stale_is_refused_and_stays_paused(
+    ads: Ads, guard: FakeGuard
+) -> None:
+    run = await ads.active_run()
+    paused = await ads.client.post(
+        f"{AD_RUNS}/{run['ad_run_id']}/pause", headers=ads.headers("publisher-a")
+    )
+    assert paused.status_code == 200, paused.text
+    sent = list(ads.fake.calls)
+    guard.refusal = ApprovalNotFreshError(details={"stale_reasons": ["POLICY_CHANGED"]})
+
+    response = await ads.command(paused.json(), "resume", "reviewer-a")
+
+    assert response.status_code == 409
+    assert response.json()["details"]["reason"] == "APPROVAL_NOT_FRESH"
+    assert ads.fake.calls == sent
+    # The campaign Meta holds is still the paused one: no status call went out.
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+    assert (await ads.read(run["ad_run_id"]))["state"] == "PAUSED"
+
+
+async def test_a_replayed_create_does_not_run_the_audience_check_again(ads: Ads) -> None:
+    publication_id = await ads.published()
+    first = await ads.create(publication_id, key="same-key")
+    assert first.status_code == 201, first.text
+    # A study edit after the first answer must not change what the same key returns.
+    await ads.change_study_facts({"min_age": 60, "max_age": 65})
+
+    replay = await ads.create(publication_id, key="same-key")
+
+    assert replay.status_code == 201, replay.text
+    assert replay.headers["Idempotent-Replayed"] == "true"
+    assert replay.json() == first.json()
+    assert ads.fake.calls.count("create_campaign") == 1
 
 
 async def test_a_budget_that_could_pass_the_monthly_cap_is_refused(ads: Ads) -> None:
@@ -442,6 +808,75 @@ async def test_the_emergency_stop_pauses_every_ad_and_blocks_activation(ads: Ads
     assert after["state"] == "PAUSED"
     assert after["pause_reason"] == "EMERGENCY_STOP"
     assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED", "PAUSED"]
+
+
+@pytest.mark.parametrize("ads_mode", ["simulator"])
+async def test_the_staging_rehearsal_on_the_simulator_is_labelled_simulated_end_to_end(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    # The whole rehearsal in one process, as on staging's one API replica: create paused,
+    # activate, pause, budget change, resume, stop-all. Nothing reaches Meta, and every run and
+    # every audit row of a run says simulated.
+    run = await ads.paused_run()
+    activated = await ads.command(run, "activate", "reviewer-a")
+    assert activated.status_code == 200, activated.text
+    paused = await ads.command(activated.json(), "pause", "publisher-a")
+    assert paused.status_code == 200, paused.text
+    requested = await ads.command(
+        paused.json(), "budget-change", "publisher-a", {"budget_amount": 3000}
+    )
+    assert requested.status_code == 200, requested.text
+    approved = await ads.command(requested.json(), "budget-change/approve", "reviewer-a")
+    assert approved.status_code == 200, approved.text
+    resumed = await ads.command(approved.json(), "resume", "reviewer-a")
+    assert resumed.status_code == 200, resumed.text
+    stopped = await ads.client.post(
+        f"{API}/ad-controls/stop",
+        headers=ads.headers("admin-a"),
+        json={"reason": "Staging rehearsal of the stop-all"},
+    )
+
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["ads_mode"] == "simulator"
+    assert stopped.json()["pause_results"] == [
+        {"ad_run_id": run["ad_run_id"], "paused": True, "error_code": None}
+    ]
+    final = await ads.read(run["ad_run_id"])
+    assert (final["state"], final["pause_reason"], final["budget_amount"]) == (
+        "PAUSED",
+        "EMERGENCY_STOP",
+        3000,
+    )
+    # Every answer about the run said simulated, and so does every stored run.
+    for body in (run, activated.json(), paused.json(), approved.json(), resumed.json(), final):
+        assert body["simulated"] is True
+    async with owner_session(connection, ads.tenant) as db:
+        stored = (await db.scalars(select(AdRun.simulated))).all()
+        rows = (await db.execute(select(AdRunEvent.action, AdRunEvent.details))).all()
+    assert stored == [True]
+    events = await ads.events(run["ad_run_id"])
+    assert _actions(events) == [
+        "CREATE_REQUESTED",
+        *["META_OBJECT_CREATED"] * 4,
+        "CREATED_PAUSED",
+        "ACTIVATED",
+        "PAUSED",
+        "BUDGET_CHANGE_REQUESTED",
+        "BUDGET_CHANGED",
+        "ACTIVATED",
+        "PAUSED",
+    ]
+    assert all(event["details"]["simulated"] is True for event in events)
+    # The audit's only rows without a run are the tenant's own controls (settings, stop).
+    assert {action for action, details in rows if "simulated" not in details} <= {
+        "STUDY_AD_SETTINGS_CHANGED",
+        "EMERGENCY_STOP",
+    }
+    # The simulator holds the objects: one of each, paused by the stop, at the new budget.
+    assert isinstance(ads.fake, LabelledSimulator)
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+    ad_set = next(item for item in ads.fake.objects.values() if item.step is AdStep.AD_SET)
+    assert ad_set.daily_budget == 3000
 
 
 async def test_the_worker_pauses_ads_of_a_study_that_stopped_recruiting(

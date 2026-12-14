@@ -297,10 +297,15 @@ async def test_ads_are_off_by_default_and_live_needs_the_app_secret() -> None:
     assert simulated.simulated
 
 
-@pytest.mark.parametrize("app_env", ["staging", "production"])
-def test_the_ads_simulator_is_refused_outside_local_and_demo(app_env: str) -> None:
+def test_the_ads_simulator_is_refused_in_production() -> None:
     with pytest.raises(ValidationError, match="ADS_MODE=simulator"):
-        _settings(app_env=app_env, ads_mode="simulator")
+        _settings(app_env="production", ads_mode="simulator")
+
+
+@pytest.mark.parametrize("app_env", ["local", "demo", "staging"])
+def test_the_ads_simulator_is_allowed_outside_production(app_env: str) -> None:
+    # Staging runs it for NRC-65's evidence (Prabhu, 10 Dec); every run is labelled simulated.
+    assert _settings(app_env=app_env, ads_mode="simulator").ads_mode == "simulator"
 
 
 def test_apply_hosts_are_split_lowercased_and_must_be_host_names() -> None:
@@ -309,6 +314,67 @@ def test_apply_hosts_are_split_lowercased_and_must_be_host_names() -> None:
     assert settings.ads_apply_hosts == ("apply.nrc-trials.org", "join.nrc-trials.org")
     with pytest.raises(ValidationError, match="ADS_APPLY_HOSTS"):
         _settings(ads_apply_hosts="https://apply.nrc-trials.org/path")
+
+
+def test_audience_settings_default_to_adults_one_to_fifty_miles_and_no_interests() -> None:
+    settings = _settings()
+
+    assert (settings.ads_audience_min_age, settings.ads_audience_max_age) == (18, 65)
+    assert (settings.ads_audience_min_radius_miles, settings.ads_audience_max_radius_miles) == (
+        1,
+        50,
+    )
+    assert settings.ads_interests_allowed is False
+    assert settings.ads_interest_deny_terms == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("ads_audience_min_age", 17),
+        ("ads_audience_max_age", 66),
+        ("ads_audience_min_radius_miles", 0),
+        ("ads_audience_max_radius_miles", 51),
+    ],
+)
+def test_an_audience_bound_cannot_leave_the_database_range(name: str, value: int) -> None:
+    with pytest.raises(ValidationError, match=name):
+        _settings(**{name: value})
+
+
+def test_the_audience_bounds_must_be_in_order() -> None:
+    with pytest.raises(ValidationError, match="ADS_AUDIENCE_MIN_AGE must not exceed") as age:
+        _settings(ads_audience_min_age=40, ads_audience_max_age=30)
+    with pytest.raises(ValidationError, match="ADS_AUDIENCE_MIN_RADIUS_MILES must not exceed"):
+        _settings(ads_audience_min_radius_miles=20, ads_audience_max_radius_miles=10)
+    # A field check, not a model check: the error does not echo the other settings.
+    assert REQUIRED["database_url"] not in str(age.value)
+    # Equal bounds are allowed (one age, one radius).
+    assert _settings(ads_audience_min_age=30, ads_audience_max_age=30).ads_audience_max_age == 30
+
+
+def test_interest_deny_terms_are_split_lowercased_and_unique() -> None:
+    settings = _settings(ads_interest_deny_terms=" Diabetes, Cancer ,HIV")
+
+    assert settings.ads_interest_deny_terms == ("diabetes", "cancer", "hiv")
+    # A fresh copy of .env.example has `ADS_INTEREST_DENY_TERMS=`.
+    assert _settings(ads_interest_deny_terms="").ads_interest_deny_terms == ()
+    with pytest.raises(ValidationError, match="ADS_INTEREST_DENY_TERMS lists a term twice"):
+        _settings(ads_interest_deny_terms="Cancer,cancer")
+    with pytest.raises(ValidationError, match="ADS_INTEREST_DENY_TERMS has a blank term"):
+        _settings(ads_interest_deny_terms=("cancer", "  "))
+
+
+@pytest.mark.parametrize("term", ["c++", "-cancer", "cancer!", "(hiv)"])
+def test_a_deny_term_that_cannot_match_as_a_whole_word_is_refused_at_start_up(term: str) -> None:
+    with pytest.raises(ValidationError, match="start and end with a letter or digit"):
+        _settings(ads_interest_deny_terms=f"diabetes,{term}")
+
+
+def test_a_deny_term_may_hold_spaces_and_symbols_inside() -> None:
+    settings = _settings(ads_interest_deny_terms="type 2 diabetes,non-hodgkin")
+
+    assert settings.ads_interest_deny_terms == ("type 2 diabetes", "non-hodgkin")
 
 
 def test_the_daily_budget_bounds_must_be_in_order() -> None:

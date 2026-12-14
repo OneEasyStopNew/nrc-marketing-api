@@ -42,6 +42,8 @@ class OcrResult:
     lines: tuple[tuple[OcrWord, ...], ...]
     engine_version: str
     is_simulated: bool = False
+    # Pages the engine billed for this read (DocumentMetadata.Pages; an image is one).
+    pages: int = 1
 
     @property
     def words(self) -> tuple[OcrWord, ...]:
@@ -133,9 +135,15 @@ class _Block(BaseModel):
     Relationships: list[_Relationship] | None = None
 
 
+class _Metadata(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    Pages: int = Field(default=1, ge=1, le=3000)
+
+
 class _Response(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
     Blocks: list[_Block]
+    DocumentMetadata: _Metadata = _Metadata()
 
 
 def parse_textract(response: Mapping[str, Any]) -> OcrResult:
@@ -147,10 +155,11 @@ def parse_textract(response: Mapping[str, Any]) -> OcrResult:
             range). The job fails at once: another try gives the same answer.
     """
     try:
-        blocks = _Response.model_validate(response).Blocks
+        parsed = _Response.model_validate(response)
     except ValidationError:
         # Not chained: pydantic's message echoes the input, which holds the image's text.
         raise ProviderOutputError("The OCR response is not in the expected shape") from None
+    blocks = parsed.Blocks
     by_id = {block.Id: block for block in blocks if block.Id is not None}
     lines: list[tuple[OcrWord, ...]] = []
     for block in blocks:
@@ -166,7 +175,11 @@ def parse_textract(response: Mapping[str, Any]) -> OcrResult:
                     words.append(_word(child))
         if words:
             lines.append(tuple(words))
-    return OcrResult(lines=tuple(lines), engine_version=TEXTRACT_ENGINE_VERSION)
+    return OcrResult(
+        lines=tuple(lines),
+        engine_version=TEXTRACT_ENGINE_VERSION,
+        pages=parsed.DocumentMetadata.Pages,
+    )
 
 
 def _word(block: _Block) -> OcrWord:
@@ -191,25 +204,37 @@ class SimulatedOcr:
         return OcrResult(lines=(words,), engine_version=self.engine_version, is_simulated=True)
 
 
-def engine_version_for(settings: Settings) -> str | None:
-    """The engine version an image job pins for IMAGE_VALIDATION_MODE: a simulator run is never
-    recorded (or reused) as a Textract run."""
-    if settings.image_validation_mode == "live":
+def _engine_version(mode: str) -> str | None:
+    if mode == "live":
         return TEXTRACT_ENGINE_VERSION
-    if settings.image_validation_mode == "simulator":
+    if mode == "simulator":
         return SIMULATED_ENGINE_VERSION
     return None
 
 
-def ocr_from_settings(settings: Settings) -> OcrProvider | None:
-    """The OCR engine for IMAGE_VALIDATION_MODE; None when it is off.
+def engine_version_for(settings: Settings) -> str | None:
+    """The engine version an image job pins for IMAGE_VALIDATION_MODE: a simulator run is never
+    recorded (or reused) as a Textract run."""
+    return _engine_version(settings.image_validation_mode)
+
+
+def video_engine_version_for(settings: Settings) -> str | None:
+    # The same for a video job: its frames are read by the engine VIDEO_VALIDATION_MODE names, even
+    # when IMAGE_VALIDATION_MODE is another mode or off.
+    return _engine_version(settings.video_validation_mode)
+
+
+def ocr_from_settings(settings: Settings, *, mode: str | None = None) -> OcrProvider | None:
+    """The OCR engine for a validation mode (IMAGE_VALIDATION_MODE unless `mode` names the video
+    one); None when it is off.
 
     Raises:
         ProviderConfigError: never falls back to the simulator in live mode.
     """
-    if settings.image_validation_mode == "off":
+    mode = settings.image_validation_mode if mode is None else mode
+    if mode == "off":
         return None
-    if settings.image_validation_mode == "simulator":
+    if mode == "simulator":
         return SimulatedOcr()
     # Imported here so the API process never loads boto3 or the adapter.
     from app.services.providers.textract_ocr import TextractOcr
