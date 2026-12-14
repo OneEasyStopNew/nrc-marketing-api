@@ -387,6 +387,54 @@ async def test_worker_may_update_only_the_state_and_file_of_analytics_exports(
     }
 
 
+SWEEP = "analytics_exports_to_sweep(integer)"
+
+
+async def test_export_sweep_function_is_for_the_worker_role_only(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-45: the sweep's one cross-tenant read. Fixed search_path, no PUBLIC entry, ids out only.
+    row = (
+        await connection.execute(
+            text(
+                "SELECT p.proconfig, p.prosecdef, pg_get_function_result(p.oid) AS result,"
+                " has_function_privilege('marketing_app', p.oid, 'EXECUTE') AS app,"
+                " has_function_privilege('marketing_worker', p.oid, 'EXECUTE') AS worker,"
+                " coalesce(array_to_string(p.proacl, ','), '') AS acl"
+                " FROM pg_proc AS p WHERE p.oid = CAST(:f AS regprocedure)"
+            ),
+            {"f": SWEEP},
+        )
+    ).one()
+
+    assert row.proconfig == ["search_path=pg_catalog, public, pg_temp"]
+    assert row.prosecdef
+    assert row.result == "TABLE(export_id uuid, tenant_id uuid)"
+    assert (row.app, row.worker) == (False, True)
+    assert not any(entry.startswith("=") for entry in row.acl.split(","))
+
+
+@pytest.mark.usefixtures("world")
+async def test_restricted_roles_cannot_do_the_export_sweeps_work_themselves(
+    connection: AsyncConnection,
+) -> None:
+    # The request path (marketing_app) may not run the sweep or change an export after creating
+    # it; the sweep (marketing_worker) may run it but never deletes a row or inserts one.
+    statements = {
+        "sweep": "SELECT * FROM analytics_exports_to_sweep(1)",
+        "update": "UPDATE analytics_exports SET state = state",
+        "insert": "INSERT INTO analytics_exports (id) VALUES (gen_random_uuid())",
+        "delete": "DELETE FROM analytics_exports",
+    }
+    denied: dict[str, dict[str, bool]] = {}
+    for role in ROLES:
+        await as_role(connection, role)
+        denied[role] = {name: await _denied(connection, sql) for name, sql in statements.items()}
+
+    assert denied[APP_ROLE] == {"sweep": True, "update": True, "insert": False, "delete": True}
+    assert denied[WORKER_ROLE] == {"sweep": False, "update": False, "insert": True, "delete": True}
+
+
 async def test_worker_updates_only_the_queue_columns_of_bundles_and_sources(
     connection: AsyncConnection,
 ) -> None:
