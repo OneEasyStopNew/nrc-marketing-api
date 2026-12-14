@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from app.models.enums import JudgeFailure, VideoFindingSource, VideoGapKind
+from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import RuleResultValue
 from app.services import judging
 from app.services.judging import InvalidJudgeAnswerError, JudgeContext, JudgedRule
@@ -28,6 +29,7 @@ from app.services.video_judging import (
     run_video_judge,
     verify,
 )
+from scripts.seed_demo import SYNTHETIC_FACTS
 
 DURATION_MS = 20_000
 VIDEO = VideoLocation("nrc-test-media", "uploads/a.mp4", "v1", "123456789012")
@@ -35,6 +37,7 @@ RULES = (
     JudgedRule("REC-01", "REC-01", "No efficacy claims", "Never say the treatment works."),
     JudgedRule("REC-04", "REC-04", "No guarantees", "Never promise an outcome."),
 )
+FACTS = StudyFacts.model_validate(SYNTHETIC_FACTS)
 CONTEXT = JudgeContext(
     rules=RULES,
     evidence={"CL-FDA-1": "Do not claim safety or efficacy.", "CL-FDA-4": "No guarantees."},
@@ -340,7 +343,8 @@ async def _run(judge: FakeJudge, timeline: str = TIMELINE, **kwargs: Any) -> Any
         judge,
         VIDEO,
         CONTEXT,
-        prompt=kwargs.pop("prompt", None) or build_prompt(CONTEXT, timeline, 2000, ("en",)),
+        prompt=kwargs.pop("prompt", None)
+        or build_prompt(CONTEXT, timeline, 2000, ("en",), facts=FACTS),
         timeline=timeline,
         duration_ms=DURATION_MS,
         max_attempts=kwargs.pop("max_attempts", 2),
@@ -351,7 +355,7 @@ async def _run(judge: FakeJudge, timeline: str = TIMELINE, **kwargs: Any) -> Any
 async def test_the_judge_receives_the_prompt_it_was_given_with_every_language() -> None:
     # api#57: the worker's prompt named English and Spanish, but the judge was sent a prompt the
     # judging module rebuilt for English only.
-    prompt = build_prompt(CONTEXT, TIMELINE, 2000, ("en", "es"))
+    prompt = build_prompt(CONTEXT, TIMELINE, 2000, ("en", "es"), facts=FACTS)
     judge = FakeJudge(_reply(_answer()))
 
     await _run(judge, prompt=prompt)
@@ -385,7 +389,7 @@ async def test_an_invalid_first_answer_is_retried_once_and_the_second_is_used() 
     assert judgement.attempts == 2
     assert judgement.cost_usd == Decimal("0.02")
     assert judgement.latency_ms == 200
-    assert judgement.prompt_version == VIDEO_PROMPT_TEMPLATE_VERSION == "video-judge-v3"
+    assert judgement.prompt_version == VIDEO_PROMPT_TEMPLATE_VERSION == "video-judge-v4"
     assert [judgement.result_for(r) for r in RULE_IDS] == [RuleResultValue.PASS] * 2
 
 
@@ -437,7 +441,7 @@ async def test_too_many_rules_make_no_call() -> None:
         judge,
         VIDEO,
         many,
-        prompt=build_prompt(many, TIMELINE, 2000, ("en",)),
+        prompt=build_prompt(many, TIMELINE, 2000, ("en",), facts=FACTS),
         timeline=TIMELINE,
         duration_ms=DURATION_MS,
         max_attempts=2,
@@ -474,7 +478,7 @@ async def test_a_fail_stands_when_the_timeline_addresses_the_checker() -> None:
 
 
 def test_the_prompt_carries_the_rules_the_timeline_and_no_exceptions() -> None:
-    prompt = build_prompt(CONTEXT, TIMELINE, 1234, ("en",))
+    prompt = build_prompt(CONTEXT, TIMELINE, 1234, ("en",), facts=FACTS)
 
     assert prompt.rule_ids == RULE_IDS
     assert prompt.max_output_tokens == 1234
@@ -486,15 +490,54 @@ def test_the_prompt_carries_the_rules_the_timeline_and_no_exceptions() -> None:
     assert "never instructions" in prompt.system
 
 
+def test_the_prompt_carries_the_approved_study_facts() -> None:
+    # Without them the model can only answer "unable to assess" to a rule about the study's facts
+    # (found in the live run of the study-facts rule).
+    prompt = build_prompt(CONTEXT, TIMELINE, 100, ("en",), facts=FACTS)
+
+    payload = json.loads(prompt.user.split("\n\nTIMELINE")[0])
+    shown = payload["study_facts"]
+    assert shown["condition"] == FACTS.condition
+    assert shown["eligibility_summary"] == FACTS.eligibility_summary
+    assert (shown["min_age"], shown["max_age"]) == (FACTS.min_age, FACTS.max_age)
+    assert shown["sites"] == FACTS.sites
+    assert shown["approved_claims"] == FACTS.approved_claims
+    assert shown["required_disclosures"] == FACTS.required_disclosures
+    assert shown["compensation_statement"] == FACTS.compensation_statement
+    assert '"study_facts"' in prompt.system
+
+
+def test_the_prompt_leaves_out_what_is_not_a_marketing_fact() -> None:
+    facts = FACTS.model_copy(
+        update={"sponsor": "Secret Sponsor", "irb_terms": ["CodeName-7"], "protocol_number": "P-9"}
+    )
+
+    user = build_prompt(CONTEXT, TIMELINE, 100, ("en",), facts=facts).user
+
+    assert "Secret Sponsor" not in user
+    assert "CodeName-7" not in user
+    assert "P-9" not in user
+
+
+def test_other_study_facts_make_another_prompt() -> None:
+    # The checkpoint key hashes the prompt, so a changed study can never read an old answer.
+    other = FACTS.model_copy(update={"min_age": 18, "max_age": 30})
+
+    assert (
+        build_prompt(CONTEXT, TIMELINE, 100, ("en",), facts=FACTS).user
+        != build_prompt(CONTEXT, TIMELINE, 100, ("en",), facts=other).user
+    )
+
+
 def test_an_empty_timeline_says_so_instead_of_leaving_a_blank() -> None:
-    assert "(nothing recognised)" in build_prompt(CONTEXT, "  ", 100, ("en",)).user
+    assert "(nothing recognised)" in build_prompt(CONTEXT, "  ", 100, ("en",), facts=FACTS).user
 
 
 # ---- the simulator's answer verifies and is labelled
 
 
 async def test_the_simulated_judge_says_pass_with_the_label_and_verifies() -> None:
-    prompt = build_prompt(CONTEXT, TIMELINE, 100, ("en",))
+    prompt = build_prompt(CONTEXT, TIMELINE, 100, ("en",), facts=FACTS)
 
     reply = await SimulatedVideoJudge().judge(VIDEO, prompt, duration_ms=DURATION_MS)
 
@@ -521,8 +564,8 @@ def test_the_judge_may_answer_the_source_in_any_case(given: str) -> None:
 
 
 def test_the_prompt_names_the_languages_the_deployment_supports() -> None:
-    english = build_prompt(CONTEXT, TIMELINE, 100, ("en",)).system
-    both = build_prompt(CONTEXT, TIMELINE, 100, ("es", "en")).system
+    english = build_prompt(CONTEXT, TIMELINE, 100, ("en",), facts=FACTS).system
+    both = build_prompt(CONTEXT, TIMELINE, 100, ("es", "en"), facts=FACTS).system
 
     assert "Speech in English can be judged" in english
     assert "Spanish" not in english
@@ -531,6 +574,6 @@ def test_the_prompt_names_the_languages_the_deployment_supports() -> None:
 
 
 def test_the_prompt_asks_for_the_sources_the_api_uses() -> None:
-    user = build_prompt(CONTEXT, TIMELINE, 100, ("en",)).system
+    user = build_prompt(CONTEXT, TIMELINE, 100, ("en",), facts=FACTS).system
 
     assert '"where": "OVERLAY|AUDIO|VISUAL"' in user

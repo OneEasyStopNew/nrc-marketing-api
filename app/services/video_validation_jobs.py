@@ -1008,6 +1008,7 @@ async def _judge_stage(
         timeline,
         settings.video_model_max_output_tokens,
         _speech_languages(settings),
+        facts=ctx.target.facts,
     )
     # What the judge is asked decides the checkpoint, not the video alone: the same bytes under
     # another policy, study or model must never read this answer.

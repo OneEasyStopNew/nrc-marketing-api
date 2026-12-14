@@ -706,7 +706,7 @@ async def test_a_clean_video_passes_and_the_run_records_everything_that_decided_
     # The model that really answered, its prompt, and the engine that read the frames.
     assert (run.judge_model_id, run.judge_prompt_version, run.judge_attempts) == (
         "video-model-a",
-        "video-judge-v3",
+        "video-judge-v4",
         1,
     )
     assert run.ocr_engine_version == "test-ocr"
