@@ -22,6 +22,7 @@ verification (SAMPLING_NOTE).
 
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from math import ceil
 from typing import Final
@@ -80,6 +81,10 @@ DISCLOSURE_BELOW_VALUE: Final = (
 )
 DISCLOSURE_NOT_FOUND: Final = (
     "The required wording was not found in the sampled frames; a person must look."
+)
+DISCLOSURE_RULE_MISSING: Final = (
+    "The run selected no disclosure rule, so the disclosure check could not be recorded on one: "
+    "{reason}"
 )
 DISCLOSURE_UNDETERMINED: Final = (
     "The sampling could not show whether the required wording met the values."
@@ -337,33 +342,57 @@ def apply_disclosure_check(
     evaluation: rules.Evaluation,
     check: DisclosureCheck,
     rule_infos: Mapping[str, rules.RuleInfo],
-    disclosure_rule_id: str,
+    disclosure_rule_ids: AbstractSet[str],
 ) -> rules.Evaluation:
-    """Merge the disclosure check into the disclosure rule's result by rules.with_results: the
-    stricter of the two stands (FAIL over UNABLE_TO_ASSESS over NEEDS_REVIEW over PASS), so a
-    FAIL is never weakened and an unknown is never turned into PASS. A rule the run did not select
-    is left alone. UNABLE_TO_ASSESS comes with a coverage gap, as everywhere else; a new FAIL
-    comes with a finding at the appearance that came closest to the values.
+    """Merge the disclosure check into the result of each disclosure rule the run selected, by
+    rules.with_results: the stricter of the two stands (FAIL over UNABLE_TO_ASSESS over
+    NEEDS_REVIEW over PASS), so a FAIL is never weakened and an unknown is never turned into
+    PASS. A FAIL of the check becomes what the rule's on_violation says (rules.violation_result).
+    UNABLE_TO_ASSESS comes with a coverage gap, as everywhere else; a new FAIL comes with a
+    finding at the appearance that came closest to the values.
+
+    When the run selected none of the rules the check's result is a coverage gap of the run, which
+    then can't pass: a missing rule never hides what the check found.
     """
-    rule = rule_infos.get(disclosure_rule_id)
-    if rule is None:
-        return evaluation
     result, reason = _disclosure_result(check)
     if result is RuleResultValue.PASS or reason is None:
         return evaluation
+    present = sorted(rule_id for rule_id in disclosure_rule_ids if rule_id in rule_infos)
+    if not present:
+        gap = CoverageGap(reason=DISCLOSURE_RULE_MISSING.format(reason=reason))
+        return rules.without_pass(
+            replace(evaluation, coverage_gaps=[*evaluation.coverage_gaps, gap])
+        )
+    for rule_id in present:
+        evaluation = _merge_disclosure(evaluation, check, rule_infos, rule_id, result, reason)
+    return evaluation
+
+
+def _merge_disclosure(
+    evaluation: rules.Evaluation,
+    check: DisclosureCheck,
+    rule_infos: Mapping[str, rules.RuleInfo],
+    rule_id: str,
+    result: RuleResultValue,
+    reason: str,
+) -> rules.Evaluation:
+    rule = rule_infos[rule_id]
+    value = rules.violation_result(rule, result)
+    if value is RuleResultValue.PASS:
+        # The policy only advises on a violation of this rule: nothing to merge.
+        return evaluation
     gaps = (
-        [CoverageGap(rule_id=disclosure_rule_id, reason=reason)]
-        if result is RuleResultValue.UNABLE_TO_ASSESS
+        [CoverageGap(rule_id=rule_id, reason=reason)]
+        if value is RuleResultValue.UNABLE_TO_ASSESS
         else []
     )
-    merged = rules.with_results(
-        evaluation, rule_infos, {disclosure_rule_id: (result, reason)}, gaps
-    )
-    failed_before = any(
-        item.rule_id == disclosure_rule_id and item.result is RuleResultValue.FAIL
+    merged = rules.with_results(evaluation, rule_infos, {rule_id: (value, reason)}, gaps)
+    # A finding of this rule is already there (the judge's, or a text hit): not a second one.
+    found_before = any(
+        item.rule_id == rule_id and item.result is RuleResultValue.FAIL
         for item in evaluation.rule_results
-    )
-    if result is not RuleResultValue.FAIL or failed_before or not check.appearances:
+    ) or any(item.rule_id == rule_id for item in evaluation.findings)
+    if result is not RuleResultValue.FAIL or found_before or not check.appearances:
         return merged
     # With several wordings the longest appearance can be the one that was fine: look among the
     # appearances that fell short first.
@@ -375,7 +404,7 @@ def apply_disclosure_check(
         severity=rule.severity,
         explanation=reason,
         source=rule.source,
-        needs_human_decision=not rule.mandatory,
+        needs_human_decision=not rule.mandatory or value is not RuleResultValue.FAIL,
         video=VideoEvidence(
             start_ms=nearest.first_ms,
             end_ms=nearest.last_ms,

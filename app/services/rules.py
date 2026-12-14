@@ -18,6 +18,7 @@ points: the contract's unit (see TextSpan).
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from itertools import combinations, permutations
 from typing import Final, Protocol
@@ -29,6 +30,7 @@ from app.models.enums import (
     ModelCheckFailure,
     Outcome,
     ValidationInputKind,
+    ViolationOutcome,
 )
 from app.schemas.policies import PolicyBundleRead, PolicyRule
 from app.schemas.tenancy import StudyFacts
@@ -52,12 +54,18 @@ PHRASE_AND_FACT_GAP: Final = CoverageGap(
     reason="Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
 )
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
+VIOLATION_UNASSESSABLE: Final = (
+    "A violation was found, but the policy makes a violation of this rule UNABLE_TO_ASSESS; a "
+    "person must decide."
+)
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
 # checks-v3 (NRC-67): runs carry the IRB flag, so an older stored run is never reused for one.
 # checks-v4 (NRC-53): the phrase rules match on the canonical text, so a stored PASS for wording
 # that hid a phrase behind a zero-width or look-alike character is never reused.
-EVALUATION_VERSION: Final = "checks-v4"
+# checks-v5 (NRC-9): a rule's on_violation decides what its violation becomes, so a stored FAIL
+# of a NEEDS_REVIEW or ADVISORY rule is never reused.
+EVALUATION_VERSION: Final = "checks-v5"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -161,8 +169,14 @@ PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     ),
 )
 PAYMENT_CHECK: Final = PHRASE_CHECKS[5]
-# Also the rule a video's disclosure timing and readability check is merged into.
+# The test graph's disclosure rule; its text check is FACT_CHECKS below.
 DISCLOSURE_RULE_ID: Final = "REC-07"
+# The IPB bundle's (v1.1.0) disclosure rule. It has no text check here: the bundle asks for each
+# required wording verbatim, which is not the research-and-voluntary patterns REC-07 looks for.
+BUNDLE_DISCLOSURE_RULE_ID: Final = "FACT-02"
+# The rules a video's disclosure timing and readability check is merged into (every one the run
+# selected). Missing from the run's rules, the check's result is a coverage gap, never dropped.
+VIDEO_DISCLOSURE_RULE_IDS: Final = frozenset({DISCLOSURE_RULE_ID, BUNDLE_DISCLOSURE_RULE_ID})
 _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bresearch study\b", _FLAGS),
     re.compile(r"\bvoluntary\b", _FLAGS),
@@ -222,6 +236,8 @@ class GraphRule:
     source: SourceReference
     check_type: CheckType
     content: RuleContent | None
+    # What a violation of this rule becomes (the bundle's on_violation); see violation_result.
+    violation_outcome: ViolationOutcome = ViolationOutcome.FAIL
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,20 +376,25 @@ def evaluate_graph_rules(
     rules: Sequence[GraphRule],
     facts: StudyFacts,
     review: ModelReview | None = None,
+    checked_elsewhere: AbstractSet[str] = frozenset(),
 ) -> Evaluation:
     """Check a text against the rules a context manifest selected, from their stored data.
 
     A prohibited phrase or missing exact wording FAILs the rule, whatever the model says. A
     deterministic rule that had something to check otherwise PASSes. A semantic rule takes the
     model's verified answer from `review`; without one it is UNABLE_TO_ASSESS, as is a rule with
-    nothing to check or no stored row.
+    nothing to check or no stored row. A rule in `checked_elsewhere` that has nothing to check here
+    starts as PASS because a later check decides it and can only make it stricter (the video's
+    disclosure check); the caller names only rules that check will really run for.
     """
     hits: dict[str, list[Hit]] = {}
     unassessed: dict[str, str] = {}
     not_applicable: dict[str, str] = {}
     for rule in rules:
         outcome = _check_graph_rule(rule, text, facts, review)
-        if isinstance(outcome, str):
+        if outcome == NOT_CHECKED and rule.rule_id in checked_elsewhere:
+            hits[rule.rule_id] = []
+        elif isinstance(outcome, str):
             unassessed[rule.rule_id] = outcome
         elif isinstance(outcome, _NotApplicable):
             not_applicable[rule.rule_id] = outcome.reason
@@ -692,8 +713,20 @@ def summarise(
         for hit in rule_hits
     ]
     results = {
-        rule_id: RuleResultValue.NOT_APPLICABLE if rule_id in exempt else _result(rule_id, hits)
-        for rule_id in rules
+        rule_id: RuleResultValue.NOT_APPLICABLE
+        if rule_id in exempt
+        else violation_result(rule, _result(rule_id, hits))
+        for rule_id, rule in rules.items()
+    }
+    # A violation the policy calls unassessable says so, next to its findings.
+    reasons = {
+        **{
+            rule_id: VIOLATION_UNASSESSABLE
+            for rule_id in rules
+            if results[rule_id] is RuleResultValue.UNABLE_TO_ASSESS
+            and _result(rule_id, hits) is RuleResultValue.FAIL
+        },
+        **reasons,
     }
     rule_results = [
         RuleResult(
@@ -727,6 +760,27 @@ def summarise(
         findings=findings,
         coverage_gaps=[*gaps, *extra_gaps],
     )
+
+
+def violation_result(rule: RuleInfo, value: RuleResultValue) -> RuleResultValue:
+    """The result a rule's own FAIL becomes under the policy's on_violation; other values stay.
+
+    NEEDS_REVIEW and UNABLE_TO_ASSESS apply to a mandatory rule only: an optional rule's FAIL
+    already needs a person (outcome_of), so a softer setting must not loosen it. ADVISORY applies
+    to any rule: the findings are kept and nothing blocks. A rule without a stored outcome (the
+    legacy bundle's) is FAIL.
+    """
+    if value is not RuleResultValue.FAIL or not isinstance(rule, GraphRule):
+        return value
+    match rule.violation_outcome:
+        case ViolationOutcome.ADVISORY:
+            return RuleResultValue.PASS
+        case ViolationOutcome.NEEDS_REVIEW if rule.mandatory:
+            return RuleResultValue.NEEDS_REVIEW
+        case ViolationOutcome.UNABLE_TO_ASSESS if rule.mandatory:
+            return RuleResultValue.UNABLE_TO_ASSESS
+        case _:
+            return value
 
 
 def outcome_of(results: Iterable[tuple[RuleInfo, RuleResultValue]]) -> Outcome:
@@ -914,5 +968,10 @@ def _finding(rule: RuleInfo, hit: Hit, region: ImageRegion | None) -> Finding:
         image_region=region,
         offending_excerpt=hit.excerpt,
         suggested_correction=hit.correction,
-        needs_human_decision=not rule.mandatory or hit.review,
+        needs_human_decision=(
+            not rule.mandatory
+            or hit.review
+            # A violation the policy leaves to a person, or only advises on.
+            or (isinstance(rule, GraphRule) and rule.violation_outcome is not ViolationOutcome.FAIL)
+        ),
     )

@@ -14,6 +14,7 @@ from app.models.enums import (
     Outcome,
     Severity,
     ValidationInputKind,
+    ViolationOutcome,
 )
 from app.schemas.policies import PolicyBundleRead, PolicyRule
 from app.schemas.tenancy import StudyFacts
@@ -401,6 +402,7 @@ def _graph_rule(
     phrases: tuple[str, ...] = (),
     wording: str | None = None,
     loaded: bool = True,
+    on_violation: ViolationOutcome = ViolationOutcome.FAIL,
 ) -> rules.GraphRule:
     content = rules.RuleContent(
         title="Test rule",
@@ -418,11 +420,117 @@ def _graph_rule(
         source=SourceReference(source_id="synthetic:test", clause=rule_id),
         check_type=check_type,
         content=content if loaded else None,
+        violation_outcome=on_violation,
     )
 
 
 def _result_of(evaluation: rules.Evaluation, rule_id: str = "R-1") -> RuleResultValue:
     return next(r.result for r in evaluation.rule_results if r.rule_id == rule_id)
+
+
+# ---- what a violation becomes (the bundle's on_violation) --------------------------------------
+
+
+def _violating(on_violation: ViolationOutcome, *, mandatory: bool = True) -> rules.Evaluation:
+    rule = _graph_rule(
+        check_type=CheckType.DETERMINISTIC,
+        mandatory=mandatory,
+        phrases=("guaranteed",),
+        on_violation=on_violation,
+    )
+    return rules.evaluate_graph_rules("Results guaranteed.", [rule], FACTS)
+
+
+def test_a_violation_of_a_fail_rule_fails_the_run() -> None:
+    evaluation = _violating(ViolationOutcome.FAIL)
+
+    assert _result_of(evaluation) is RuleResultValue.FAIL
+    assert evaluation.outcome is Outcome.FAIL
+    assert [gate.outcome for gate in evaluation.gates] == [Outcome.FAIL]
+
+
+def test_a_violation_of_a_needs_review_rule_goes_to_a_person_and_never_fails() -> None:
+    evaluation = _violating(ViolationOutcome.NEEDS_REVIEW)
+
+    assert _result_of(evaluation) is RuleResultValue.NEEDS_REVIEW
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    assert [gate.outcome for gate in evaluation.gates] == [Outcome.NEEDS_REVIEW]
+    (finding,) = evaluation.findings
+    assert finding.needs_human_decision is True
+    assert evaluation.coverage_gaps == []
+
+
+def test_a_violation_of_an_unable_to_assess_rule_blocks_the_run_and_keeps_the_finding() -> None:
+    evaluation = _violating(ViolationOutcome.UNABLE_TO_ASSESS)
+
+    assert _result_of(evaluation) is RuleResultValue.UNABLE_TO_ASSESS
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    [gap] = evaluation.coverage_gaps
+    assert (gap.rule_id, gap.reason) == ("R-1", rules.VIOLATION_UNASSESSABLE)
+    assert evaluation.rule_results[0].reason == rules.VIOLATION_UNASSESSABLE
+    (finding,) = evaluation.findings
+    assert finding.needs_human_decision is True
+
+
+def test_a_violation_of_an_advisory_rule_keeps_the_finding_and_blocks_nothing() -> None:
+    evaluation = _violating(ViolationOutcome.ADVISORY, mandatory=False)
+
+    assert _result_of(evaluation) is RuleResultValue.PASS
+    assert evaluation.outcome is Outcome.PASS
+    assert [gate.outcome for gate in evaluation.gates] == [Outcome.PASS]
+    (finding,) = evaluation.findings
+    assert (finding.rule_id, finding.needs_human_decision) == ("R-1", True)
+
+
+@pytest.mark.parametrize(
+    "on_violation", [ViolationOutcome.NEEDS_REVIEW, ViolationOutcome.UNABLE_TO_ASSESS]
+)
+def test_a_softer_setting_never_loosens_an_optional_rule(on_violation: ViolationOutcome) -> None:
+    # An optional rule's FAIL already needs a person; NEEDS_REVIEW or UNABLE_TO_ASSESS on an
+    # optional rule would otherwise leave the run passing.
+    evaluation = _violating(on_violation, mandatory=False)
+
+    assert _result_of(evaluation) is RuleResultValue.FAIL
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+
+
+def test_a_clean_text_passes_whatever_the_violation_setting() -> None:
+    rule = _graph_rule(
+        check_type=CheckType.DETERMINISTIC,
+        phrases=("guaranteed",),
+        on_violation=ViolationOutcome.NEEDS_REVIEW,
+    )
+
+    evaluation = rules.evaluate_graph_rules("Join our study.", [rule], FACTS)
+
+    assert (_result_of(evaluation), evaluation.outcome) == (RuleResultValue.PASS, Outcome.PASS)
+
+
+def test_the_missing_wording_of_a_needs_review_rule_goes_to_a_person() -> None:
+    rule = _graph_rule(
+        check_type=CheckType.DETERMINISTIC,
+        wording="Results not typical",
+        on_violation=ViolationOutcome.NEEDS_REVIEW,
+    )
+
+    evaluation = rules.evaluate_graph_rules("Join our study.", [rule], FACTS)
+
+    assert (_result_of(evaluation), evaluation.outcome) == (
+        RuleResultValue.NEEDS_REVIEW,
+        Outcome.NEEDS_REVIEW,
+    )
+
+
+def test_a_models_fail_of_a_needs_review_rule_goes_to_a_person() -> None:
+    rule = _graph_rule(on_violation=ViolationOutcome.NEEDS_REVIEW)
+    review = _review(_said(RuleResultValue.FAIL))
+
+    evaluation = rules.evaluate_graph_rules("Join our study.", [rule], FACTS, review)
+
+    assert (_result_of(evaluation), evaluation.outcome) == (
+        RuleResultValue.NEEDS_REVIEW,
+        Outcome.NEEDS_REVIEW,
+    )
 
 
 def test_no_selected_rules_needs_review_instead_of_passing() -> None:

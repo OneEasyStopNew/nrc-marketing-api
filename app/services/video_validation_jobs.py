@@ -901,7 +901,17 @@ async def _check(
             return reviewed
         judged, judgement = reviewed.judged, reviewed.judgement
         evaluation = rules.apply_policy_context(
-            rules.evaluate_graph_rules(text, selected, ctx.target.facts, reviewed.review),
+            rules.evaluate_graph_rules(
+                text,
+                selected,
+                ctx.target.facts,
+                reviewed.review,
+                # The disclosure check runs whenever the study requires wording; it settles
+                # these rules and a shortfall makes them stricter (_assemble).
+                checked_elsewhere=rules.VIDEO_DISCLOSURE_RULE_IDS
+                if _required_wordings(ctx)
+                else frozenset(),
+            ),
             infos,
             stored.manifest,
         )
@@ -1069,7 +1079,9 @@ def _assemble(
     evaluation = _placed(evaluation, evidence, frame_ms)
     check = _disclosure_check(ctx, evidence)
     if check is not None:
-        evaluation = apply_disclosure_check(evaluation, check, infos, rules.DISCLOSURE_RULE_ID)
+        evaluation = apply_disclosure_check(
+            evaluation, check, infos, rules.VIDEO_DISCLOSURE_RULE_IDS
+        )
     checkpoint = evidence.ocr.checkpoint
     coverage = build_coverage(
         CoverageInput(
@@ -1133,11 +1145,15 @@ def _placed(
     return replace(evaluation, findings=findings)
 
 
+def _required_wordings(ctx: _JobContext) -> list[str]:
+    return [text for text in ctx.target.facts.required_disclosures if text.strip()]
+
+
 def _disclosure_check(ctx: _JobContext, evidence: _Evidence) -> DisclosureCheck | None:
     # Each of the study's required wordings, shown long enough, big enough and clear enough (they
     # can be on different screens, so they are looked for one by one). None when the study
     # requires no wording.
-    required = [text for text in ctx.target.facts.required_disclosures if text.strip()]
+    required = _required_wordings(ctx)
     if not required:
         return None
     settings = ctx.settings

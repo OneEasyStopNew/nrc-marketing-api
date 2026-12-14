@@ -31,6 +31,7 @@ from app.models.enums import (
     ExecutionState,
     Language,
     PolicyLanguage,
+    ValidationInputKind,
     VideoStage,
 )
 from app.schemas.tenancy import ApprovedWording
@@ -73,13 +74,19 @@ from app.services.video_probe import VideoDecodeTimeoutError, VideoProbeUnavaila
 from app.workers import connector
 from app.workers.common import WorkerConfigError
 from app.workers.connector import JobRunHandler, LeaseLostError, VideoValidationHandler, run_once
-from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
+from scripts.import_policy_bundle import BUNDLE_V1_1_PATH, load_document, to_graph, verify_document
+from scripts.import_policy_graph import (
+    PolicyGraphImport,
+    import_policy_graph,
+    load_synthetic_graph,
+)
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import (
     AuthHeaders,
     SeededTenant,
     Sessions,
     World,
+    owner_session,
     owner_sql,
     seed_uploaded_asset,
 )
@@ -3402,3 +3409,234 @@ def test_no_language_note_when_the_service_heard_no_words() -> None:
 
 def test_no_language_note_when_no_language_was_detected() -> None:
     assert _notes_for(frozenset(), words=HOLA, text="hola") == []
+
+
+# ---- the real IPB bundle (v1.1.0) -------------------------------------------------------------
+# The importer does not map "video" yet (NRC-4); until it does, the rules a video run should
+# select get the kind here, on the nodes of the imported graph. Nothing else is changed.
+BUNDLE_VIDEO_RULES = ("FACT-02", "IMG-01", "FED-07", "FED-08", "FED-09")
+
+
+def _bundle_graph(video_rules: tuple[str, ...] = BUNDLE_VIDEO_RULES) -> PolicyGraphImport:
+    graph = to_graph(verify_document(load_document(BUNDLE_V1_1_PATH)))
+    # Activation approves what the importer proposes; the fixture's bundle is already active.
+    nodes = [
+        node.model_copy(
+            update={
+                "approved": True,
+                "input_kinds": [*node.input_kinds, ValidationInputKind.VIDEO]
+                if node.node_key in video_rules
+                else node.input_kinds,
+            }
+        )
+        for node in graph.nodes
+    ]
+    edges = [edge.model_copy(update={"approved": True}) for edge in graph.edges]
+    return graph.model_copy(update={"nodes": nodes, "edges": edges})
+
+
+@pytest.fixture
+async def bundle_world(
+    connection: AsyncConnection, world: World, bundle_video_rules: tuple[str, ...]
+) -> World:
+    # Tenant A's active bundle with the real graph instead of the JSONB demo rules.
+    tenant = world.a.tenant_id
+    await owner_sql(
+        connection,
+        tenant,
+        "UPDATE policy_bundles SET rules = CAST('[]' AS jsonb) WHERE id = :id",
+        {"id": world.a.policy_bundle_id},
+    )
+    assert world.a.policy_bundle_id is not None
+    async with owner_session(connection, tenant) as db:
+        await import_policy_graph(
+            db, tenant, world.a.policy_bundle_id, _bundle_graph(bundle_video_rules)
+        )
+    return world
+
+
+real_bundle = pytest.mark.parametrize("seed_graph", [False])
+
+
+# Rules of the bundle no check of this job decides yet (CTX-01 and FACT-03 have no automated
+# check, FED-11 needs the study's contact record): they hold every run of the real bundle at
+# NEEDS_REVIEW, whatever the video shows.
+UNDECIDED_BY_THE_JOB = {"CTX-01", "FACT-03", "FED-11"}
+FINDING = {"findings": [{"start_ms": 2000, "end_ms": 3000, "where": "visual"}]}
+
+
+async def _bundle_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    **settings: Any,
+) -> dict[str, Any]:
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig, **settings)
+    done = await _read(client, auth, world, queued.run_id)
+    assert done["state"] == "SUCCEEDED", done
+    return done
+
+
+def _gap_rules(done: dict[str, Any]) -> set[str]:
+    return {gap["rule_id"] for gap in done["coverage_gaps"] if gap["rule_id"]}
+
+
+@real_bundle
+async def test_a_clean_video_settles_the_bundles_disclosure_rule_and_nothing_else_decides_it(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    results = _results(done)
+    assert results["FACT-02"] == "PASS"
+    assert {rule for rule, value in results.items() if value == "UNABLE_TO_ASSESS"} == (
+        UNDECIDED_BY_THE_JOB
+    )
+    assert _gap_rules(done) == UNDECIDED_BY_THE_JOB
+    assert done["outcome"] == "NEEDS_REVIEW"
+    assert done["video_coverage"]["disclosure"]["overall"] == "MET"
+    assert done["findings"] == []
+
+
+@real_bundle
+async def test_a_disclosure_shown_too_briefly_fails_the_bundles_disclosure_rule(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = _briefly((1000, 1500, 2000))
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_rule_value_source="approved",
+    )
+
+    assert (done["outcome"], _results(done)["FACT-02"]) == ("FAIL", "FAIL")
+    finding = _finding(done, "FACT-02")
+    assert (finding["video"]["start_ms"], finding["video"]["source"]) == (1000, "OVERLAY")
+    assert finding["needs_human_decision"] is False
+
+
+@real_bundle
+async def test_a_disclosure_shortfall_against_demo_values_goes_to_a_person(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = _briefly((1000, 1500, 2000))
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_rule_value_source="demo",
+    )
+
+    assert (done["outcome"], _results(done)["FACT-02"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+
+
+@real_bundle
+@pytest.mark.parametrize("rule_id", ["IMG-01", "FED-08"])
+async def test_a_judged_violation_of_a_needs_review_rule_goes_to_a_person_and_does_not_fail(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    rule_id: str,
+) -> None:
+    rig.judge.fail = {rule_id: FINDING}
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)[rule_id] == "NEEDS_REVIEW"
+    assert done["outcome"] == "NEEDS_REVIEW"
+    assert _gates(done)["media" if rule_id == "IMG-01" else "policy"] == "NEEDS_REVIEW"
+    finding = _finding(done, rule_id)
+    assert finding["needs_human_decision"] is True
+    assert (finding["video"]["start_ms"], finding["video"]["end_ms"]) == (2000, 3000)
+
+
+@real_bundle
+async def test_a_judged_violation_of_an_advisory_rule_is_kept_and_blocks_nothing(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.judge.fail = {"FED-09": FINDING}
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)["FED-09"] == "PASS"
+    assert _finding(done, "FED-09")["needs_human_decision"] is True
+    # Only what holds a clean run holds this one too.
+    assert _gap_rules(done) == UNDECIDED_BY_THE_JOB
+    assert done["outcome"] == "NEEDS_REVIEW"
+
+
+@pytest.fixture
+def bundle_video_rules() -> tuple[str, ...]:
+    return BUNDLE_VIDEO_RULES
+
+
+@real_bundle
+@pytest.mark.parametrize("bundle_video_rules", [("IMG-01", "FED-08")])
+async def test_a_bundle_without_a_video_disclosure_rule_shows_the_shortfall_as_a_gap(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = _briefly((1000, 1500, 2000))
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_rule_value_source="approved",
+    )
+
+    assert "FACT-02" not in _results(done)
+    assert any(
+        gap["rule_id"] is None and "selected no disclosure rule" in gap["reason"]
+        for gap in done["coverage_gaps"]
+    ), done["coverage_gaps"]
+    assert done["outcome"] != "PASS"

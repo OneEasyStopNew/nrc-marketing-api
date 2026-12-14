@@ -14,6 +14,7 @@ from app.models.enums import (
     VideoCoverageReason,
     VideoFindingSource,
     VideoGapKind,
+    ViolationOutcome,
 )
 from app.schemas.validations import RuleResultValue, SourceReference, VideoCoverage
 from app.services import rules
@@ -46,6 +47,8 @@ from app.services.video_judging import (
 from app.services.video_timeline import FrameText, TextLine, build_timeline
 
 DISCLOSURE = "REC-07"
+BUNDLE_DISCLOSURE = "FACT-02"
+DISCLOSURE_IDS = rules.VIDEO_DISCLOSURE_RULE_IDS
 OTHER = "REC-01"
 OPTIONAL = "REC-09"
 INTERVAL = 1000
@@ -54,7 +57,12 @@ REQUIRED_TEXT = "Results not typical"
 SUPPORTED = frozenset({"en"})
 
 
-def graph_rule(rule_id: str, *, mandatory: bool = True) -> rules.GraphRule:
+def graph_rule(
+    rule_id: str,
+    *,
+    mandatory: bool = True,
+    violation_outcome: ViolationOutcome = ViolationOutcome.FAIL,
+) -> rules.GraphRule:
     return rules.GraphRule(
         rule_id=rule_id,
         rule_version=1,
@@ -65,6 +73,7 @@ def graph_rule(rule_id: str, *, mandatory: bool = True) -> rules.GraphRule:
         source=SourceReference(source_id="synthetic", clause="1"),
         check_type=CheckType.DETERMINISTIC,
         content=None,
+        violation_outcome=violation_outcome,
     )
 
 
@@ -482,7 +491,7 @@ def test_a_disclosure_shortfall_against_demo_values_is_needs_review_not_fail() -
     infos = rule_map(DISCLOSURE)
     check = disclosure_check([0, 500, 1000], source=ValueSource.DEMO)
 
-    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE)
+    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE_IDS)
 
     assert results(applied) == {DISCLOSURE: RuleResultValue.NEEDS_REVIEW}
     assert applied.outcome is Outcome.NEEDS_REVIEW
@@ -494,7 +503,7 @@ def test_a_disclosure_shortfall_against_approved_values_is_a_fail_with_a_finding
     infos = rule_map(DISCLOSURE)
     check = disclosure_check([0, 500, 1000], source=ValueSource.APPROVED)
 
-    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE)
+    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE_IDS)
 
     assert results(applied) == {DISCLOSURE: RuleResultValue.FAIL}
     assert applied.outcome is Outcome.FAIL
@@ -527,7 +536,7 @@ def test_the_fail_finding_of_two_wordings_points_at_the_one_that_fell_short() ->
     )
     infos = rule_map(DISCLOSURE)
 
-    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE)
+    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE_IDS)
 
     assert results(applied) == {DISCLOSURE: RuleResultValue.FAIL}
     [finding] = applied.findings
@@ -540,14 +549,14 @@ def test_a_met_disclosure_leaves_the_evaluation_alone() -> None:
     evaluation = passing(infos)
     check = disclosure_check(list(range(0, 3501, 500)))
 
-    assert apply_disclosure_check(evaluation, check, infos, DISCLOSURE) is evaluation
+    assert apply_disclosure_check(evaluation, check, infos, DISCLOSURE_IDS) is evaluation
 
 
 def test_text_not_seen_in_a_fully_sampled_clip_is_needs_review_and_never_pass() -> None:
     infos = rule_map(DISCLOSURE)
     check = disclosure_check([], complete=True)
 
-    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE)
+    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE_IDS)
 
     assert results(applied) == {DISCLOSURE: RuleResultValue.NEEDS_REVIEW}
 
@@ -557,7 +566,7 @@ def test_an_undetermined_disclosure_is_unable_to_assess_with_a_gap() -> None:
     # One-second sampling cannot tell: seen twice, 1 s apart, against a 3 s minimum.
     check = disclosure_check([0, 1000], interval=1000)
 
-    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE)
+    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE_IDS)
 
     assert results(applied) == {DISCLOSURE: RuleResultValue.UNABLE_TO_ASSESS}
     assert [gap.rule_id for gap in applied.coverage_gaps] == [DISCLOSURE]
@@ -616,20 +625,92 @@ def test_the_disclosure_outcome_merges_by_precedence(
         )
     check = disclosure_check(check_times, source=source)
 
-    applied = apply_disclosure_check(evaluation, check, infos, DISCLOSURE)
+    applied = apply_disclosure_check(evaluation, check, infos, DISCLOSURE_IDS)
 
     assert results(applied) == {DISCLOSURE: expected}
 
 
-def test_a_disclosure_rule_the_run_did_not_select_is_left_alone() -> None:
+def test_a_run_without_a_disclosure_rule_shows_the_check_result_as_a_gap_and_cannot_pass() -> None:
+    # Was silently skipped: the shortfall was found and recorded nowhere.
     infos = rule_map(OTHER)
     evaluation = passing(infos)
 
     applied = apply_disclosure_check(
-        evaluation, disclosure_check([0, 500, 1000]), infos, DISCLOSURE
+        evaluation, disclosure_check([0, 500, 1000]), infos, DISCLOSURE_IDS
     )
 
-    assert applied is evaluation
+    assert results(applied) == {OTHER: RuleResultValue.PASS}
+    assert applied.outcome is Outcome.NEEDS_REVIEW
+    [gap] = applied.coverage_gaps
+    assert gap.rule_id is None
+    assert gap.reason.startswith("The run selected no disclosure rule")
+    assert "shorter time" in gap.reason
+
+
+def test_a_met_disclosure_needs_no_rule() -> None:
+    infos = rule_map(OTHER)
+    evaluation = passing(infos)
+    check = disclosure_check(list(range(0, 3501, 500)))
+
+    assert apply_disclosure_check(evaluation, check, infos, DISCLOSURE_IDS) is evaluation
+
+
+def test_the_bundles_disclosure_rule_takes_the_check_like_the_test_graphs() -> None:
+    infos = rule_map(BUNDLE_DISCLOSURE)
+
+    applied = apply_disclosure_check(
+        passing(infos),
+        disclosure_check([0, 500, 1000], source=ValueSource.APPROVED),
+        infos,
+        DISCLOSURE_IDS,
+    )
+
+    assert results(applied) == {BUNDLE_DISCLOSURE: RuleResultValue.FAIL}
+    assert applied.outcome is Outcome.FAIL
+    [finding] = applied.findings
+    assert finding.rule_id == BUNDLE_DISCLOSURE
+
+
+def test_every_disclosure_rule_the_run_selected_takes_the_check() -> None:
+    infos = rule_map(DISCLOSURE, BUNDLE_DISCLOSURE, OTHER)
+
+    applied = apply_disclosure_check(
+        passing(infos),
+        disclosure_check([0, 500, 1000], source=ValueSource.DEMO),
+        infos,
+        DISCLOSURE_IDS,
+    )
+
+    assert results(applied) == {
+        DISCLOSURE: RuleResultValue.NEEDS_REVIEW,
+        BUNDLE_DISCLOSURE: RuleResultValue.NEEDS_REVIEW,
+        OTHER: RuleResultValue.PASS,
+    }
+
+
+@pytest.mark.parametrize(
+    ("on_violation", "expected", "run"),
+    [
+        (ViolationOutcome.FAIL, RuleResultValue.FAIL, Outcome.FAIL),
+        (ViolationOutcome.NEEDS_REVIEW, RuleResultValue.NEEDS_REVIEW, Outcome.NEEDS_REVIEW),
+        (ViolationOutcome.UNABLE_TO_ASSESS, RuleResultValue.UNABLE_TO_ASSESS, Outcome.NEEDS_REVIEW),
+        (ViolationOutcome.ADVISORY, RuleResultValue.PASS, Outcome.PASS),
+    ],
+)
+def test_the_checks_fail_becomes_what_the_rules_on_violation_says(
+    on_violation: ViolationOutcome, expected: RuleResultValue, run: Outcome
+) -> None:
+    infos = {DISCLOSURE: graph_rule(DISCLOSURE, violation_outcome=on_violation)}
+
+    applied = apply_disclosure_check(
+        passing(infos),
+        disclosure_check([0, 500, 1000], source=ValueSource.APPROVED),
+        infos,
+        DISCLOSURE_IDS,
+    )
+
+    assert results(applied) == {DISCLOSURE: expected}
+    assert applied.outcome is run
 
 
 def test_a_fail_by_the_check_does_not_duplicate_a_fail_the_judge_gave() -> None:
@@ -637,7 +718,10 @@ def test_a_fail_by_the_check_does_not_duplicate_a_fail_the_judge_gave() -> None:
     evaluation = rules.summarise(infos, {DISCLOSURE: [rules.Hit("Judge.")]}, extra_gaps=[])
 
     applied = apply_disclosure_check(
-        evaluation, disclosure_check([0, 500, 1000], source=ValueSource.APPROVED), infos, DISCLOSURE
+        evaluation,
+        disclosure_check([0, 500, 1000], source=ValueSource.APPROVED),
+        infos,
+        DISCLOSURE_IDS,
     )
 
     assert len(applied.findings) == 1
