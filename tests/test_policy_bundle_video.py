@@ -115,8 +115,8 @@ def test_ctrl_01_is_gone_from_v1_2_and_nothing_but_history_names_it() -> None:
     assert REMOVED_RULE in {r["rule_id"] for r in V1_1["rules"]}
     assert REMOVED_RULE not in {r["rule_id"] for r in V1_2["rules"]}
     graph = to_graph(verify_document(V1_2))
-    assert REMOVED_RULE not in {n.node_key for n in graph.nodes}
-    assert REMOVED_RULE not in {n.node_key.split("-I")[0] for n in graph.nodes}
+    # No node of it is left: not the rule, its interpretation (-I1) or a quotation clause (-Q1).
+    assert [n.node_key for n in graph.nodes if n.node_key.startswith(REMOVED_RULE)] == []
     assert REMOVED_RULE not in {r.rule_id for r in graph.rules}
     # What is left in the text is the record of the earlier decision (D-08), D-20 and the change.
     scrubbed = copy.deepcopy(V1_2)
