@@ -67,6 +67,7 @@ from tests.approval_flow import (
     validate,
 )
 from tests.conftest import (
+    ALL_ROLES,
     APP_ROLE,
     AuthHeaders,
     World,
@@ -76,6 +77,7 @@ from tests.conftest import (
     as_tenant_owner,
     bind_test_tenant,
     owner_session,
+    set_one_person_mode,
     worker_sessions,
 )
 from tests.social_world import FAKE_TOKEN
@@ -86,6 +88,8 @@ EXTRA_MEMBERS = {
     "reviewer2-a": ["reviewer"],
     "admin-a": ["admin"],
     "policy-admin-a": ["policy_admin"],
+    # Every role: acts alone once one-person mode is on (NRC-65).
+    "solo-a": ALL_ROLES,
 }
 
 
@@ -149,10 +153,13 @@ async def _prepare(
     image: bool = True,
     image_results: dict[str, RuleResultValue] | None = None,
     image_outcome: Outcome | None = None,
+    post_format: str = "feed_image",
 ) -> dict[str, Any]:
     # A creative whose brief, caption and image are validated (unless told otherwise).
     extra = {} if prompt is None else {"prompt": prompt}
-    creative = await create_creative(client, auth, world.a, sub=sub, **extra)
+    creative = await create_creative(
+        client, auth, world.a, sub=sub, post_format=post_format, **extra
+    )
     worker = worker_sessions(connection)
     await validate(client, auth, world.a.tenant_id, creative["id"], 1, "brief", worker, sub=sub)
     if caption_run:
@@ -256,6 +263,8 @@ async def test_reviewer_approves_the_validated_version_and_the_history_shows_it(
         "approver_roles": ["reviewer"],
         "separation_required": True,
         "validity_days": 30,
+        "one_person_mode": False,
+        "self_approved": False,
     }
     expires_at = datetime.fromisoformat(approval["expires_at"])
     assert timedelta(days=29) < expires_at - datetime.now(UTC) <= timedelta(days=30)
@@ -460,6 +469,73 @@ async def test_separation_switched_off_lets_an_author_approve(
     assert response.json()["permission_policy"]["separation_required"] is False
 
 
+# ---- One-person mode (NRC-65).
+
+
+async def test_one_person_mode_lets_a_login_with_every_role_approve_its_own_post(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    await set_one_person_mode(connection, world.a.tenant_id)
+    creative = await _prepare(client, auth, connection, world, sub="solo-a")
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"], sub="solo-a")
+
+    response = await decide(client, auth, world.a.tenant_id, view, sub="solo-a")
+
+    assert response.status_code == 201, response.text
+    approval = response.json()
+    assert approval["approver_sub"] == "solo-a"
+    assert view["manifest"]["creative"]["authors"] == ["solo-a"]
+    assert approval["permission_policy"] == {
+        "policy": "approval-permissions-v1",
+        "capability": "approval:decide",
+        "approver_roles": sorted(ALL_ROLES),
+        "separation_required": False,
+        "validity_days": 30,
+        "one_person_mode": True,
+        "self_approved": True,
+    }
+
+
+async def test_one_person_mode_still_stops_a_login_without_every_role(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    await set_one_person_mode(connection, world.a.tenant_id)
+    creative = await _prepare(client, auth, connection, world, sub="author-reviewer-a")
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+
+    response = await decide(client, auth, world.a.tenant_id, view, sub="author-reviewer-a")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "SELF_APPROVAL_NOT_ALLOWED"
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def test_without_one_person_mode_every_role_still_cannot_self_approve(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world, sub="solo-a")
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+
+    response = await decide(client, auth, world.a.tenant_id, view, sub="solo-a")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "SELF_APPROVAL_NOT_ALLOWED"
+
+
+async def test_one_person_mode_records_a_second_persons_approval_as_not_self_approved(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    await set_one_person_mode(connection, world.a.tenant_id)
+    creative = await _prepare(client, auth, connection, world)
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+
+    response = await decide(client, auth, world.a.tenant_id, view, sub="solo-a")
+
+    assert response.status_code == 201, response.text
+    policy = response.json()["permission_policy"]
+    assert (policy["one_person_mode"], policy["self_approved"]) == (True, False)
+
+
 # ---- Gates.
 
 
@@ -612,20 +688,34 @@ async def test_needs_review_without_a_rule_to_resolve_stays_blocked(
     assert _codes(view) == ["VALIDATION_UNRESOLVED"]
 
 
+# A Story image is published as an image, so it is gated like a feed image (NRC-32).
+IMAGE_FORMATS = pytest.mark.parametrize("post_format", ["feed_image", "story_image"])
+
+
+@IMAGE_FORMATS
 async def test_without_an_image_the_version_cannot_be_approved(
-    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    post_format: str,
 ) -> None:
-    creative = await _prepare(client, auth, connection, world, image=False)
+    creative = await _prepare(client, auth, connection, world, image=False, post_format=post_format)
 
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     assert _codes(view) == ["IMAGE_MISSING"]
 
 
+@IMAGE_FORMATS
 async def test_an_image_without_a_stored_validation_cannot_be_approved(
-    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    post_format: str,
 ) -> None:
-    creative = await _prepare(client, auth, connection, world, image=False)
+    creative = await _prepare(client, auth, connection, world, image=False, post_format=post_format)
     async with _app_db(connection, world.a.tenant_id) as db:
         await add_image(db, world.a, creative["id"], 1)
 
@@ -633,6 +723,45 @@ async def test_an_image_without_a_stored_validation_cannot_be_approved(
     response = await decide(client, auth, world.a.tenant_id, view)
 
     assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert view["approvable"] is False
+    assert response.status_code == 409
+
+
+@IMAGE_FORMATS
+async def test_an_image_with_a_passing_validation_is_approved(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    post_format: str,
+) -> None:
+    creative = await _prepare(client, auth, connection, world, post_format=post_format)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == []
+    assert view["manifest"]["placement"]["post_format"] == post_format
+    assert "image" in {run["input_kind"] for run in view["manifest"]["validation_runs"]}
+    assert response.status_code == 201, response.text
+
+
+async def test_a_failed_story_image_blocks_approval(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(
+        client,
+        auth,
+        connection,
+        world,
+        image_results={"REC-09": RuleResultValue.FAIL},
+        post_format="story_image",
+    )
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == ["VALIDATION_FAILED"]
     assert response.status_code == 409
 
 

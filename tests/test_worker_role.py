@@ -193,6 +193,10 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 ) -> None:
     expected = {
         "creative_versions": {"SELECT"},
+        # The dispatch guard reads a carousel's ordered images (NRC-32).
+        "creative_media_items": {"SELECT"},
+        # The image check of a validation-only version reads its client version (NRC-40).
+        "client_creative_versions": {"SELECT"},
         "jobs": {"SELECT", "UPDATE"},
         "credit_reservations": {"SELECT", "UPDATE"},
         "outbox_events": {"SELECT", "INSERT", "UPDATE"},
@@ -245,6 +249,11 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.
         "approvals": {"SELECT"},
         "approval_invalidations": {"SELECT", "INSERT"},
+        # NRC-40: the guard re-reads a client post, its media and its report before each send;
+        # its lock on client_creatives is a column grant on updated_at, not listed here.
+        "client_creatives": {"SELECT"},
+        "client_creative_media": {"SELECT"},
+        "validation_reports": {"SELECT"},
         # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
         # changes those rows through this role.
         "storage_cleanup_audit": {"INSERT"},
@@ -269,6 +278,19 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "ad_runs": {"SELECT", "UPDATE"},
         "ad_run_events": {"INSERT"},
         "tenant_ad_controls": {"SELECT"},
+        # NRC-45: builds and expires analytics exports; UPDATE is a column grant (state and the
+        # stored file), checked below.
+        "analytics_exports": {"SELECT"},
+        # The usage reconciliation (NRC-42, NRC-43) records its runs and the provider's usage
+        # hours (last_seen_at is a column grant, next tests), computes each tenant's balance from
+        # the recorded figures, opens and clears alerts (cleared_at, a column grant) and reads the
+        # tenant allocation when a job reserves.
+        "usage_reconciliation_runs": {"SELECT", "INSERT", "UPDATE"},
+        "provider_usage_buckets": {"SELECT", "INSERT"},
+        "provider_balance_entries": {"SELECT"},
+        "usage_balance_records": {"SELECT", "INSERT"},
+        "billing_alerts": {"SELECT", "INSERT"},
+        "tenant_allocations": {"SELECT"},
         # Post insights (NRC-45): the collector upserts each post's collection row and its
         # metric snapshots; nothing deletes them.
         "post_insight_collections": {"SELECT", "INSERT", "UPDATE"},
@@ -296,7 +318,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
     connection: AsyncConnection,
 ) -> None:
-    # NRC-36: publish_target() stores a refreshed token and the state LinkedIn reports.
+    # NRC-36: publish_target() stores a refreshed token and the state LinkedIn reports. Threads'
+    # token refresh in the publish flow also bumps capability_version (NRC-34).
     rows = await connection.execute(
         text(
             "SELECT table_name, column_name FROM information_schema.column_privileges"
@@ -313,7 +336,28 @@ async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
         "missing_permissions",
         "last_checked_at",
         "updated_at",
+        "capability_version",
     }
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [("provider_usage_buckets", "last_seen_at"), ("billing_alerts", "cleared_at")],
+)
+async def test_worker_may_update_one_usage_column(
+    connection: AsyncConnection, table: str, column: str
+) -> None:
+    # NRC-42/43: a usage hour's figures and an alert's opening are never rewritten.
+    rows = await connection.execute(
+        text(
+            "SELECT column_name FROM information_schema.column_privileges"
+            " WHERE grantee = 'marketing_worker' AND privilege_type = 'UPDATE'"
+            " AND table_name = :table"
+        ),
+        {"table": table},
+    )
+
+    assert {row.column_name for row in rows} == {column}
 
 
 async def test_worker_cannot_update_other_channel_account_columns(
@@ -345,6 +389,84 @@ async def test_worker_may_lock_creatives_but_update_only_their_timestamp(
     ).all()
 
     assert [(row.table_name, row.column_name) for row in rows] == [("creatives", "updated_at")]
+
+
+async def test_worker_may_update_only_the_state_and_file_of_analytics_exports(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-45: never the filters, the study scope, spend visibility or the requester.
+    rows = await connection.scalars(
+        text(
+            "SELECT a.attname FROM pg_attribute AS a"
+            " WHERE a.attrelid = CAST('analytics_exports' AS regclass)"
+            " AND a.attnum > 0 AND NOT a.attisdropped"
+            " AND has_column_privilege('marketing_worker', a.attrelid, a.attnum, 'UPDATE')"
+        )
+    )
+
+    assert set(rows.all()) == {
+        "state",
+        "attempts",
+        "failure_code",
+        "bucket",
+        "s3_key",
+        "s3_version_id",
+        "size_bytes",
+        "checksum_sha256",
+        "updated_at",
+        "started_at",
+        "completed_at",
+        "expires_at",
+        "bytes_deleted_at",
+    }
+
+
+SWEEP = "analytics_exports_to_sweep(integer)"
+
+
+async def test_export_sweep_function_is_for_the_worker_role_only(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-45: the sweep's one cross-tenant read. Fixed search_path, no PUBLIC entry, ids out only.
+    row = (
+        await connection.execute(
+            text(
+                "SELECT p.proconfig, p.prosecdef, pg_get_function_result(p.oid) AS result,"
+                " has_function_privilege('marketing_app', p.oid, 'EXECUTE') AS app,"
+                " has_function_privilege('marketing_worker', p.oid, 'EXECUTE') AS worker,"
+                " coalesce(array_to_string(p.proacl, ','), '') AS acl"
+                " FROM pg_proc AS p WHERE p.oid = CAST(:f AS regprocedure)"
+            ),
+            {"f": SWEEP},
+        )
+    ).one()
+
+    assert row.proconfig == ["search_path=pg_catalog, public, pg_temp"]
+    assert row.prosecdef
+    assert row.result == "TABLE(export_id uuid, tenant_id uuid)"
+    assert (row.app, row.worker) == (False, True)
+    assert not any(entry.startswith("=") for entry in row.acl.split(","))
+
+
+@pytest.mark.usefixtures("world")
+async def test_restricted_roles_cannot_do_the_export_sweeps_work_themselves(
+    connection: AsyncConnection,
+) -> None:
+    # The request path (marketing_app) may not run the sweep or change an export after creating
+    # it; the sweep (marketing_worker) may run it but never deletes a row or inserts one.
+    statements = {
+        "sweep": "SELECT * FROM analytics_exports_to_sweep(1)",
+        "update": "UPDATE analytics_exports SET state = state",
+        "insert": "INSERT INTO analytics_exports (id) VALUES (gen_random_uuid())",
+        "delete": "DELETE FROM analytics_exports",
+    }
+    denied: dict[str, dict[str, bool]] = {}
+    for role in ROLES:
+        await as_role(connection, role)
+        denied[role] = {name: await _denied(connection, sql) for name, sql in statements.items()}
+
+    assert denied[APP_ROLE] == {"sweep": True, "update": True, "insert": False, "delete": True}
+    assert denied[WORKER_ROLE] == {"sweep": False, "update": False, "insert": True, "delete": True}
 
 
 async def test_worker_updates_only_the_queue_columns_of_bundles_and_sources(

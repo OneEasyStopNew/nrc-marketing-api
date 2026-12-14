@@ -772,12 +772,16 @@ async def test_story_format_is_offered_and_accepted(
     assert story == {
         "channel": "facebook",
         "post_format": "story_image",
+        "has_image": True,
         "aspect_ratio": "9:16",
         "width_px": 1080,
         "height_px": 1920,
         "link_fields": ["call_to_action", "destination_url"],
         "refused_fields": [],
         "mime_type": "image/png",
+        "media_kind": "image",
+        "min_duration_seconds": None,
+        "max_duration_seconds": None,
     }
     assert created.status_code == 201
     assert created.json()["post_format"] == "story_image"

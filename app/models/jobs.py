@@ -25,7 +25,13 @@ from sqlalchemy.orm import Mapped, Mapper, mapped_column
 
 from app.core.trace_context import with_trace_context
 from app.db.base import Base
-from app.models.enums import ExecutionState, JobStage, enum_column
+from app.models.enums import (
+    ActualCostSource,
+    EstimateBasis,
+    ExecutionState,
+    JobStage,
+    enum_column,
+)
 
 # jobs.failure_message column size; writers truncate to it.
 FAILURE_MESSAGE_MAX_CHARS = 500
@@ -33,9 +39,33 @@ FAILURE_MESSAGE_MAX_CHARS = 500
 OPERATOR_MAX_CHARS = 128
 OPERATOR_SUB_MAX_CHARS = 128
 REASON_MAX_CHARS = 500
-# Outbox events that announce a change to a domain object and so belong to no job. A prefix up to
-# the first dot: "policy_bundle" alone or "policy_bundleX.y" is not one.
-JOB_ID_UNLESS_DOMAIN_EVENT = "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft)\\.'"
+# Outbox events that belong to no job: domain changes, and analytics exports (NRC-45), whose
+# export row is their own record. A prefix up to the first dot: "study" alone is not one.
+JOB_ID_UNLESS_DOMAIN_EVENT = (
+    "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft|analytics_export)\\.'"
+)
+
+
+# The rows a validation-only creative (NRC-40) may own: its image checks (NRC-8) and its caption
+# checks (NRC-7). SQL for the one_creative CHECKs; migration f3c7a1d9e5b2 writes the same text.
+CLIENT_JOB_KINDS = "kind IN ('image_validation', 'text_validation', 'publication')"
+CLIENT_RUN_KINDS = "input_kind IN ('image', 'text')"
+
+
+def one_creative_check(client_only: str | None = None) -> str:
+    # A generated creative version, or a validation-only one (NRC-40), never both and never
+    # neither. jobs and validation_runs allow the validation-only owner only for client_only rows.
+    client = (
+        "creative_id IS NULL AND creative_version IS NULL"
+        " AND client_creative_id IS NOT NULL AND client_creative_version IS NOT NULL"
+    )
+    if client_only is not None:
+        client = f"{client} AND {client_only}"
+    return (
+        "(creative_id IS NOT NULL AND creative_version IS NOT NULL"
+        " AND client_creative_id IS NULL AND client_creative_version IS NULL)"
+        f" OR ({client})"
+    )
 
 
 class ReservationState(StrEnum):
@@ -101,6 +131,23 @@ class Job(Base):
             use_alter=True,
             name="fk_jobs_asset_id_assets",
         ),
+        # An image or caption validation job of a validation-only creative (NRC-40) has a client
+        # creative version instead; exactly one of the two is set.
+        ForeignKeyConstraint(
+            ["tenant_id", "client_creative_id"],
+            ["client_creatives.tenant_id", "client_creatives.id"],
+        ),
+        ForeignKeyConstraint(
+            ["client_creative_id", "client_creative_version"],
+            ["client_creative_versions.creative_id", "client_creative_versions.version"],
+        ),
+        CheckConstraint(one_creative_check(CLIENT_JOB_KINDS), name="one_creative"),
+        Index(
+            "ix_jobs_tenant_id_client_creative",
+            "tenant_id",
+            "client_creative_id",
+            "client_creative_version",
+        ),
         CheckConstraint(
             "duration_seconds IS NULL OR duration_seconds > 0", name="duration_seconds_positive"
         ),
@@ -115,6 +162,13 @@ class Job(Base):
             "provider",
             postgresql_where=text("state IN ('RUNNING', 'WAITING_PROVIDER', 'CANCEL_REQUESTED')"),
         ),
+        # The hourly usage reconciliation (NRC-42) reads billed jobs over a time range.
+        Index(
+            "ix_jobs_provider_billed",
+            "provider",
+            text("COALESCE(completed_at, updated_at)"),
+            postgresql_where=text("provider_spend_state = 'COMMITTED'"),
+        ),
         # An equal validation request looks for an in-flight job to join (F74).
         Index(
             "ix_jobs_active_reuse_key",
@@ -128,8 +182,12 @@ class Job(Base):
     tenant_id: Mapped[UUID]
     # A JobKind value (app.schemas.jobs); plain text so a new kind needs no migration.
     kind: Mapped[str] = mapped_column(String(32))
-    creative_id: Mapped[UUID]
-    creative_version: Mapped[int]
+    # NULL only for a validation-only creative's image or caption validation (client_creative_*
+    # set).
+    creative_id: Mapped[UUID | None]
+    creative_version: Mapped[int | None]
+    client_creative_id: Mapped[UUID | None]
+    client_creative_version: Mapped[int | None]
     study_snapshot_id: Mapped[UUID]
     study_snapshot_version: Mapped[int]
     policy_bundle_version: Mapped[str | None] = mapped_column(String(64))
@@ -149,6 +207,11 @@ class Job(Base):
     reuse_key: Mapped[str | None] = mapped_column(String(64))
     # Provider's price estimate taken before the first submit, in micro-USD (integer money).
     provider_cost_estimate_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # Whether that estimate is the provider's quote or the configured reserve for a model with no
+    # dollar quote (NRC-43). Set with the estimate; NULL for jobs priced before this column.
+    provider_estimate_basis: Mapped[EstimateBasis | None] = mapped_column(
+        enum_column(EstimateBasis)
+    )
     # The style template (app.services.providers.prompt_templates) the request was priced with,
     # set together with the estimate. NULL: the brief was sent as typed (every job from before
     # this column, and any model without a template). A same-key resend reads it, so changing
@@ -161,6 +224,12 @@ class Job(Base):
     aspect_ratio: Mapped[str | None] = mapped_column(String(8))
     # The provider's reported cost, when its status response states one (micro-USD).
     provider_cost_actual_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # Where that cost came from when the usage reconciliation (NRC-42) confirmed it; NULL with a
+    # cost set means the status response stated it. Set once, with provider_cost_confirmed_at.
+    provider_cost_actual_source: Mapped[ActualCostSource | None] = mapped_column(
+        enum_column(ActualCostSource)
+    )
+    provider_cost_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set with the reservation in provider_spend and changed only by app.services.spend.
     provider_spend_state: Mapped[SpendState | None] = mapped_column(enum_column(SpendState))
     failure_code: Mapped[str | None] = mapped_column(String(64))

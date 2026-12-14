@@ -35,6 +35,22 @@ class TitleSource(StrEnum):
     INFERRED = "inferred"
 
 
+class StudyRecordedVia(StrEnum):
+    # How a study snapshot was saved (NRC-72). Older snapshots have none recorded.
+
+    SCRIPT = "script"  # scripts.import_study_snapshot, run by a developer
+    API = "api"  # created or edited in the app
+    IMPORT = "import"  # a CSV exported from eClinPro, uploaded in the app
+
+
+class StudyWording(StrEnum):
+    # The approved wording a study needs before it may advertise (NRC-72, option B). A study
+    # missing either is an internal draft: no image generation, publishing or ads.
+
+    APPROVED_CLAIMS = "approved_claims"
+    REQUIRED_DISCLOSURES = "required_disclosures"
+
+
 class Language(StrEnum):
     # Spanish is planned; unsupported languages are rejected until they are evaluated.
     EN = "en"
@@ -47,10 +63,15 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
-    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS says
-    # which post formats each channel offers.
+    # Networks a creative is made for, an approval covers and a media authorization can cover.
+    # FORMAT_SPECS and TEXT_FORMAT_SPECS say which post formats each channel offers a creative;
+    # Threads, LinkedIn and X offer none of their own: an approval may cover their accounts for a
+    # Facebook or Instagram draft (app.services.approval_placement.CROSS_NETWORK_FORMATS).
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    THREADS = "threads"
+    LINKEDIN = "linkedin"
+    X = "x"
 
 
 class PostFormat(StrEnum):
@@ -59,6 +80,16 @@ class PostFormat(StrEnum):
     FEED_IMAGE = "feed_image"
     # Published as a Story on either network (content_type "story", NRC-32).
     STORY_IMAGE = "story_image"
+    # A Reel on either network (content_type "short_video"): an uploaded video (NRC-3), checked
+    # by video validation (NRC-9). Never generated.
+    SHORT_VIDEO = "short_video"
+    # The caption alone, no image (content_type "text", NRC-14). Facebook only: Instagram has no
+    # text posts. Its spec is in TEXT_FORMAT_SPECS, not FORMAT_SPECS.
+    TEXT = "text"
+
+
+# Formats whose media is a video, not an image (FormatSpec.media_kind says the same per channel).
+VIDEO_POST_FORMATS: Final = frozenset({PostFormat.SHORT_VIDEO})
 
 
 class ImageAdjustment(StrEnum):
@@ -113,6 +144,85 @@ class ExecutionState(StrEnum):
     CANCEL_REQUESTED = "CANCEL_REQUESTED"
     CANCELLED = "CANCELLED"
     UNKNOWN = "UNKNOWN"
+
+
+class EstimateBasis(StrEnum):
+    # What a job's saved provider cost estimate is (jobs.provider_estimate_basis, NRC-43).
+    # QUOTE: the provider's own price for this request.
+    QUOTE = "QUOTE"
+    # No quote exists (token-priced model): the configured worst case, never a price.
+    RESERVE_CEILING = "RESERVE_CEILING"
+
+
+class ActualCostSource(StrEnum):
+    # Where a job's confirmed cost (jobs.provider_cost_actual_usd_micros) came from (NRC-42).
+    # NULL with a cost set: the provider's status response stated it (Higgsfield never does).
+    # USAGE_FLAT: a usage-report hour whose count matched ours, at one flat price per image.
+    USAGE_FLAT = "USAGE_FLAT"
+    # USAGE_SINGLE: a usage-report hour that held exactly one image of the model: its whole cost.
+    USAGE_SINGLE = "USAGE_SINGLE"
+
+
+class ReconciliationStatus(StrEnum):
+    # One hourly usage reconciliation run (usage_reconciliation_runs).
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+
+
+class BalanceRecordBasis(StrEnum):
+    # COMPUTED: recorded top-ups and snapshot less the module's own billed generations, worked
+    # out by a reconciliation run. Never a figure the provider showed (that is a SNAPSHOT entry).
+    COMPUTED = "COMPUTED"
+
+
+class BillingAlertKind(StrEnum):
+    # The balance (after reservations) is at or below USAGE_LOW_BALANCE_USD.
+    LOW_BALANCE = "LOW_BALANCE"
+    # The latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS.
+    STALE_SNAPSHOT = "STALE_SNAPSHOT"
+    # The provider refused a generation for lack of funds since the latest figure or top-up.
+    RECHARGE_NEEDED = "RECHARGE_NEEDED"
+    # Billed generations older than USAGE_UNCONFIRMED_ALERT_HOURS still have no confirmed cost.
+    UNCONFIRMED_USAGE = "UNCONFIRMED_USAGE"
+
+
+class AllocationPeriod(StrEnum):
+    # A tenant allocation applies to generations created in the same calendar month (UTC).
+    MONTH = "MONTH"
+
+
+class ForecastStatus(StrEnum):
+    # POST /usage/forecasts (NRC-43): whether the plan could be checked against the balance.
+    AVAILABLE = "AVAILABLE"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class ForecastUnavailableReason(StrEnum):
+    # No console figure is recorded, so there is no balance to forecast against.
+    NO_BALANCE = "NO_BALANCE"
+    # The latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS.
+    STALE_BALANCE = "STALE_BALANCE"
+    # Video has no spend policy or price yet.
+    VIDEO_NOT_PRICED = "VIDEO_NOT_PRICED"
+    # The model is not one of the enabled image models.
+    MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
+
+
+class ForecastPriceSource(StrEnum):
+    # USAGE: from this organisation's generations the provider's usage report confirmed.
+    USAGE = "USAGE"
+    # PINNED: the model's checked estimate (GET /usage/prices).
+    PINNED = "PINNED"
+
+
+class ForecastFit(StrEnum):
+    # The plan's highest cost fits what can be spent.
+    FITS = "FITS"
+    # Fits at the expected price, not at the highest (token-priced models).
+    MAY_FIT = "MAY_FIT"
+    # Even the expected cost is more than what can be spent.
+    DOES_NOT_FIT = "DOES_NOT_FIT"
 
 
 class ValidationInputKind(StrEnum):
@@ -659,6 +769,16 @@ class IdentifiablePerson(StrEnum):
 # Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
 
 
+class CreativeKind(StrEnum):
+    # Which creative an approval or publication is for, and so which table creative_id names.
+
+    # A generated creative (/creatives).
+    CREATIVE = "creative"
+    # A validation-only creative: the client's own post, checked and not generated (NRC-40,
+    # /client-creatives).
+    CLIENT_CREATIVE = "client_creative"
+
+
 class ApprovalDecision(StrEnum):
     APPROVE = "APPROVE"
     REJECT = "REJECT"
@@ -673,7 +793,8 @@ class StaleReason(StrEnum):
     CONTENT_CHANGED = "CONTENT_CHANGED"
     # The version's image is a different stored object than the one approved.
     ASSET_CHANGED = "ASSET_CHANGED"
-    # A validation run newer than the approved one exists for the version.
+    # A validation run newer than the approved one exists for the version (for a validation-only
+    # creative: another validation report, or the same one with another result).
     VALIDATION_CHANGED = "VALIDATION_CHANGED"
     # The format needs a validated image and the approval has none: a Story approved before
     # NRC-32 added the Story image check. Revalidate and approve again.
@@ -706,6 +827,8 @@ LINK_BRIEF_FIELDS: Final = frozenset(
 # Instagram's content publishing API takes JPEG images only.
 JPEG: Final = "image/jpeg"
 PNG: Final = "image/png"
+# The one video type uploads take (VIDEO_EXTENSIONS) and both networks' Reels accept.
+MP4: Final = "video/mp4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -721,6 +844,9 @@ class FormatSpec:
     mime_type: str
     # Brief fields the channel has no place for: refused on save (an Instagram post has no link).
     refused_fields: frozenset[BriefField] = frozenset()
+    # IMAGE: generated or attached, stored as mime_type. VIDEO: an uploaded video of mime_type,
+    # framed at aspect_ratio; its duration and shape limits are the channel's short_video rule.
+    media_kind: MediaKind = MediaKind.IMAGE
 
 
 # Keyed by (channel, post_format): the same post format can have another size and stored type on
@@ -768,8 +894,57 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
             JPEG,
             LINK_BRIEF_FIELDS,
         ),
+        # Facebook Page Reel (capability record, short_video): MP4, 9:16 only, 3-90 s. The record
+        # names no link for a Reel, so the link fields are refused.
+        (Channel.FACEBOOK, PostFormat.SHORT_VIDEO): FormatSpec(
+            Channel.FACEBOOK,
+            "9:16",
+            1080,
+            1920,
+            frozenset(),
+            MP4,
+            LINK_BRIEF_FIELDS,
+            MediaKind.VIDEO,
+        ),
+        # Instagram Reel (capability record, short_video): MP4 or MOV, 300 MB, 3-900 s, 9:16
+        # recommended. Uploads take MP4 only. No link, as for every Instagram post.
+        (Channel.INSTAGRAM, PostFormat.SHORT_VIDEO): FormatSpec(
+            Channel.INSTAGRAM,
+            "9:16",
+            1080,
+            1920,
+            frozenset(),
+            MP4,
+            LINK_BRIEF_FIELDS,
+            MediaKind.VIDEO,
+        ),
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TextFormatSpec:
+    # A post without an image: only the brief rules of FormatSpec apply.
+    channel: Channel
+    link_fields: frozenset[BriefField]
+    refused_fields: frozenset[BriefField] = frozenset()
+
+
+# Post formats with no image (NRC-14). Kept apart from FORMAT_SPECS so every image path (generation,
+# media attach, image size and type) finds no spec for them and refuses them.
+TEXT_FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], TextFormatSpec]] = MappingProxyType(
+    {
+        # A Page feed post with the caption as its message. The link fields match the feed image
+        # ones; like an image post, it is published without the link for now.
+        (Channel.FACEBOOK, PostFormat.TEXT): TextFormatSpec(
+            Channel.FACEBOOK,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION, BriefField.HEADLINE}),
+        ),
+    }
+)
+# Formats published as the caption alone (content_type "text"): no image, and a caption is
+# required to approve or publish one.
+TEXT_POST_FORMATS: Final = frozenset(post_format for _, post_format in TEXT_FORMAT_SPECS)
 
 
 class VideoStage(StrEnum):
@@ -782,8 +957,16 @@ class VideoStage(StrEnum):
 
 
 def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
-    # The spec of a post format on a channel; None when the channel does not offer it.
+    # The image spec of a post format on a channel; None when the channel does not offer it,
+    # or the format has no image (see TEXT_FORMAT_SPECS).
     return FORMAT_SPECS.get((channel, post_format))
+
+
+def brief_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | TextFormatSpec | None:
+    # The link and refused brief fields of a post format on a channel, image or text; None
+    # when the channel does not offer it.
+    spec = FORMAT_SPECS.get((channel, post_format))
+    return spec if spec is not None else TEXT_FORMAT_SPECS.get((channel, post_format))
 
 
 # ---- Post insights (NRC-45); the analytics schemas re-export these.
@@ -903,6 +1086,8 @@ class GenerationLimitReason(StrEnum):
     # details.reason of GENERATION_LIMIT_REACHED (429), for images and video alike.
     ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
     CREDIT_CEILING = "CREDIT_CEILING"
+    # The tenant's monthly allocation can't cover the model's highest price (NRC-43).
+    ALLOCATION_EXHAUSTED = "ALLOCATION_EXHAUSTED"
 
 
 class GenerationRequestReason(StrEnum):

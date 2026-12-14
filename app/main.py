@@ -34,10 +34,12 @@ from app.api.routes import (
     provider_callbacks,
     publication_batches,
     publications,
+    recruitment_results,
     social_access,
     studies,
     threads,
     tiktok_accounts,
+    usage,
     workflows,
     x_accounts,
     youtube,
@@ -246,6 +248,8 @@ def create_app() -> FastAPI:
         x_accounts.router,
         analytics.router,
         client_creatives.router,
+        usage.router,
+        recruitment_results.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     # Public, signed by Meta (NRC-13): under /webhooks like the OAuth callbacks, outside /v1.

@@ -4,6 +4,7 @@
 
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -15,13 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.core.errors import ApprovalNotFreshError
-from app.models import Job, OutboxEvent, PolicyBundle
+from app.models import Job, OutboxEvent, PolicyBundle, StudySnapshot
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import Channel
 from app.models.publications import PUBLICATION_JOB_KIND
 from app.services.approval_placement import DispatchPlacement
 from app.services.channel_capabilities import x as x_record
 from app.services.publications import PUBLICATION_EVENT
+from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import AuthHeaders, Sessions, World, bind_test_tenant
 from tests.publication_world import (
     MANIFEST,
@@ -391,6 +393,94 @@ async def test_checks_at_scheduling_refuse_unpublishable_content(scene: Scene) -
     assert stale.json()["details"]["reason"] == "CREATIVE_EDITED"
 
 
+def _study_facts(scene: Scene, **changes: object) -> Callable[[AsyncSession], Any]:
+    # The open study's snapshot facts: the seeded ones with changes applied.
+    async def change(db: AsyncSession) -> None:
+        await db.execute(
+            update(StudySnapshot)
+            .where(StudySnapshot.study_id == scene.world.a.study_id)
+            .values(facts={**SYNTHETIC_FACTS, **changes})
+        )
+
+    return change
+
+
+async def test_an_internal_draft_study_cannot_be_published_until_its_wording_is_approved(
+    scene: Scene,
+) -> None:
+    # NRC-72 option B: a study without approved claims (an imported internal draft) is refused
+    # at scheduling; once its claims are approved the same approval schedules.
+    creative = await scene.creative()
+    approval = await scene.approve(creative)
+    await scene.owner(_study_facts(scene, approved_claims=[], approved_claim_records=[]))
+
+    refused = await scene.post(scene.body(creative, approval))
+    await scene.owner(_study_facts(scene))
+    allowed = await scene.post(scene.body(creative, approval))
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "PUBLICATION_NOT_ALLOWED"
+    assert refused.json()["details"] == {
+        "reason": "STUDY_NOT_READY",
+        "missing": ["approved_claims"],
+    }
+    assert allowed.status_code == 202, allowed.text
+
+
+# Made-up eClinPro rows (never the real export): one study with no approved claims.
+DRAFT_CSV = (
+    "External Ref,Title,Recruitment Status,Condition,Eligibility Summary,Sites,"
+    "Approved Claims,Required Disclosures,Protocol Number,Sponsor,Recruitment Starts At\n"
+    'ECP-309901,Migraine study,Recruiting,migraine,Adults 18 to 65.,"NRC Orlando; NRC Tampa",'
+    ",voluntary: Taking part is voluntary.,MIG-901,Synthetic Pharma,2026-12-01\n"
+)
+
+
+async def test_a_study_imported_from_a_csv_without_claims_cannot_be_published(
+    scene: Scene,
+) -> None:
+    # NRC-72 option B end to end: the committed import makes an internal draft, and a creative
+    # approved for it is refused at scheduling with what the study still lacks.
+    # admin-a is an admin in the publishing world already (social_world seeds it).
+    admin = scene.auth("admin-a", scene.tenant)
+    imported = await scene.client.post(
+        "/v1/marketing/studies/import",
+        headers=admin,
+        json={
+            "csv": DRAFT_CSV,
+            "approved_by": "irb.office@nrc-research.example",
+            "approved_at": "2026-12-01T15:00:00+00:00",
+            "commit": True,
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    report = imported.json()
+    [row] = report["rows"]
+    study = await scene.client.get(f"/v1/marketing/studies/{row['study_id']}", headers=admin)
+
+    creative = await scene.creative(study_id=UUID(row["study_id"]))
+    refused = await scene.post(scene.body(creative, await scene.approve(creative)))
+
+    assert (report["committed"], report["internal_drafts"]) == (True, 1)
+    assert (row["result"], row["internal_draft"], row["missing_wording"]) == (
+        "created",
+        True,
+        ["approved_claims"],
+    )
+    assert study.status_code == 200, study.text
+    assert (study.json()["internal_draft"], study.json()["missing_wording"]) == (
+        True,
+        ["approved_claims"],
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "PUBLICATION_NOT_ALLOWED"
+    assert refused.json()["details"] == {
+        "reason": "STUDY_NOT_READY",
+        "missing": ["approved_claims"],
+    }
+    assert await _events(scene.connection, scene.world) == []
+
+
 async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> None:
     missing = await scene.add_upload(reference=None)
     other_channel = await scene.add_upload(channels=[])
@@ -399,7 +489,7 @@ async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> 
     too_large = await scene.add_upload(size_bytes=10 * 1024 * 1024 + 1)
     reasons = []
     for asset in (missing, other_channel, expired, video_as_image, too_large):
-        creative = await scene.creative()
+        creative = await scene.creative(post_format="feed_image")
         response = await scene.post(
             scene.body(
                 creative,
@@ -456,7 +546,8 @@ async def test_instagram_takes_no_text_only_posts(scene: Scene) -> None:
 
 
 async def test_an_x_account_is_refused_while_x_waits_for_platform_approval(scene: Scene) -> None:
-    # NRC-31: X accounts fit the model, but nothing is sent to X until NRC-71 ships.
+    # NRC-71 routes publications to X, but the publish gate refuses X accounts while X is listed
+    # in WAITING_FOR_PLATFORM_APPROVAL (no X API access yet).
     x_account = await add_account(
         scene.connection,
         scene.tenant,
@@ -474,8 +565,9 @@ async def test_an_x_account_is_refused_while_x_waits_for_platform_approval(scene
 
     assert response.status_code == 409
     assert response.json()["details"] == {
-        "reason": "CHANNEL_NOT_SUPPORTED",
-        "channel": "x",
+        "reason": "ACCOUNT_NOT_PUBLISHABLE",
+        "availability": "app_review_pending",
+        "state": "CONNECTED",
         "connection_state": "waiting_for_platform_approval",
     }
 

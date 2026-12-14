@@ -16,9 +16,10 @@ import pytest
 from pydantic import SecretStr
 
 from app.api.deps import get_approval_rules
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.main import create_app
-from app.services import ad_runs
+from app.models.channel_accounts import AccountChannel
+from app.services import ad_runs, linkedin_accounts, threads_accounts, x_accounts
 from app.services.ad_audience import build_audience_policy
 from app.services.channel_accounts import CALLBACK_PATH, meta_config
 from app.services.post_insights import FACEBOOK_INSIGHT_METRICS, INSTAGRAM_METRICS
@@ -30,6 +31,7 @@ from app.services.providers.text_judge import image_judge_model_id
 from app.workers.ad_spend import check_settings as check_ad_spend_settings
 from app.workers.connector import check_worker_settings
 from app.workers.post_insights import check_settings as check_post_insights_settings
+from app.workers.publication_steps import build_step_senders
 from app.workers.publications import build_publishing, check_publishing_settings
 from scripts import check_placeholders
 from tests.conftest import ROOT
@@ -171,8 +173,12 @@ def test_staging_meta_callback_is_the_registered_uri_on_a_path_the_api_serves(
     assert config.mode == "development"
     path = urlsplit(config.redirect_uri).path
     assert path == STAGE_PREFIX + CALLBACK_PATH
-    # The app mounts the callback outside /v1, where API Gateway sends it.
-    assert create_app().url_path_for(CALLBACK_ROUTE) == CALLBACK_PATH
+    # The app mounts the callback outside /v1, where API Gateway sends it. Building it caches
+    # settings read from the staging env; cleared so later tests don't run on them.
+    try:
+        assert create_app().url_path_for(CALLBACK_ROUTE) == CALLBACK_PATH
+    finally:
+        get_settings.cache_clear()
 
 
 async def test_staging_publishes_live_through_the_approval_guard(
@@ -330,6 +336,12 @@ def test_ad_spend_sync_is_off_by_default_and_on_in_staging() -> None:
     assert _staging_secrets("adSpend") == ["marketing-db-worker", "marketing-meta"]
 
 
+def test_the_manual_recruitment_import_is_off_by_default_and_in_staging() -> None:
+    # NRC-54: NRC Connect's recruitment module is the system of record; staging says so outright.
+    assert Settings.model_fields["recruitment_import_enabled"].default is False
+    assert _staging_env()["RECRUITMENT_IMPORT_ENABLED"] == "false"
+
+
 def test_ad_spend_sync_runs_more_often_than_a_set_falls_due() -> None:
     # A set is due AD_SPEND_SYNC_INTERVAL_SECONDS after its last sync started, and a run lists the
     # due sets when it starts: runs exactly one interval apart would find most sets not yet due
@@ -367,6 +379,255 @@ def test_staging_ad_spend_settings_start_the_sync(monkeypatch: pytest.MonkeyPatc
     assert staging_keys <= fields
     assert settings.ad_spend_sync_enabled is True
     check_ad_spend_settings(settings)
+
+
+# ---- Threads, LinkedIn and X Secrets (built like marketing-meta, but optional)
+
+DEPLOY_WORKFLOW: Final = ROOT / ".github" / "workflows" / "deploy-staging.yml"
+BUILD_SECRETS: Final = ROOT / "deploy" / "build-secrets.sh"
+HELPERS: Final = CHART / "templates" / "_helpers.tpl"
+# Secret -> (Secrets Manager entry, {env key the app reads: JSON key in the entry}).
+CHANNEL_SECRETS: Final = {
+    "marketing-threads": (
+        "nrc/stg/threads",
+        {"THREADS_APP_ID": "app_id", "THREADS_APP_SECRET": "app_secret"},
+    ),
+    "marketing-linkedin": (
+        "nrc/stg/linkedin",
+        {"LINKEDIN_CLIENT_ID": "client_id", "LINKEDIN_CLIENT_SECRET": "client_secret"},
+    ),
+    "marketing-x": (
+        "nrc/stg/x",
+        {"X_CLIENT_ID": "client_id", "X_CLIENT_SECRET": "client_secret"},
+    ),
+}
+# Each network's callback path and route name, served outside /v1 like Meta's.
+CHANNEL_CALLBACKS: Final = {
+    "THREADS_OAUTH_REDIRECT_URI": (threads_accounts.CALLBACK_PATH, "threads_oauth_callback"),
+    "LINKEDIN_OAUTH_REDIRECT_URI": (linkedin_accounts.CALLBACK_PATH, "linkedin_oauth_callback"),
+    "X_OAUTH_REDIRECT_URI": (x_accounts.CALLBACK_PATH, "x_oauth_callback"),
+}
+
+
+def _channel_secret_calls() -> dict[str, tuple[str, dict[str, str]]]:
+    # The entries are the workflow step's env; the calls are in the script the step runs:
+    # channel_secret "$<NAME>_SECRET" <Secret> <id key> <secret key> <ID ENV> <SECRET ENV>
+    workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    entries = dict(re.findall(r"^ +([A-Z]+_SECRET): (nrc/stg/[a-z0-9-]+)$", workflow, re.M))
+    script = re.sub(r"\\\n +", " ", BUILD_SECRETS.read_text(encoding="utf-8"))
+    calls = re.findall(
+        r'^channel_secret "\$([A-Z]+_SECRET)" +(\S+) +(\S+) +(\S+) +(\S+) +(\S+)$', script, re.M
+    )
+    assert "        run: deploy/build-secrets.sh\n" in workflow
+    return {
+        secret: (entries[entry], {id_env: id_key, secret_env: secret_key})
+        for entry, secret, id_key, secret_key, id_env, secret_env in calls
+    }
+
+
+def test_deploy_builds_each_channel_secret_from_its_entry() -> None:
+    # Names and keys infra creates in Secrets Manager; the env keys are the app's settings.
+    assert _channel_secret_calls() == CHANNEL_SECRETS
+    for _entry, keys in CHANNEL_SECRETS.values():
+        id_env, secret_env = keys
+        assert id_env.lower() in Settings.model_fields
+        assert Settings.model_fields[secret_env.lower()].annotation == SecretStr | None
+
+
+def test_channel_secrets_reach_the_api_and_the_worker_only_and_are_optional() -> None:
+    names = list(CHANNEL_SECRETS)
+
+    assert _staging_secrets("optional") == names
+    for workload in ("api", "worker"):
+        assert set(names) <= set(_staging_secrets(workload)), workload
+    for workload in ("mediaWorker", "policyWorker", "adSpend", "migrations"):
+        assert not set(names) & set(_staging_secrets(workload)), workload
+    # Meta and the database Secrets stay required: a missing one must fail the rollout.
+    assert "marketing-meta" not in _staging_secrets("optional")
+    assert _section("values.yaml", "secrets").count("optional: []") == 1
+    helpers = HELPERS.read_text(encoding="utf-8")
+    assert "{{- if has . $optional }}\n    optional: true" in helpers
+
+
+def test_channel_secrets_are_listed_in_the_staging_secret_table() -> None:
+    table = (CHART / "values-staging.yaml").read_text(encoding="utf-8")
+    for secret, (entry, keys) in CHANNEL_SECRETS.items():
+        row = re.search(rf"^#   {secret} +(.+)$", table, re.M)
+        assert row is not None, secret
+        assert entry in row.group(1)
+        assert all(key in row.group(1) for key in keys), secret
+
+
+def test_channel_ids_and_secrets_stay_out_of_the_configmap() -> None:
+    env = _staging_env()
+    for _entry, keys in CHANNEL_SECRETS.values():
+        assert not set(keys) & set(env)
+
+
+def _pod_annotations(template: str) -> str:
+    # The annotations block of the Deployment's pod template, as text.
+    text = (CHART / "templates" / template).read_text(encoding="utf-8")
+    match = re.search(
+        r"^  template:\n.*?^      annotations:\n((?: {8}[^\n]*\n)+)", text, re.M | re.S
+    )
+    assert match is not None, template
+    return match.group(1)
+
+
+def test_channel_secrets_hash_is_on_the_api_and_connector_worker_pod_templates() -> None:
+    # Pods read envFrom Secrets at start: the deploy's hash rolls both when a channel Secret
+    # changes or goes, even at the same commit (checksum/env covers only .Values.env).
+    block = (
+        "        {{- with .Values.channelSecretsHash }}\n"
+        "        # Channel Secrets hash: a change rolls the pods (envFrom is read at start).\n"
+        "        checksum/channel-secrets: {{ . | quote }}\n"
+        "        {{- end }}\n"
+    )
+    for template in ("api.yaml", "worker.yaml"):
+        annotations = _pod_annotations(template)
+        # Right after checksum/env, as the last annotation of the pod template.
+        assert annotations.endswith(
+            "        checksum/env: {{ toYaml .Values.env | sha256sum }}\n" + block
+        ), template
+    # Only the two that read the channel Secrets (and nothing else) carry it.
+    carriers = [
+        path.name
+        for path in sorted((CHART / "templates").glob("*.yaml"))
+        if "checksum/channel-secrets" in path.read_text(encoding="utf-8")
+    ]
+    assert carriers == ["api.yaml", "worker.yaml"]
+    assert re.search(
+        r"^channelSecretsHash: \"\"$", (CHART / "values.yaml").read_text("utf-8"), re.M
+    )
+
+
+def test_only_staging_passes_the_channel_secrets_hash() -> None:
+    workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    flag = '--set-string channelSecretsHash="${CHANNEL_SECRETS_HASH:?not set by the Secrets step}"'
+    # The plan and the upgrade render the same values.
+    assert workflow.count(flag) == 2
+    for phase in ("plan", "deploy"):
+        step = re.search(rf"helm-deploy\.sh {phase} .*?{re.escape(flag)}", workflow, re.S)
+        assert step is not None, phase
+        assert "\n      - " not in step.group(0), phase
+    # Production starts with no channel Secrets: its pods and values stay as they were.
+    assert "channelSecretsHash" not in PRODUCTION_WORKFLOW.read_text(encoding="utf-8")
+    assert "channelSecretsHash" not in (CHART / "values-production.yaml").read_text("utf-8")
+    assert "channelSecretsHash" not in (CHART / "values-staging.yaml").read_text("utf-8")
+
+
+def test_staging_checks_that_both_consumers_rolled_out_after_the_upgrade() -> None:
+    workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    upgrade = workflow.index("- name: Upgrade the release")
+    verify = workflow.index("- name: Both consumers rolled out onto the channel Secrets")
+    show = workflow.index("- name: Show what is running")
+    assert upgrade < verify < show
+    step = workflow[verify:show]
+    assert "for deploy in marketing-api connector-worker; do" in step
+    assert 'rollout status "deployment/$deploy" --timeout=5m' in step
+    assert "annotations.checksum/channel-secrets" in step
+    assert '[ "$got" != "$CHANNEL_SECRETS_HASH" ]' in step
+    # Both names are the staging Deployments' (values-staging api.name / worker.name).
+    values = (CHART / "values-staging.yaml").read_text(encoding="utf-8")
+    assert "  name: marketing-api\n" in values
+    assert "  name: connector-worker\n" in values
+    # Helm's own rollback on a failed upgrade stays.
+    assert "--rollback-on-failure" in (ROOT / "deploy" / "helm-deploy.sh").read_text("utf-8")
+
+
+def test_build_secrets_hands_the_hash_to_the_next_steps_through_the_environment() -> None:
+    script = BUILD_SECRETS.read_text(encoding="utf-8")
+    assert 'echo "CHANNEL_SECRETS_HASH=$channel_hash" >> "$GITHUB_ENV"' in script
+
+
+def _staging_settings_with_channels(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    # Fake stand-ins for the three optional Secrets (the real ones live in Secrets Manager).
+    base = _staging_settings(monkeypatch)
+    return base.model_copy(
+        update={
+            "threads_app_id": "000000000000000",
+            "threads_app_secret": SecretStr("fake-threads-secret"),
+            "linkedin_client_id": "fakeclientid",
+            "linkedin_client_secret": SecretStr("fake-linkedin-secret"),
+            "x_client_id": "fake-client-id",
+            "x_client_secret": SecretStr("fake-x-secret"),
+        }
+    )
+
+
+def test_staging_channel_callbacks_are_served_by_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _staging_settings_with_channels(monkeypatch)
+    app = create_app()
+    configs = {
+        "THREADS_OAUTH_REDIRECT_URI": threads_accounts.threads_config(settings),
+        "LINKEDIN_OAUTH_REDIRECT_URI": linkedin_accounts.linkedin_config(settings),
+        "X_OAUTH_REDIRECT_URI": x_accounts.x_config(settings),
+    }
+
+    for key, (callback, route) in CHANNEL_CALLBACKS.items():
+        config = configs[key]
+        assert config is not None, key
+        assert config.redirect_uri == _staging_env()[key]
+        # Same host and stage as Meta's registered callback; API Gateway drops the stage.
+        assert config.redirect_uri.startswith(STAGING_CALLBACK.split("/webhooks/")[0])
+        assert urlsplit(config.redirect_uri).path == STAGE_PREFIX + callback
+        assert app.url_path_for(route) == callback
+    assert settings.x_access_mode == "test_only"
+
+
+async def test_staging_without_channel_secrets_keeps_them_off_and_still_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Before infra creates the entries: no config, no sender, and the worker still starts.
+    settings = _staging_settings(monkeypatch)
+
+    assert threads_accounts.threads_config(settings) is None
+    assert linkedin_accounts.linkedin_config(settings) is None
+    assert x_accounts.x_config(settings) is None
+    check_publishing_settings(settings)
+    async with httpx.AsyncClient() as http:
+        assert dict(build_step_senders(settings, http, None)) == {}
+
+
+async def test_staging_with_channel_secrets_publishes_live_to_each_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _staging_settings_with_channels(monkeypatch)
+
+    async with httpx.AsyncClient() as http:
+        senders = build_step_senders(settings, http, None)
+
+    assert set(senders) == {AccountChannel.THREADS, AccountChannel.LINKEDIN, AccountChannel.X}
+
+
+USAGE_TEMPLATE: Final = CHART / "templates" / "usage-reconcile-cronjob.yaml"
+
+
+def _usage_value(key: str) -> str:
+    match = re.search(rf"^  {key}: (.+)$", _section("values.yaml", "usageReconcile"), re.M)
+    assert match is not None, f"values.yaml usageReconcile has no {key}"
+    return match.group(1).strip().strip('"')
+
+
+def test_usage_reconcile_runs_its_module_hourly_without_overlap() -> None:
+    template = USAGE_TEMPLATE.read_text(encoding="utf-8")
+    match = re.search(r'command: \["python", "-m", "([a-z_.]+)"\]', template)
+
+    assert match is not None
+    assert match.group(1) == "app.workers.usage_reconcile"
+    assert importlib.util.find_spec(match.group(1)) is not None
+    assert "concurrencyPolicy: Forbid" in template
+    assert "restartPolicy: Never" in template
+    assert _usage_value("backoffLimit") == "0"
+    minute, hour, *rest = _usage_value("schedule").split()
+    assert (minute.isdigit(), hour, rest) == (True, "*", ["*", "*", "*"])
+
+
+def test_usage_reconcile_is_off_by_default_and_outlives_its_fetch() -> None:
+    assert _usage_value("enabled") == "false"
+    timeout = float(Settings.model_fields["usage_reconcile_timeout_seconds"].default)
+    # The job deadline leaves the report fetch its whole timeout plus the database steps.
+    assert int(_usage_value("activeDeadlineSeconds")) > timeout * 2
 
 
 # The post insights CronJob (NRC-45): a copy of the ad spend sync's, for its own worker module.

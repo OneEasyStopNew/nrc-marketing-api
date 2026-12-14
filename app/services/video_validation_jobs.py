@@ -436,8 +436,10 @@ async def _prepare(
     # today's limits, and the state of the asset's usage authorization. Database reads only; the
     # transaction ends here.
     try:
+        # A video job is a generated creative's (validation-only videos wait for NRC-9).
+        creative_id, creative_version = validations.creative_of(job)
         target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
+            db, (Creative.tenant_id == job.tenant_id,), creative_id, creative_version
         )
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
@@ -1227,12 +1229,13 @@ async def _store(
     ):
         logger.warning("video validation job no longer running, run not stored job=%s", job.id)
         return None
+    creative_id, creative_version = validations.creative_of(job)
     db.add(
         validations.new_run(
             run_id=job.id,
             tenant_id=job.tenant_id,
-            creative_id=job.creative_id,
-            creative_version=job.creative_version,
+            creative_id=creative_id,
+            creative_version=creative_version,
             kind=VIDEO,
             text="",
             target=ctx.target,

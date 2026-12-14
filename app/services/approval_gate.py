@@ -20,7 +20,15 @@ Gate rules for a version:
   approver with a reason;
 - a run's outcome is explained by its rule results, and it has no coverage gap that no rule
   result covers (a whole-run gap such as missing policy context or a simulated model check).
-  Anything else the gate can't read as a settled rule fails closed.
+  The one exception is a gap whose code asks a person to look at the image (REVIEWABLE_GAPS:
+  words read with low OCR confidence): the approver acknowledges each one with a note, and only
+  when every uncovered gap of the run is such a gap. Anything else the gate can't read as a
+  settled rule fails closed.
+
+A validation-only version (NRC-40, approval-manifest-client-v1, built by
+app.services.approval_gate_client) has no brief and is judged on its validation report instead
+of runs: the report must be finished, current (active policy, exactly the version's content and
+pins) and ready for approval (PASS with no blockers). Anything less blocks, never adjudicable.
 
 Brief and caption runs are stored by the validation worker (NRC-7), so a run queued under an
 older policy can be stored after a current one. The gate therefore reads, per kind, the newest
@@ -32,7 +40,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Final
@@ -46,12 +54,15 @@ from app.core.errors import AppError
 from app.models import (
     Asset,
     Creative,
+    CreativeMediaItem,
     CreativeVersion,
     MediaUpload,
     StudySnapshot,
     ValidationRun,
 )
 from app.models.enums import (
+    TEXT_POST_FORMATS,
+    VIDEO_POST_FORMATS,
     Channel,
     ExecutionState,
     IdentifiablePerson,
@@ -65,6 +76,7 @@ from app.models.enums import (
 )
 from app.models.studies import recruitment_phase
 from app.schemas.approvals import (
+    CLIENT_MANIFEST_SCHEMA,
     MULTI_ACCOUNT_MANIFEST_SCHEMA,
     ApprovalBlocker,
     ApprovalManifest,
@@ -77,25 +89,43 @@ from app.schemas.approvals import (
     ManifestPlacement,
     ManifestPolicy,
     ManifestStudy,
+    ManifestValidationReport,
     ManifestValidationRun,
     RequiredAdjudication,
+    RequiredGapAcknowledgement,
 )
+from app.schemas.channel_capabilities import Network
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
-from app.schemas.validations import CoverageGap, IrbFlag, RuleResult, RuleResultValue
+from app.schemas.validations import (
+    CoverageGap,
+    CoverageGapCode,
+    IrbFlag,
+    RuleResult,
+    RuleResultValue,
+)
 from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import (
+    CROSS_NETWORK_FORMATS,
     DispatchPlacement,
     draft_fits_network,
+    item_count_refusal,
+    item_refusals,
     missing_fields,
+    multi_image_rule,
 )
-from app.services.image_run_pins import ImageRunPin
-from app.services.validations import input_hash
+from app.services.assets import archived_states
+from app.services.caption_limits import over_limit
+from app.services.image_run_pins import ImageRunPin, PinColumn
+from app.services.validations import creative_of, input_hash
 
 # Formats published as an image: the version needs a validated image to be approved. A Story
-# image is checked like a feed image (NRC-32).
+# image is checked like a feed image (NRC-32). Video formats (VIDEO_POST_FORMATS) need a
+# validated video instead (NRC-9).
 IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE})
+# Kinds whose run checks a stored file, pinned by asset, stored version and checksum.
+MEDIA_KINDS: Final = frozenset({ValidationInputKind.IMAGE, ValidationInputKind.VIDEO})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
 # NRC-68: from this many accounts on, a manifest is approval-manifest-v2.
 MIN_MULTI_ACCOUNTS: Final = 2
@@ -105,6 +135,24 @@ _STRICTNESS: Final[Mapping[Outcome, int]] = MappingProxyType(
     {Outcome.PASS: 0, Outcome.NEEDS_REVIEW: 1, Outcome.FAIL: 2}
 )
 _UNSETTLED: Final = frozenset({RuleResultValue.UNABLE_TO_ASSESS, RuleResultValue.NEEDS_REVIEW})
+# Coverage gaps a reviewer may acknowledge, by code. Only a gap that a person looking at the image
+# settles: low OCR confidence (the rules ran on the text read and the vision model saw the image;
+# some words may be misread). Never a simulated read, never a gap where the text was not read at
+# all (no rule was checked), and never a gap without a code (runs stored before codes existed).
+REVIEWABLE_GAPS: Final = frozenset({CoverageGapCode.LOW_OCR_CONFIDENCE})
+# Why an image rule could not be assessed, by the code of its gap: what to do next.
+_UNREAD_MESSAGES: Final[Mapping[CoverageGapCode, str]] = MappingProxyType(
+    {
+        CoverageGapCode.OCR_FAILED: "The image's text could not be read, so this rule was not "
+        "checked. Validate the image again.",
+        CoverageGapCode.IMAGE_READ_FAILED: "The stored image could not be read in time, so this "
+        "rule was not checked. Validate the image again.",
+        CoverageGapCode.OCR_TOO_LARGE: "The image is larger than the text reader takes (10 MB), "
+        "so this rule was not checked. Use a smaller image and validate it.",
+        CoverageGapCode.DEADLINE_PASSED: "The check ran out of time before the image's text was "
+        "read, so this rule was not checked. Validate the image again.",
+    }
+)
 BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
     {
         BlockerCode.NOT_CURRENT_VERSION: "A newer version of this creative exists. Review that.",
@@ -124,8 +172,12 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "result covers (for example no policy context, or a simulated model check). It cannot be "
         "adjudicated: validate again once the evidence can be gathered.",
         BlockerCode.IMAGE_MISSING: "Generate an image for this version.",
+        BlockerCode.CAPTION_MISSING: "A text post is its caption. Add a caption, then validate it.",
         BlockerCode.IMAGE_NOT_VALIDATED: "This image has no stored validation under the active "
         "policy.",
+        BlockerCode.VIDEO_MISSING: "Choose the uploaded video for this version.",
+        BlockerCode.VIDEO_NOT_VALIDATED: "This video has no stored video validation under the "
+        "active policy. Validate the video.",
         BlockerCode.MEDIA_AUTHORIZATION_MISSING: "Uploaded media shows a person without a usage "
         "authorization reference.",
         BlockerCode.MEDIA_AUTHORIZATION_EXPIRED: "A media usage authorization has expired.",
@@ -135,9 +187,24 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "approval covers that account only.",
         BlockerCode.ACCOUNT_FORMAT_NOT_SUPPORTED: "This draft can't go to this account's "
         "network as it is. Drop the account or make a draft for its network.",
+        BlockerCode.CAPTION_TOO_LONG: "The caption is longer than this account's network "
+        "takes. Drop the account or shorten the caption.",
         BlockerCode.CHANNEL_RULES_NOT_CHECKED: "The active policy has a rule for this account's "
         "network that the draft was not checked against. Drop the account or validate a draft "
         "for that network.",
+        BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED: "This network does not take these images as one "
+        "post. Change the image list.",
+        BlockerCode.ASSET_ARCHIVED: "This image was removed from the library. Restore it or "
+        "change the image list.",
+    }
+)
+
+
+# A media kind with no current run of its exact file: one code whether none exists or it is stale.
+_NOT_VALIDATED: Final[Mapping[ValidationInputKind, BlockerCode]] = MappingProxyType(
+    {
+        ValidationInputKind.IMAGE: BlockerCode.IMAGE_NOT_VALIDATED,
+        ValidationInputKind.VIDEO: BlockerCode.VIDEO_NOT_VALIDATED,
     }
 )
 
@@ -159,10 +226,29 @@ class StoredRun:
     policy_bundle_version: int
     rule_results: tuple[RuleResult, ...]
     coverage_gaps: tuple[CoverageGap, ...] = ()
-    # Image runs: the stored image the run checked (None: it names none, so it clears nothing).
+    # Image and video runs: the stored file the run checked (None: it names none, so it clears
+    # nothing).
     image_pin: ImageRunPin | None = None
     # A notice for the review screen (NRC-67): read, never judged by the gate.
     irb_flag: IrbFlag | None = None
+
+
+# What blocks a validation-only version on its report (NRC-40).
+_REPORT_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
+    {
+        BlockerCode.VALIDATION_MISSING: "Request a validation report for this version and let "
+        "it finish (refresh it while it runs).",
+        BlockerCode.VALIDATION_STALE: "The validation report was checked against another policy "
+        "version. Request a new report.",
+        BlockerCode.VALIDATION_FAILED: "The validation report failed. Fix the content and check "
+        "it again.",
+        BlockerCode.VALIDATION_UNRESOLVED: "The validation report needs review. A validation-only "
+        "post can be approved only once its report passes.",
+        BlockerCode.VALIDATION_INCOMPLETE: "The validation report is not ready for approval: a "
+        "check could not run or its evidence is missing (see the report's blockers).",
+        BlockerCode.IMAGE_MISSING: "Attach the image this post shows.",
+    }
+)
 
 
 # Why a study is not open, by its recruitment phase (STUDY_CLOSED covers all three).
@@ -199,20 +285,28 @@ class VersionState:
     manifest: ApprovalManifest
     runs: Mapping[ValidationInputKind, StoredRun]
     latest_snapshot: LatestSnapshot | None
+    # NRC-32, a version with an image list: each image's run, by asset id (runs then holds no
+    # IMAGE run).
+    item_runs: Mapping[UUID, StoredRun] = MappingProxyType({})
+    # NRC-32: the listed images that are archived (removed from the library) now; None when the
+    # loader did not read the archive (StateLoader read_archive=False).
+    archived_items: frozenset[UUID] | None = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
 class Evaluation:
     blockers: list[ApprovalBlocker]
     adjudications_required: list[RequiredAdjudication]
+    gap_acknowledgements_required: list[RequiredGapAcknowledgement] = field(default_factory=list)
 
 
 # (creative_id, version): one creative version.
 VersionKey = tuple[UUID, int]
 # (creative_id, version, input kind, input_hash): what a current brief or caption run checked.
 _ExpectedRun = tuple[UUID, int, ValidationInputKind, str]
-# (creative_id, version, checksum, stored image): what a current image run has checked.
-_ExpectedImage = tuple[UUID, int, str, ImageRunPin]
+# (creative_id, version, image or video, checksum, stored file): what a current media run has
+# checked.
+_ExpectedMedia = tuple[UUID, int, ValidationInputKind, str, ImageRunPin]
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +315,7 @@ class _VersionRow:
     study_id: UUID
     prompt: str
     caption: str | None
+    video_script: str | None
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -229,13 +324,17 @@ class _VersionRow:
     destination_url: str | None
     snapshot_id: UUID
     snapshot_version: int
+    video_asset_id: UUID | None
 
 
 @dataclass(frozen=True, slots=True)
 class _Image:
     asset: ManifestAsset
     media: list[ManifestMediaAuthorization]
-    generated_by: str
+    # Who generated or attached the image (every image of a list).
+    authors: frozenset[str]
+    # NRC-32: the version's image list in order (asset is the first); empty for one image.
+    items: tuple[ManifestAsset, ...] = ()
 
 
 class StateLoader:
@@ -245,14 +344,23 @@ class StateLoader:
     for the whole set, so reconciling a batch takes the same few statements whatever its size.
     A single version (the API paths) goes through the same code. The active policy and each
     study's latest snapshot are read once per loader.
+
+    read_archive=False skips which listed images are archived: for the staleness checks of
+    dispatch and reconciliation (stale_findings), whose worker role can't read
+    asset_archive_events. evaluate() refuses such a state for a version with an image list.
     """
 
-    def __init__(self, db: AsyncSession, tenant_id: UUID) -> None:
+    def __init__(self, db: AsyncSession, tenant_id: UUID, *, read_archive: bool = True) -> None:
         self._db = db
         self._tenant_id = tenant_id
+        self._read_archive = read_archive
         self._policy: PolicySummary | None = None
         self._policy_loaded = False
         self._snapshots: dict[UUID, LatestSnapshot | None] = {}
+
+    @property
+    def tenant_id(self) -> UUID:
+        return self._tenant_id
 
     async def policy(self) -> PolicySummary | None:
         if not self._policy_loaded:
@@ -278,10 +386,26 @@ class StateLoader:
             return {}
         found = sorted(rows)
         authors = await self._authors(found)
-        images = await self._images(found)
+        images = await self._media(rows)
+        lists = await self._item_images(found)
         policy = await self.policy()
         runs = await self._latest_runs(
-            found, _expected_runs(rows), _expected_images(images), policy
+            found,
+            _expected_runs(rows),
+            _expected_media(rows, {k: v for k, v in images.items() if k not in lists}),
+            policy,
+        )
+        item_runs = await self._item_runs(lists, policy)
+        archived = (
+            frozenset(
+                await archived_states(
+                    self._db,
+                    self._tenant_id,
+                    sorted({item.asset_id for image in lists.values() for item in image.items}),
+                )
+            )
+            if self._read_archive
+            else None
         )
         snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
         return {
@@ -289,13 +413,19 @@ class StateLoader:
                 key,
                 row,
                 authors.get(key, set()),
-                images.get(key),
+                lists.get(key, images.get(key)),
                 runs.get(key, {}),
                 policy,
                 snapshots[row.study_id],
+                item_runs.get(key, {}),
+                archived,
             )
             for key, row in rows.items()
         }
+
+    async def latest_snapshot(self, study_id: UUID) -> LatestSnapshot | None:
+        # The study's latest snapshot (cached per loader), or None when it has none.
+        return (await self._latest_snapshots({study_id}))[study_id]
 
     async def _version_rows(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _VersionRow]:
         if not keys:
@@ -308,6 +438,7 @@ class StateLoader:
                 Creative.study_id,
                 CreativeVersion.prompt,
                 CreativeVersion.caption,
+                CreativeVersion.video_script,
                 CreativeVersion.language,
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
@@ -316,6 +447,7 @@ class StateLoader:
                 CreativeVersion.destination_url,
                 StudySnapshot.id.label("snapshot_id"),
                 StudySnapshot.version.label("snapshot_version"),
+                CreativeVersion.video_asset_id,
             )
             .join(
                 CreativeVersion,
@@ -342,6 +474,7 @@ class StateLoader:
                 study_id=row.study_id,
                 prompt=row.prompt,
                 caption=row.caption,
+                video_script=row.video_script,
                 language=row.language,
                 channel=row.channel,
                 post_format=row.post_format,
@@ -350,6 +483,7 @@ class StateLoader:
                 destination_url=row.destination_url,
                 snapshot_id=row.snapshot_id,
                 snapshot_version=row.snapshot_version,
+                video_asset_id=row.video_asset_id,
             )
             for row in result
         }
@@ -379,11 +513,47 @@ class StateLoader:
             for creative_id, version in keys
         }
 
+    async def _media(self, rows: Mapping[VersionKey, _VersionRow]) -> dict[VersionKey, _Image]:
+        # The file each version is published with: the chosen upload of a video version (NRC-9),
+        # or the newest image of any other version. A video version never takes an image.
+        videos = {key: row for key, row in rows.items() if row.post_format in VIDEO_POST_FORMATS}
+        images = await self._images(sorted(rows.keys() - videos.keys()))
+        chosen = {row.video_asset_id for row in videos.values() if row.video_asset_id is not None}
+        uploads = await self._videos(chosen)
+        for key, row in videos.items():
+            video = None if row.video_asset_id is None else uploads.get(row.video_asset_id)
+            if video is not None:
+                images[key] = video
+        return images
+
+    async def _videos(self, asset_ids: set[UUID]) -> dict[UUID, _Image]:
+        # Uploaded videos by id, each with its upload's usage authorization and its uploader.
+        if not asset_ids:
+            return {}
+        result = await self._db.execute(
+            select(Asset, MediaUpload)
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
+            )
+            .where(Asset.tenant_id == self._tenant_id, Asset.id.in_(asset_ids))
+        )
+        return {
+            asset.id: _Image(
+                asset=_manifest_asset(asset),
+                media=[] if upload is None else [authorization_of(upload)],
+                authors=frozenset({asset.created_by}),
+            )
+            for asset, upload in result
+        }
+
     async def _images(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _Image]:
         # The newest image stored for each version (as GET /creatives shows it), the usage
         # authorization of its upload if it came from one, and who generated or attached it.
         # Generated images and uploads' Instagram copies (NRC-15) belong to a version; an
         # upload's copy carries the upload's authorization through upload_id.
+        if not keys:
+            return {}
         result = await self._db.execute(
             select(Asset, MediaUpload)
             .outerjoin(
@@ -407,41 +577,150 @@ class StateLoader:
             if asset.creative_id is None or asset.creative_version is None:
                 continue
             images[(asset.creative_id, asset.creative_version)] = _Image(
-                asset=ManifestAsset(
-                    asset_id=asset.id,
-                    checksum_sha256=asset.checksum_sha256,
-                    s3_version_id=asset.s3_version_id,
-                    mime_type=asset.mime_type,
-                    size_bytes=asset.size_bytes,
-                    width_px=asset.width_px,
-                    height_px=asset.height_px,
-                ),
-                media=[] if upload is None else [_authorization(upload)],
-                generated_by=asset.created_by,
+                asset=_manifest_asset(asset),
+                media=[] if upload is None else [authorization_of(upload)],
+                authors=frozenset({asset.created_by}),
             )
         return images
+
+    async def _item_images(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _Image]:
+        # NRC-32: the image list of each version that has one (its highest revision in
+        # creative_media_items), in order, with the usage authorization of each image's upload.
+        latest = (
+            select(
+                CreativeMediaItem.creative_id,
+                CreativeMediaItem.creative_version,
+                func.max(CreativeMediaItem.revision).label("revision"),
+            )
+            .where(
+                CreativeMediaItem.tenant_id == self._tenant_id,
+                tuple_(CreativeMediaItem.creative_id, CreativeMediaItem.creative_version).in_(keys),
+            )
+            .group_by(CreativeMediaItem.creative_id, CreativeMediaItem.creative_version)
+            .subquery()
+        )
+        result = await self._db.execute(
+            select(
+                CreativeMediaItem.creative_id,
+                CreativeMediaItem.creative_version,
+                Asset,
+                MediaUpload,
+            )
+            .join(
+                latest,
+                and_(
+                    latest.c.creative_id == CreativeMediaItem.creative_id,
+                    latest.c.creative_version == CreativeMediaItem.creative_version,
+                    latest.c.revision == CreativeMediaItem.revision,
+                ),
+            )
+            .join(
+                Asset,
+                and_(
+                    Asset.tenant_id == CreativeMediaItem.tenant_id,
+                    Asset.id == CreativeMediaItem.asset_id,
+                ),
+            )
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
+            )
+            .where(CreativeMediaItem.tenant_id == self._tenant_id)
+            .order_by(
+                CreativeMediaItem.creative_id,
+                CreativeMediaItem.creative_version,
+                CreativeMediaItem.position,
+            )
+        )
+        grouped: defaultdict[VersionKey, list[tuple[Asset, MediaUpload | None]]] = defaultdict(list)
+        for creative_id, version, asset, upload in result:
+            grouped[(creative_id, version)].append((asset, upload))
+        return {key: _image_list(entries) for key, entries in grouped.items()}
+
+    async def _item_runs(
+        self, lists: Mapping[VersionKey, _Image], policy: PolicySummary | None
+    ) -> dict[VersionKey, dict[UUID, StoredRun]]:
+        # NRC-32: per version and listed image, the newest succeeded image run of that image
+        # that is current (active policy, the image's checksum and stored version); without
+        # one, the newest succeeded run of it, which the gate reports as not validated.
+        if not lists:
+            return {}
+        content: list[ColumnElement[bool]] = []
+        listed: list[ColumnElement[bool]] = []
+        for (creative_id, version), image in lists.items():
+            of_version = and_(
+                ValidationRun.creative_id == creative_id, ValidationRun.creative_version == version
+            )
+            listed.append(
+                and_(of_version, ValidationRun.asset_id.in_([a.asset_id for a in image.items]))
+            )
+            if policy is None:
+                continue
+            content.extend(
+                and_(
+                    of_version,
+                    current_image_run(
+                        policy,
+                        checksum=item.checksum_sha256,
+                        asset_id=item.asset_id,
+                        s3_version_id=item.s3_version_id,
+                    ),
+                )
+                for item in image.items
+                if item.s3_version_id is not None
+            )
+        is_current = or_(*content) if content else false()
+        result = await self._db.scalars(
+            select(ValidationRun)
+            .where(
+                ValidationRun.tenant_id == self._tenant_id,
+                ValidationRun.input_kind == ValidationInputKind.IMAGE,
+                ValidationRun.state == ExecutionState.SUCCEEDED,
+                or_(*listed),
+            )
+            .ext(
+                distinct_on(
+                    ValidationRun.creative_id,
+                    ValidationRun.creative_version,
+                    ValidationRun.asset_id,
+                )
+            )
+            .order_by(
+                ValidationRun.creative_id,
+                ValidationRun.creative_version,
+                ValidationRun.asset_id,
+                case((is_current, 0), else_=1),
+                ValidationRun.created_at.desc(),
+                ValidationRun.id.desc(),
+            )
+        )
+        runs: defaultdict[VersionKey, dict[UUID, StoredRun]] = defaultdict(dict)
+        for run in result:
+            if run.asset_id is not None:
+                runs[creative_of(run)][run.asset_id] = _stored_run(run)
+        return runs
 
     async def _latest_runs(
         self,
         keys: Sequence[VersionKey],
         expected: Sequence[_ExpectedRun],
-        expected_images: Sequence[_ExpectedImage],
+        expected_media: Sequence[_ExpectedMedia],
         policy: PolicySummary | None,
     ) -> dict[VersionKey, dict[ValidationInputKind, StoredRun]]:
         # Per version and input kind, the newest succeeded run that is current (the active
-        # policy's bundle and version, the content's input_hash now and, for the image, the
-        # exact stored image); without one, the newest succeeded run, which the gate reports as
-        # stale.
+        # policy's bundle and version, the content's input_hash now and, for the image or video,
+        # the exact stored file); without one, the newest succeeded run, which the gate reports
+        # as stale.
         pins = image_run_pins.IMAGE_RUN_PINS
         content: list[ColumnElement[bool]] = [
             and_(
                 ValidationRun.creative_id == creative_id,
                 ValidationRun.creative_version == version,
-                ValidationRun.input_kind == ValidationInputKind.IMAGE,
+                ValidationRun.input_kind == kind,
                 ValidationRun.input_hash == checksum,
-                pins.pinned_to(pin),
+                pins.pinned_to(pin.asset_id, pin.s3_version_id),
             )
-            for creative_id, version, checksum, pin in expected_images
+            for creative_id, version, kind, checksum, pin in expected_media
         ]
         if expected:
             content.append(
@@ -486,19 +765,8 @@ class StateLoader:
         )
         runs: defaultdict[VersionKey, dict[ValidationInputKind, StoredRun]] = defaultdict(dict)
         for run in result:
-            stored = _StoredResult.model_validate(run.result)
-            runs[(run.creative_id, run.creative_version)][run.input_kind] = StoredRun(
-                id=run.id,
-                input_kind=run.input_kind,
-                outcome=run.outcome,
-                input_hash=run.input_hash,
-                policy_bundle_id=run.policy_bundle_id,
-                policy_bundle_version=run.policy_bundle_version,
-                rule_results=tuple(stored.rule_results),
-                coverage_gaps=tuple(stored.coverage_gaps),
-                image_pin=pins.pin_of(run) if run.input_kind is ValidationInputKind.IMAGE else None,
-                irb_flag=stored.irb_flag,
-            )
+            # Filtered by creative version above, so it has one.
+            runs[creative_of(run)][run.input_kind] = _stored_run(run)
         return runs
 
     async def _latest_snapshots(self, study_ids: set[UUID]) -> dict[UUID, LatestSnapshot | None]:
@@ -535,6 +803,57 @@ class StateLoader:
         return {study_id: self._snapshots[study_id] for study_id in study_ids}
 
 
+def current_image_run(
+    policy: PolicySummary,
+    *,
+    checksum: str | PinColumn[str],
+    asset_id: UUID | PinColumn[UUID],
+    s3_version_id: str | PinColumn[str | None],
+) -> ColumnElement[bool]:
+    """SQL condition on ValidationRun: an image run that clears this image now, checked under
+    the active policy against the image's checksum and exactly its stored object version.
+
+    The gate's per-image freshness rule (NRC-32), shared with the review queue
+    (app.services.review_status), which passes the columns of each listed image instead.
+    """
+    return and_(
+        ValidationRun.policy_bundle_id == policy.policy_bundle_id,
+        ValidationRun.policy_bundle_version == policy.version,
+        ValidationRun.input_hash == checksum,
+        image_run_pins.IMAGE_RUN_PINS.pinned_to(asset_id, s3_version_id),
+    )
+
+
+def _stored_run(run: ValidationRun) -> StoredRun:
+    stored = _StoredResult.model_validate(run.result)
+    is_media = run.input_kind in MEDIA_KINDS
+    return StoredRun(
+        id=run.id,
+        input_kind=run.input_kind,
+        outcome=run.outcome,
+        input_hash=run.input_hash,
+        policy_bundle_id=run.policy_bundle_id,
+        policy_bundle_version=run.policy_bundle_version,
+        rule_results=tuple(stored.rule_results),
+        coverage_gaps=tuple(stored.coverage_gaps),
+        image_pin=image_run_pins.IMAGE_RUN_PINS.pin_of(run) if is_media else None,
+        irb_flag=stored.irb_flag,
+    )
+
+
+def _image_list(entries: Sequence[tuple[Asset, MediaUpload | None]]) -> _Image:
+    # An image list in order: the first image stands for the version's image, every image's
+    # upload authorization once, everyone who added an image an author.
+    items = tuple(_manifest_asset(asset) for asset, _ in entries)
+    uploads = {upload.id: upload for _, upload in entries if upload is not None}
+    return _Image(
+        asset=items[0],
+        media=[authorization_of(upload) for upload in uploads.values()],
+        authors=frozenset(asset.created_by for asset, _ in entries),
+        items=items,
+    )
+
+
 def _expected_runs(rows: Mapping[VersionKey, _VersionRow]) -> list[_ExpectedRun]:
     # The brief and caption of each version, with the hash a current run of each must carry.
     expected: list[_ExpectedRun] = []
@@ -546,15 +865,38 @@ def _expected_runs(rows: Mapping[VersionKey, _VersionRow]) -> list[_ExpectedRun]
     return expected
 
 
-def _expected_images(images: Mapping[VersionKey, _Image]) -> list[_ExpectedImage]:
-    # The image of each version, when it has a stored object version (an image without one is
-    # never cleared, so no run of it is current).
-    expected: list[_ExpectedImage] = []
-    for (creative_id, version), image in images.items():
+def _expected_media(
+    rows: Mapping[VersionKey, _VersionRow], images: Mapping[VersionKey, _Image]
+) -> list[_ExpectedMedia]:
+    # The image or video of each version, when it has a stored object version (a file without
+    # one is never cleared, so no run of it is current).
+    expected: list[_ExpectedMedia] = []
+    for key, image in images.items():
         pin = _image_pin(image.asset)
         if pin is not None:
-            expected.append((creative_id, version, image.asset.checksum_sha256, pin))
+            kind = _media_kind(rows[key].post_format)
+            expected.append((*key, kind, image.asset.checksum_sha256, pin))
     return expected
+
+
+def _media_kind(post_format: PostFormat) -> ValidationInputKind:
+    # Which validation checks a version's file: video for a video format, else image.
+    if post_format in VIDEO_POST_FORMATS:
+        return ValidationInputKind.VIDEO
+    return ValidationInputKind.IMAGE
+
+
+def _manifest_asset(asset: Asset) -> ManifestAsset:
+    return ManifestAsset(
+        asset_id=asset.id,
+        checksum_sha256=asset.checksum_sha256,
+        s3_version_id=asset.s3_version_id,
+        mime_type=asset.mime_type,
+        size_bytes=asset.size_bytes,
+        width_px=asset.width_px,
+        height_px=asset.height_px,
+        duration_ms=asset.duration_ms,
+    )
 
 
 def _version_state(
@@ -565,19 +907,35 @@ def _version_state(
     runs: Mapping[ValidationInputKind, StoredRun],
     policy: PolicySummary | None,
     latest_snapshot: LatestSnapshot | None,
+    item_runs: Mapping[UUID, StoredRun],
+    archived: frozenset[UUID] | None,
 ) -> VersionState:
     # The one place a version's rows become its manifest, for single and batch loads alike.
+    # An image list (NRC-32) replaces the image run by one run per image, in the list's order.
     creative_id, version = key
+    items = () if image is None else image.items
     kinds = required_kinds(caption=row.caption, post_format=row.post_format)
+    if items:
+        kinds -= {ValidationInputKind.IMAGE}
     required_runs = {kind: run for kind, run in runs.items() if kind in kinds}
+    listed_runs = {
+        item.asset_id: item_runs[item.asset_id] for item in items if item.asset_id in item_runs
+    }
+    manifest_runs = [
+        _manifest_run(run)
+        for run in sorted(required_runs.values(), key=lambda run: _KIND_ORDER.index(run.input_kind))
+    ] + [_manifest_run(run, asset_id) for asset_id, run in listed_runs.items()]
     manifest = ApprovalManifest(
         creative=ManifestCreative(
             creative_id=creative_id,
             version=version,
-            authors=sorted(authors if image is None else authors | {image.generated_by}),
+            authors=sorted(authors if image is None else authors | image.authors),
         ),
         content=ManifestContent(
-            prompt=row.prompt, caption=row.caption, language=row.language, script=None
+            prompt=row.prompt,
+            caption=row.caption,
+            language=row.language,
+            script=row.video_script,
         ),
         placement=ManifestPlacement(
             channel=row.channel,
@@ -590,6 +948,7 @@ def _version_state(
             destination_url=row.destination_url,
         ),
         asset=None if image is None else image.asset,
+        assets=list(items) if items else None,
         study=ManifestStudy(
             study_id=row.study_id,
             snapshot_id=row.snapshot_id,
@@ -598,18 +957,7 @@ def _version_state(
         policy=None
         if policy is None
         else ManifestPolicy(policy_bundle_id=policy.policy_bundle_id, version=policy.version),
-        validation_runs=[
-            ManifestValidationRun(
-                input_kind=run.input_kind,
-                validation_run_id=run.id,
-                outcome=run.outcome,
-                input_hash=run.input_hash,
-                policy_bundle_version=run.policy_bundle_version,
-            )
-            for run in sorted(
-                required_runs.values(), key=lambda run: _KIND_ORDER.index(run.input_kind)
-            )
-        ],
+        validation_runs=manifest_runs,
         media_authorizations=[] if image is None else image.media,
     )
     return VersionState(
@@ -617,6 +965,21 @@ def _version_state(
         manifest=manifest,
         runs=required_runs,
         latest_snapshot=latest_snapshot,
+        item_runs=MappingProxyType(listed_runs),
+        archived_items=None
+        if archived is None
+        else frozenset(item.asset_id for item in items if item.asset_id in archived),
+    )
+
+
+def _manifest_run(run: StoredRun, asset_id: UUID | None = None) -> ManifestValidationRun:
+    return ManifestValidationRun(
+        input_kind=run.input_kind,
+        validation_run_id=run.id,
+        outcome=run.outcome,
+        input_hash=run.input_hash,
+        policy_bundle_version=run.policy_bundle_version,
+        asset_id=asset_id,
     )
 
 
@@ -635,10 +998,13 @@ def with_channel_account(state: VersionState, channel_account_id: UUID | None) -
 def with_channel_accounts(
     state: VersionState, accounts: Sequence[tuple[UUID, Channel]]
 ) -> VersionState:
-    # The state placed on every account the reviewer chose, in order. None or one account is
-    # the approval-manifest-v1 manifest (byte for byte as before NRC-68); two or more give
-    # approval-manifest-v2 with placement.channel_accounts and no channel_account_id.
-    if len(accounts) < MIN_MULTI_ACCOUNTS:
+    """The state placed on every account the reviewer chose, in order. None, or one account on
+    the draft's network, is the approval-manifest-v1 manifest (byte for byte as before NRC-68);
+    two or more, or one on another network (a Threads, LinkedIn or X account for a Facebook
+    draft), give approval-manifest-v2 with placement.channel_accounts and no channel_account_id,
+    so the manifest names the account's network."""
+    own_network = state.manifest.placement.channel
+    if not accounts or (len(accounts) < MIN_MULTI_ACCOUNTS and accounts[0][1] is own_network):
         return with_channel_account(state, accounts[0][0] if accounts else None)
     manifest = state.manifest
     placement = ManifestPlacement.model_validate(
@@ -677,7 +1043,8 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
     single-account manifest: its account is on the draft's own network."""
     placement = manifest.placement
     blockers: list[ApprovalBlocker] = []
-    mime_type = None if manifest.asset is None else manifest.asset.mime_type
+    asset, items = manifest.asset, manifest.assets
+    item_types = [item.mime_type for item in items] if items else None
     for account in placement.channel_accounts or ():
         if account.channel is placement.channel:
             continue
@@ -685,8 +1052,10 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
             placement.channel,
             placement.post_format,
             account.channel,
-            mime_type=mime_type,
+            mime_type=None if asset is None else asset.mime_type,
             has_link=placement.destination_url is not None,
+            size_bytes=None if asset is None else asset.size_bytes,
+            item_mime_types=item_types,
         )
         if not fits:
             blockers.append(
@@ -699,11 +1068,59 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
                 )
             )
             continue
+        if items and account.channel in CROSS_NETWORK_FORMATS:
+            blockers.extend(_items_refused_by(account, placement.post_format, items))
+        too_long = over_limit(Network(account.channel.value), manifest.content.caption)
+        if too_long is not None:
+            blockers.append(
+                _blocker(
+                    BlockerCode.CAPTION_TOO_LONG,
+                    account_id=account.channel_account_id,
+                    message=f"The caption is {too_long.length} characters as "
+                    f"{account.channel.value} counts them; it takes {too_long.max_chars}. "
+                    f"Drop the account or shorten the caption.",
+                )
+            )
         blockers.extend(
             _for_account(blocker, account.channel_account_id)
             for blocker in media_blockers(manifest.media_authorizations, account.channel, now)
             if blocker.code is BlockerCode.MEDIA_CHANNEL_NOT_PERMITTED
         )
+    return blockers
+
+
+def _items_refused_by(
+    account: ManifestAccount, post_format: PostFormat, items: Sequence[ManifestAsset]
+) -> list[ApprovalBlocker]:
+    # NRC-34/36: an image list going to a Threads or LinkedIn account as one post meets that
+    # network's own count, type and size limits. Each refusal names the account, and the image
+    # and its place when it is about one image.
+    network = account.channel.value
+    blockers: list[ApprovalBlocker] = []
+    for refusal in item_refusals(account.channel, post_format, items):
+        if refusal.position is None:
+            message = (
+                f"A {network} account does not take {len(items)} images as one post. Drop the "
+                "account or change the image list."
+            )
+            blockers.append(
+                _blocker(
+                    BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED,
+                    account_id=account.channel_account_id,
+                    message=message,
+                )
+            )
+            continue
+        message = (
+            f"A {network} account does not take image {refusal.position + 1} of the list "
+            f"({refusal.details['reason']}). Drop the account or change the image list."
+        )
+        blocker = _blocker(
+            BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED,
+            account_id=account.channel_account_id,
+            message=message,
+        )
+        blockers.append(_for_item(blocker, items[refusal.position], refusal.position))
     return blockers
 
 
@@ -719,6 +1136,8 @@ def required_kinds(
         kinds.add(ValidationInputKind.TEXT)
     if post_format in IMAGE_POST_FORMATS:
         kinds.add(ValidationInputKind.IMAGE)
+    if post_format in VIDEO_POST_FORMATS:
+        kinds.add(ValidationInputKind.VIDEO)
     return frozenset(kinds)
 
 
@@ -743,23 +1162,142 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
     blockers.extend(_study_blockers(manifest.study, state.latest_snapshot, now))
     if manifest.policy is None:
         blockers.append(_blocker(BlockerCode.NO_ACTIVE_POLICY))
+    if manifest.manifest_schema == CLIENT_MANIFEST_SCHEMA:
+        blockers.extend(_client_blockers(manifest))
+        blockers.extend(
+            media_blockers(manifest.media_authorizations, manifest.placement.channel, now)
+        )
+        return Evaluation(blockers, [])
     kinds = required_kinds(
         caption=manifest.content.caption, post_format=manifest.placement.post_format
     )
+    if manifest.assets:
+        kinds -= {ValidationInputKind.IMAGE}
     if ValidationInputKind.IMAGE in kinds and manifest.asset is None:
         blockers.append(_blocker(BlockerCode.IMAGE_MISSING))
+    if ValidationInputKind.VIDEO in kinds and manifest.asset is None:
+        blockers.append(_blocker(BlockerCode.VIDEO_MISSING))
+    if manifest.placement.post_format in TEXT_POST_FORMATS and manifest.content.caption is None:
+        blockers.append(_blocker(BlockerCode.CAPTION_MISSING))
     adjudications: list[RequiredAdjudication] = []
+    gaps: list[RequiredGapAcknowledgement] = []
     for kind in sorted(kinds, key=_KIND_ORDER.index):
         expected = _expected_hash(kind, manifest)
         if expected is None:
             continue
-        run_blockers, run_items = _run_gate(
+        run = _run_gate(
             kind, state.runs.get(kind), expected, _image_pin(manifest.asset), manifest.policy
         )
-        blockers.extend(run_blockers)
-        adjudications.extend(run_items)
+        blockers.extend(run.blockers)
+        adjudications.extend(run.adjudications_required)
+        gaps.extend(run.gap_acknowledgements_required)
+    items = _items_gate(state)
+    blockers.extend(items.blockers)
+    adjudications.extend(items.adjudications_required)
+    gaps.extend(items.gap_acknowledgements_required)
     blockers.extend(media_blockers(manifest.media_authorizations, manifest.placement.channel, now))
-    return Evaluation(blockers, adjudications)
+    return Evaluation(blockers, adjudications, gaps)
+
+
+def _items_gate(state: VersionState) -> Evaluation:
+    # NRC-32: an image list must suit the draft's network as one post, no image may be archived,
+    # and each image needs its own current image run, judged like a single image's. Blockers
+    # name the image and its place.
+    manifest = state.manifest
+    items = manifest.assets or []
+    if not items:
+        return Evaluation([], [])
+    archived = state.archived_items
+    if archived is None:
+        # Fail closed: a list is never judged without knowing which images are archived.
+        raise AppError("The approval gate needs the archive state of the listed images.")
+    placement = manifest.placement
+    blockers = [
+        _for_item(blocker, item, position)
+        for blocker, item, position in _items_unsupported(
+            placement.channel, placement.post_format, items
+        )
+    ]
+    adjudications: list[RequiredAdjudication] = []
+    gaps: list[RequiredGapAcknowledgement] = []
+    for position, item in enumerate(items):
+        if item.asset_id in archived:
+            blockers.append(_for_item(_blocker(BlockerCode.ASSET_ARCHIVED), item, position))
+        run = _run_gate(
+            ValidationInputKind.IMAGE,
+            state.item_runs.get(item.asset_id),
+            item.checksum_sha256,
+            _image_pin(item),
+            manifest.policy,
+        )
+        blockers.extend(_for_item(blocker, item, position) for blocker in run.blockers)
+        adjudications.extend(run.adjudications_required)
+        gaps.extend(run.gap_acknowledgements_required)
+    return Evaluation(blockers, adjudications, gaps)
+
+
+def _items_unsupported(
+    channel: Channel, post_format: PostFormat, items: Sequence[ManifestAsset]
+) -> list[tuple[ApprovalBlocker, ManifestAsset | None, int | None]]:
+    # What the network's multi_image rule refuses: the format or count (the whole list), or an
+    # image's type (that image).
+    rule = multi_image_rule(channel, post_format)
+    if rule is None or item_count_refusal(rule, len(items)) is not None:
+        return [(_blocker(BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED), None, None)]
+    return [
+        (_blocker(BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED), item, position)
+        for position, item in enumerate(items)
+        if item.mime_type not in rule.mime_types
+    ]
+
+
+def _for_item(
+    blocker: ApprovalBlocker, item: ManifestAsset | None, position: int | None
+) -> ApprovalBlocker:
+    if item is None:
+        return blocker
+    return blocker.model_copy(update={"asset_id": item.asset_id, "position": position})
+
+
+def _client_blockers(manifest: ApprovalManifest) -> list[ApprovalBlocker]:
+    # A validation-only version: an image post needs its image, and the report must pass.
+    blockers = []
+    if manifest.placement.post_format in IMAGE_POST_FORMATS and manifest.asset is None:
+        blockers.append(_report_blocker(BlockerCode.IMAGE_MISSING))
+    code = report_gate(manifest.validation_report, manifest.policy)
+    if code is not None:
+        blockers.append(_report_blocker(code))
+    return blockers
+
+
+def report_gate(
+    report: ManifestValidationReport | None, policy: ManifestPolicy | None
+) -> BlockerCode | None:
+    """Why a validation-only version's report does not clear it, or None when it does.
+
+    It clears only a finished report checked against the active policy version that passed with
+    no blockers (ready_for_approval): the same report content_status calls READY_FOR_APPROVAL.
+    Without an active policy NO_ACTIVE_POLICY already blocks.
+    """
+    if report is None or report.state is not ExecutionState.SUCCEEDED:
+        return BlockerCode.VALIDATION_MISSING
+    if policy is not None and (
+        report.policy_bundle_id != policy.policy_bundle_id
+        or report.policy_bundle_version != policy.version
+    ):
+        return BlockerCode.VALIDATION_STALE
+    if report.outcome is Outcome.FAIL:
+        return BlockerCode.VALIDATION_FAILED
+    if report.outcome is Outcome.NEEDS_REVIEW:
+        return BlockerCode.VALIDATION_UNRESOLVED
+    if report.outcome is not Outcome.PASS or not report.ready_for_approval:
+        return BlockerCode.VALIDATION_INCOMPLETE
+    return None
+
+
+def _report_blocker(code: BlockerCode) -> ApprovalBlocker:
+    # The manifest's validation_report names the report; no run or rule is the cause alone.
+    return _blocker(code, message=_REPORT_MESSAGES[code])
 
 
 def media_blockers(
@@ -803,24 +1341,24 @@ def stale_findings(
             )
         )
     else:
-        if approved.asset != now_manifest.asset:
+        if approved.asset != now_manifest.asset or approved.assets != now_manifest.assets:
             findings.append(
-                StaleFinding(
-                    StaleReason.ASSET_CHANGED,
-                    {
-                        "approved_asset_id": _asset_id(approved.asset),
-                        "current_asset_id": _asset_id(now_manifest.asset),
-                    },
-                )
+                StaleFinding(StaleReason.ASSET_CHANGED, _asset_change(approved, now_manifest))
             )
-        if approved.validation_runs != now_manifest.validation_runs:
+        # Compared as a set: reordering a list's images changes the asset list (above), not
+        # the runs that checked them.
+        if (
+            _run_set(approved.validation_runs) != _run_set(now_manifest.validation_runs)
+            or approved.validation_report != now_manifest.validation_report
+        ):
             findings.append(
                 StaleFinding(
                     StaleReason.VALIDATION_CHANGED,
                     {
                         "approved_runs": _run_ids(approved.validation_runs),
                         "current_runs": _run_ids(now_manifest.validation_runs),
-                    },
+                    }
+                    | _report_ids(approved.validation_report, now_manifest.validation_report),
                 )
             )
     if _image_unchecked(approved):
@@ -862,6 +1400,10 @@ def _image_unchecked(approved: ApprovalManifest) -> bool:
         return False
     if approved.asset is None:
         return True
+    if approved.manifest_schema == CLIENT_MANIFEST_SCHEMA:
+        # A client post's image is checked in its validation report, pinned to the version's
+        # media; a report that clears the gate had to complete that image check.
+        return report_gate(approved.validation_report, approved.policy) is not None
     return all(run.input_kind is not ValidationInputKind.IMAGE for run in approved.validation_runs)
 
 
@@ -950,16 +1492,17 @@ def _expected_hash(kind: ValidationInputKind, manifest: ApprovalManifest) -> str
 
 
 def _content_hash(
-    kind: ValidationInputKind, *, prompt: str, caption: str | None, checksum: str | None
+    kind: ValidationInputKind, *, prompt: str | None, caption: str | None, checksum: str | None
 ) -> str | None:
     # What a current run of this kind must have checked. None: nothing to check (no caption or
-    # no image yet). Brief and caption hashes are the ones the validation worker stores.
-    if kind is ValidationInputKind.IMAGE:
+    # no image or video yet). Brief and caption hashes are the ones the validation worker stores.
+    if kind in MEDIA_KINDS:
         return checksum
     if kind is ValidationInputKind.TEXT:
         return None if caption is None else input_hash(kind, caption)
     if kind is ValidationInputKind.BRIEF:
-        return input_hash(kind, prompt)
+        # Only generated versions get here, and they always have a prompt.
+        return None if prompt is None else input_hash(kind, prompt)
     # Image text is advice, not an approval input (api#56): a kind that gets here by mistake must
     # not be checked against the brief's hash.
     raise AppError(f"No approval content hash for input kind {kind.value}.")
@@ -978,42 +1521,45 @@ def _run_gate(
     expected_hash: str,
     expected_pin: ImageRunPin | None,
     policy: ManifestPolicy | None,
-) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
-    is_image = kind is ValidationInputKind.IMAGE
+) -> Evaluation:
+    is_media = kind in MEDIA_KINDS
     if run is None:
-        code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_MISSING
-        return [_blocker(code, kind=kind)], []
+        code = _NOT_VALIDATED.get(kind, BlockerCode.VALIDATION_MISSING)
+        return Evaluation([_blocker(code, kind=kind)], [])
     if policy is None:
         # NO_ACTIVE_POLICY already blocks; nothing can be current without a policy.
-        return [], []
+        return Evaluation([], [])
     if (
         run.policy_bundle_id != policy.policy_bundle_id
         or run.policy_bundle_version != policy.version
         or run.input_hash != expected_hash
         # Equal bytes are not enough: the run must have checked this asset's stored version.
-        or (is_image and (expected_pin is None or run.image_pin != expected_pin))
+        or (is_media and (expected_pin is None or run.image_pin != expected_pin))
     ):
-        code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_STALE
-        return [_blocker(code, kind=kind, run_id=run.id)], []
+        code = _NOT_VALIDATED.get(kind, BlockerCode.VALIDATION_STALE)
+        return Evaluation([_blocker(code, kind=kind, run_id=run.id)], [])
     return _result_gate(run)
 
 
-def _result_gate(run: StoredRun) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
-    # The run is current; what its outcome and rule results allow.
+def _result_gate(run: StoredRun) -> Evaluation:
+    # The run is current; what its outcome, rule results and coverage gaps allow.
     blockers: list[ApprovalBlocker] = []
     items: list[RequiredAdjudication] = []
     failed = run.outcome is Outcome.FAIL
+    unread = _unread_codes(run)
     for result in run.rule_results:
         value = result.result
         if value is RuleResultValue.FAIL and result.mandatory:
             failed = True
         elif value is RuleResultValue.UNABLE_TO_ASSESS and result.mandatory:
+            unread_code = unread.get(result.rule_id)
             blockers.append(
                 _blocker(
                     BlockerCode.RULE_UNABLE_TO_ASSESS,
                     kind=run.input_kind,
                     run_id=run.id,
                     rule_id=result.rule_id,
+                    message=None if unread_code is None else _UNREAD_MESSAGES[unread_code],
                 )
             )
         elif value is RuleResultValue.NEEDS_REVIEW or value is RuleResultValue.FAIL:
@@ -1029,18 +1575,38 @@ def _result_gate(run: StoredRun) -> tuple[list[ApprovalBlocker], list[RequiredAd
             )
     if failed:
         # A FAIL can't be adjudicated away, so nothing else about the run matters.
-        return [_blocker(BlockerCode.VALIDATION_FAILED, kind=run.input_kind, run_id=run.id)], []
-    if uncovered_gaps(run):
+        return Evaluation(
+            [_blocker(BlockerCode.VALIDATION_FAILED, kind=run.input_kind, run_id=run.id)], []
+        )
+    reviewable = reviewable_gaps(run)
+    # All or nothing: one gap a reviewer can't clear keeps the run blocked, whatever else it has.
+    clearable = len(reviewable) == len(uncovered_gaps(run))
+    if not clearable:
         blockers.append(
             _blocker(BlockerCode.VALIDATION_INCOMPLETE, kind=run.input_kind, run_id=run.id)
         )
-    if run.outcome is None or _STRICTNESS[run.outcome] > _STRICTNESS[explained_outcome(run)]:
-        # Stricter than the rule results make it (NEEDS_REVIEW with every rule passed, or no
-        # outcome): something outside the rules decided it, so a reviewer can't settle it.
+    explained = explained_outcome(run)
+    if clearable and reviewable:
+        # The gaps the approver acknowledges are what hold the run at NEEDS_REVIEW.
+        explained = max(explained, Outcome.NEEDS_REVIEW, key=_STRICTNESS.__getitem__)
+    if run.outcome is None or _STRICTNESS[run.outcome] > _STRICTNESS[explained]:
+        # Stricter than the rule results and reviewable gaps make it (NEEDS_REVIEW with every rule
+        # passed and no such gap, or no outcome): something outside them decided it, so a
+        # reviewer can't settle it.
         blockers.append(
             _blocker(BlockerCode.VALIDATION_UNRESOLVED, kind=run.input_kind, run_id=run.id)
         )
-    return blockers, items
+    gaps = [
+        RequiredGapAcknowledgement(
+            validation_run_id=run.id,
+            input_kind=run.input_kind,
+            gap_id=identifier,
+            code=code,
+            reason=gap.reason,
+        )
+        for identifier, code, gap in reviewable
+    ]
+    return Evaluation(blockers, items, gaps)
 
 
 def explained_outcome(run: StoredRun) -> Outcome:
@@ -1068,7 +1634,36 @@ def uncovered_gaps(run: StoredRun) -> list[CoverageGap]:
     return [gap for gap in run.coverage_gaps if gap.rule_id not in with_result]
 
 
-def _authorization(upload: MediaUpload) -> ManifestMediaAuthorization:
+def gap_id(code: CoverageGapCode, position: int) -> str:
+    # A gap's id within its run: its code and its place in the run's coverage_gaps. A stored run
+    # is never changed, so the id stays the same for as long as the run is the current one.
+    return f"{code.value}:{position}"
+
+
+def reviewable_gaps(run: StoredRun) -> list[tuple[str, CoverageGapCode, CoverageGap]]:
+    """The run's uncovered gaps a reviewer may acknowledge (REVIEWABLE_GAPS), with their ids.
+
+    A gap without a code (stored before codes existed) is never reviewable.
+    """
+    with_result = {result.rule_id for result in run.rule_results}
+    return [
+        (gap_id(gap.code, position), gap.code, gap)
+        for position, gap in enumerate(run.coverage_gaps)
+        if gap.rule_id not in with_result and gap.code is not None and gap.code in REVIEWABLE_GAPS
+    ]
+
+
+def _unread_codes(run: StoredRun) -> dict[str, CoverageGapCode]:
+    # The rules of an image run whose text was not read, and why (the code of the rule's gap).
+    return {
+        gap.rule_id: gap.code
+        for gap in run.coverage_gaps
+        if gap.rule_id is not None and gap.code is not None and gap.code in _UNREAD_MESSAGES
+    }
+
+
+def authorization_of(upload: MediaUpload) -> ManifestMediaAuthorization:
+    # The upload's usage authorization as the manifest records it.
     return ManifestMediaAuthorization(
         upload_id=upload.id,
         identifiable_person=upload.identifiable_person,
@@ -1076,6 +1671,22 @@ def _authorization(upload: MediaUpload) -> ManifestMediaAuthorization:
         permitted_channels=sorted(upload.permitted_channels),
         authorization_expires_at=upload.authorization_expires_at,
     )
+
+
+def _asset_change(approved: ApprovalManifest, now: ApprovalManifest) -> dict[str, object]:
+    details: dict[str, object] = {
+        "approved_asset_id": _asset_id(approved.asset),
+        "current_asset_id": _asset_id(now.asset),
+    }
+    if approved.assets is not None or now.assets is not None:
+        # NRC-32: the image lists, in order (empty for a single image).
+        details["approved_asset_ids"] = [str(a.asset_id) for a in approved.assets or ()]
+        details["current_asset_ids"] = [str(a.asset_id) for a in now.assets or ()]
+    return details
+
+
+def _run_set(runs: Sequence[ManifestValidationRun]) -> set[str]:
+    return {run.model_dump_json() for run in runs}
 
 
 def _asset_id(asset: ManifestAsset | None) -> str | None:
@@ -1088,3 +1699,15 @@ def _policy_version(policy: ManifestPolicy | None) -> int | None:
 
 def _run_ids(runs: Sequence[ManifestValidationRun]) -> list[str]:
     return [str(run.validation_run_id) for run in runs]
+
+
+def _report_ids(
+    approved: ManifestValidationReport | None, current: ManifestValidationReport | None
+) -> dict[str, object]:
+    # Only validation-only manifests have a report; v1 findings keep their exact details.
+    if approved is None and current is None:
+        return {}
+    return {
+        "approved_report_id": None if approved is None else str(approved.report_id),
+        "current_report_id": None if current is None else str(current.report_id),
+    }

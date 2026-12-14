@@ -15,25 +15,52 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from fractions import Fraction
 from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationNotPassedError
-from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
-from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, media_kind
+from app.models import (
+    Asset,
+    ClientCreative,
+    ClientCreativeVersion,
+    Creative,
+    CreativeVersion,
+    MediaUpload,
+    StudySnapshot,
+)
+from app.models.enums import (
+    TEXT_POST_FORMATS,
+    VIDEO_POST_FORMATS,
+    CreativeKind,
+    IdentifiablePerson,
+    MediaKind,
+    PostFormat,
+    RecruitmentStatus,
+    media_kind,
+)
+from app.models.studies import missing_wording
+from app.schemas.approvals import BlockerCode
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
-from app.services.channel_capabilities import capability_record, format_rule, instagram
-from app.services.eligibility import assert_generation_allowed
+from app.services.approval_gate import StateLoader, report_gate
+from app.services.approval_gate_client import client_version_state
+from app.services.caption_limits import over_limit
+from app.services.channel_capabilities import (
+    capability_record,
+    format_rule,
+    instagram,
+    parse_aspect_ratio,
+)
+from app.services.eligibility import assert_generation_allowed, assert_video_validated
 from app.services.uploads import authorization_status
+from app.services.validations import AssetPin
 
 
 class BlockReason(StrEnum):
@@ -56,8 +83,14 @@ class BlockReason(StrEnum):
     CONTENT_TYPE_NOT_APPROVED = "CONTENT_TYPE_NOT_APPROVED"
     CREATIVE_EDITED = "CREATIVE_EDITED"
     STUDY_CLOSED = "STUDY_CLOSED"
+    # No approved claims or required disclosures yet: an internal draft study (NRC-72);
+    # details.missing says which.
+    STUDY_NOT_READY = "STUDY_NOT_READY"
     # The brief has no PASS against the active policy version (new rules, or never validated).
     VALIDATION_NOT_CURRENT = "VALIDATION_NOT_CURRENT"
+    # A video post (NRC-9) whose video has no PASS of exactly this file under the active policy;
+    # details.status and details.validation_run_id as in VALIDATION_NOT_PASSED.
+    VIDEO_NOT_VALIDATED = "VIDEO_NOT_VALIDATED"
     CAPTION_MISSING = "CAPTION_MISSING"
     # Over the network's caption limits (Instagram: 2,200 characters, 30 hashtags, 20 mentions).
     CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
@@ -79,6 +112,9 @@ class BlockReason(StrEnum):
     MEDIA_NOT_AUTHORIZED = "MEDIA_NOT_AUTHORIZED"
     MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
     CHANNEL_NOT_SUPPORTED = "CHANNEL_NOT_SUPPORTED"
+    # content_type "text" for a version with an image post format, or an image content type for
+    # a text post (NRC-14). details: content_type, post_format.
+    CONTENT_TYPE_MISMATCH = "CONTENT_TYPE_MISMATCH"
     PUBLISHING_DISABLED = "PUBLISHING_DISABLED"
     MEDIA_STORAGE_UNAVAILABLE = "MEDIA_STORAGE_UNAVAILABLE"
     ACCOUNT_TOKEN_MISSING = "ACCOUNT_TOKEN_MISSING"  # noqa: S105  reason code, not a credential
@@ -103,8 +139,12 @@ MESSAGES: Final = {
     "Story). Publish it as the approved format, or get an approval for this one.",
     BlockReason.CREATIVE_EDITED: "The creative was edited after this version was approved.",
     BlockReason.STUDY_CLOSED: "The study is closed to recruitment.",
+    BlockReason.STUDY_NOT_READY: "The study has no approved claims or required disclosures "
+    "yet, so it is an internal draft and cannot be published.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "
     "policy (the rules may have changed).",
+    BlockReason.VIDEO_NOT_VALIDATED: "The video has not passed video validation against the "
+    "active policy. Validate the video and get it approved again.",
     BlockReason.CAPTION_MISSING: "A text post needs a caption on the approved version.",
     BlockReason.CAPTION_TOO_LONG: "The caption is longer than this network accepts.",
     BlockReason.CAPTION_TOO_MANY_HASHTAGS: "The caption has more hashtags than this network "
@@ -130,6 +170,8 @@ MESSAGES: Final = {
     BlockReason.MEDIA_NOT_AUTHORIZED: "The media file has no usage authorization for this channel.",
     BlockReason.MEDIA_AUTHORIZATION_EXPIRED: "The media file's usage authorization has expired.",
     BlockReason.CHANNEL_NOT_SUPPORTED: "Publishing to this channel is not built yet.",
+    BlockReason.CONTENT_TYPE_MISMATCH: "The content type does not fit the version's post format: "
+    "a text post goes out as content_type text, and only a text post does.",
     BlockReason.PUBLISHING_DISABLED: "Publishing is switched off in this environment.",
     BlockReason.MEDIA_STORAGE_UNAVAILABLE: "Media storage is not configured for the worker.",
     BlockReason.ACCOUNT_TOKEN_MISSING: "The account has no usable Meta access. Reconnect it.",
@@ -190,6 +232,8 @@ class ContentTarget:
     asset_ids: tuple[UUID, ...]
     # The account's network: its capability record decides media and caption limits.
     network: Network
+    # Which creative creative_id names: a validation-only one is cleared by its report (NRC-40).
+    creative_kind: CreativeKind = CreativeKind.CREATIVE
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +243,14 @@ class MediaObject:
     key: str
     version_id: str | None
     mime_type: str
+    # What the Threads, LinkedIn and X publishers bind a post to (and X re-checks the bytes
+    # against): the asset's id, size, SHA-256 and pixel size, and whether it was AI-generated.
+    asset_id: UUID | None = None
+    size_bytes: int | None = None
+    checksum_sha256: str | None = None
+    width_px: int | None = None
+    height_px: int | None = None
+    generated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,15 +283,17 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     Raises:
         PublicationBlockedError: the first check that fails.
     """
+    client = target.creative_kind is CreativeKind.CLIENT_CREATIVE
+    head = ClientCreative if client else Creative
+    version = ClientCreativeVersion if client else CreativeVersion
     row = (
         await db.execute(
-            select(Creative.current_version, Creative.study_id, CreativeVersion.caption)
+            select(head.current_version, head.study_id, version.caption, version.post_format)
             .join(
-                CreativeVersion,
-                (CreativeVersion.creative_id == Creative.id)
-                & (CreativeVersion.version == target.creative_version),
+                version,
+                (version.creative_id == head.id) & (version.version == target.creative_version),
             )
-            .where(Creative.tenant_id == target.tenant_id, Creative.id == target.creative_id)
+            .where(head.tenant_id == target.tenant_id, head.id == target.creative_id)
         )
     ).one_or_none()
     if row is None or row.current_version != target.creative_version:
@@ -247,22 +301,35 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
             BlockReason.CREATIVE_EDITED,
             current_version=None if row is None else row.current_version,
         )
-    status = await db.scalar(
-        select(StudySnapshot.recruitment_status)
-        .where(StudySnapshot.tenant_id == target.tenant_id, StudySnapshot.study_id == row.study_id)
-        .order_by(StudySnapshot.version.desc())
-        .limit(1)
-    )
-    if status is not RecruitmentStatus.RECRUITING:
-        raise blocked(BlockReason.STUDY_CLOSED)
-    try:
-        await assert_generation_allowed(
-            db, target.tenant_id, target.creative_id, target.creative_version
+    study = (
+        await db.execute(
+            select(StudySnapshot.recruitment_status, StudySnapshot.facts)
+            .where(
+                StudySnapshot.tenant_id == target.tenant_id,
+                StudySnapshot.study_id == row.study_id,
+            )
+            .order_by(StudySnapshot.version.desc())
+            .limit(1)
         )
-    except ValidationNotPassedError as error:
-        raise blocked(
-            BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
-        ) from None
+    ).one_or_none()
+    if study is None or study.recruitment_status is not RecruitmentStatus.RECRUITING:
+        raise blocked(BlockReason.STUDY_CLOSED)
+    if missing := missing_wording(study.facts):
+        raise blocked(BlockReason.STUDY_NOT_READY, missing=[wording.value for wording in missing])
+    if client:
+        await _check_client_report(db, target)
+    else:
+        try:
+            await assert_generation_allowed(
+                db, target.tenant_id, target.creative_id, target.creative_version
+            )
+        except ValidationNotPassedError as error:
+            raise blocked(
+                BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
+            ) from None
+    check_post_format(row.post_format, target.content_type)
+    if not client and row.post_format in VIDEO_POST_FORMATS:
+        await _check_video_validated(db, target)
     story = target.content_type is ContentType.STORY
     if not story:
         # A Story is sent without its caption, so the caption limits do not apply to it.
@@ -277,13 +344,115 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     )
 
 
+async def check_version_format(
+    db: AsyncSession,
+    creative_id: UUID,
+    version: int,
+    content_type: ContentType,
+    visible: Sequence[ColumnElement[bool]],
+) -> None:
+    """check_post_format against the stored version, among the creatives the visible filters
+    allow. A missing or hidden version is left to the later checks (not found, CREATIVE_EDITED),
+    so nothing is said about it. A read only, so it may run before the approval guard.
+
+    Raises:
+        PublicationBlockedError: CONTENT_TYPE_MISMATCH.
+    """
+    post_format = await db.scalar(
+        select(CreativeVersion.post_format)
+        .join(
+            Creative,
+            (Creative.tenant_id == CreativeVersion.tenant_id)
+            & (Creative.id == CreativeVersion.creative_id),
+        )
+        .where(*visible, Creative.id == creative_id, CreativeVersion.version == version)
+    )
+    if post_format is not None:
+        check_post_format(post_format, content_type)
+
+
+def check_post_format(post_format: PostFormat, content_type: ContentType) -> None:
+    """A text post (NRC-14) is published as content_type text, and nothing else is: a text
+    version has no image to send, and an image version would go out without its image.
+
+    Raises:
+        PublicationBlockedError: CONTENT_TYPE_MISMATCH, naming both values.
+    """
+    if (post_format in TEXT_POST_FORMATS) != (content_type is ContentType.TEXT):
+        raise blocked(
+            BlockReason.CONTENT_TYPE_MISMATCH,
+            content_type=content_type.value,
+            post_format=post_format.value,
+        )
+
+
+async def _check_client_report(db: AsyncSession, target: ContentTarget) -> None:
+    """A validation-only version is published only while its validation report clears it, by
+    the approval gate's own rule (app.services.approval_gate.report_gate).
+
+    Raises:
+        PublicationBlockedError: VALIDATION_NOT_CURRENT, details.status the gate's blocker
+            code (no active policy: NO_ACTIVE_POLICY).
+    """
+    loader = StateLoader(db, target.tenant_id)
+    state = await client_version_state(
+        db, loader, target.tenant_id, target.creative_id, target.creative_version
+    )
+    if state is None:
+        raise blocked(BlockReason.CREATIVE_EDITED, current_version=None)
+    manifest = state.manifest
+    code = (
+        BlockerCode.NO_ACTIVE_POLICY
+        if manifest.policy is None
+        else report_gate(manifest.validation_report, manifest.policy)
+    )
+    if code is not None:
+        raise blocked(BlockReason.VALIDATION_NOT_CURRENT, status=code.value)
+
+
+async def _check_video_validated(db: AsyncSession, target: ContentTarget) -> None:
+    # The approval gate already required this; re-read at send time like the brief, since a new
+    # policy version makes the video validate again.
+    video_asset_id = await db.scalar(
+        select(CreativeVersion.video_asset_id).where(
+            CreativeVersion.tenant_id == target.tenant_id,
+            CreativeVersion.creative_id == target.creative_id,
+            CreativeVersion.version == target.creative_version,
+        )
+    )
+    asset = None
+    if video_asset_id is not None:
+        asset = (
+            await db.execute(
+                select(Asset.checksum_sha256, Asset.s3_version_id).where(
+                    Asset.tenant_id == target.tenant_id, Asset.id == video_asset_id
+                )
+            )
+        ).one_or_none()
+    if video_asset_id is None or asset is None:
+        raise blocked(BlockReason.VIDEO_NOT_VALIDATED, status="NOT_VALIDATED")
+    pin = AssetPin(video_asset_id, asset.checksum_sha256, asset.s3_version_id)
+    try:
+        await assert_video_validated(
+            db, target.tenant_id, target.creative_id, target.creative_version, pin
+        )
+    except ValidationNotPassedError as error:
+        details = error.details or {}
+        raise blocked(
+            BlockReason.VIDEO_NOT_VALIDATED,
+            status=details.get("status"),
+            validation_run_id=details.get("validation_run_id"),
+        ) from None
+
+
 def item_limits(
     record: CapabilityRecord, content_type: ContentType, mime_type: str
 ) -> ItemLimits | None:
     """The limits one media item of this content type must meet on this network.
 
-    The content type's rule says which file types it takes. A carousel or multi-photo item also
-    meets the network's single image (or video) rule: size and shape. A Story item meets the
+    The content type's rule says which file types it takes; a rule that lists none (Threads'
+    carousel) takes the types of the network's single image or video rule (NRC-34). A carousel
+    or multi-photo item also meets that single rule: size and shape. A Story item meets the
     Story rule and the single image or video size; the Story's stated shape is for video only.
     None when the network has no rule for the content type.
     """
@@ -302,8 +471,9 @@ def item_limits(
     shape: FormatRule | None = single
     if content_type is ContentType.STORY:
         shape = rule if not image else None
+    types = rule.mime_types or (() if single is None else single.mime_types)
     return ItemLimits(
-        rule.mime_types,
+        types,
         max_bytes,
         None if shape is None else shape.min_aspect_ratio,
         None if shape is None else shape.max_aspect_ratio,
@@ -451,6 +621,12 @@ def _check_item(
         key=asset.s3_key,
         version_id=asset.s3_version_id,
         mime_type=asset.mime_type,
+        asset_id=asset.id,
+        size_bytes=asset.size_bytes,
+        checksum_sha256=asset.checksum_sha256,
+        width_px=asset.width_px,
+        height_px=asset.height_px,
+        generated=asset.origin == AssetOrigin.GENERATED.value,
     )
 
 
@@ -491,7 +667,8 @@ def _check_instagram_image(network: Network, asset: Asset) -> None:
 def check_caption(network: Network, caption: str | None) -> None:
     """Check the network's caption limits: length, hashtags and @mentions.
 
-    Length counts characters (code points); Instagram does not say how it counts emoji.
+    Length is counted as the network counts it (caption_limits: weighted on X, emoji as bytes
+    on Threads, characters elsewhere; Instagram does not say how it counts emoji).
 
     Raises:
         PublicationBlockedError: CAPTION_TOO_LONG, CAPTION_TOO_MANY_HASHTAGS or
@@ -499,10 +676,11 @@ def check_caption(network: Network, caption: str | None) -> None:
     """
     if not caption:
         return
-    record = capability_record(network.value)
-    limit = None if record is None else record.text_max_chars
-    if limit is not None and len(caption) > limit:
-        raise blocked(BlockReason.CAPTION_TOO_LONG, length=len(caption), max_chars=limit)
+    too_long = over_limit(network, caption)
+    if too_long is not None:
+        raise blocked(
+            BlockReason.CAPTION_TOO_LONG, length=too_long.length, max_chars=too_long.max_chars
+        )
     tag_limits = _CAPTION_TAG_LIMITS.get(network)
     if tag_limits is None:
         return
@@ -513,15 +691,6 @@ def check_caption(network: Network, caption: str | None) -> None:
     mentions = len(_MENTION.findall(caption))
     if mentions > max_mentions:
         raise blocked(BlockReason.CAPTION_TOO_MANY_MENTIONS, count=mentions, max=max_mentions)
-
-
-def parse_aspect_ratio(value: str) -> Fraction:
-    # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
-    try:
-        width, height = (Decimal(part) for part in value.split(":"))
-        return Fraction(width) / Fraction(height)
-    except (InvalidOperation, ValueError, ZeroDivisionError) as error:
-        raise ValueError(f"invalid aspect ratio in the capability registry: {value!r}") from error
 
 
 def _check_shape(limits: ItemLimits, width: int, height: int) -> None:

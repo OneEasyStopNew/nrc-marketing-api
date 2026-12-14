@@ -14,6 +14,7 @@ from app.api.deps import (
     IdempotencyKey,
     RequestTime,
 )
+from app.models.enums import CreativeKind
 from app.schemas.approvals import (
     MAX_APPROVAL_ACCOUNTS,
     ApprovalCreate,
@@ -72,7 +73,9 @@ async def manifest_accounts(
     "Facebook draft can't cover Instagram (ACCOUNT_FORMAT_NOT_SUPPORTED), and a policy rule "
     "for a network the draft was not checked against blocks it (CHANNEL_RULES_NOT_CHECKED). "
     "approvable is false while any blocker remains (PLACEMENT_MISSING without an account); "
-    "every adjudications_required item must be answered with a reason to approve.",
+    "every adjudications_required item must be answered with a reason, and every "
+    "gap_acknowledgements_required item (a coverage gap that asks a person to look at the image, "
+    "such as words that could not be read clearly) acknowledged with a note, to approve.",
     responses={
         404: {
             "model": ErrorBody,
@@ -121,7 +124,8 @@ async def search_approvals(
     "and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), "
     "whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, "
     "details.current_sequence) or, for APPROVE, that names no channel account, has blockers or "
-    "does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). "
+    "does not adjudicate exactly the adjudications_required items and acknowledge exactly the "
+    "gap_acknowledgements_required items (409 APPROVAL_NOT_ALLOWED). "
     "The manifest hash covers the channel account, so a manifest loaded for one account cannot "
     "approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids "
     "instead of channel_account_id (never both) with the same accounts, in the same order, as "
@@ -188,3 +192,72 @@ async def list_approvals(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> ApprovalHistory:
     return await approvals.list_approvals(db, ctx, creative_id, before=cursor, limit=limit, now=now)
+
+
+@router.get(
+    "/client-creatives/{creative_id}/approval-manifest",
+    summary="What a reviewer approves for a validation-only post, and what blocks it",
+    description="NRC-40: a client's own post (validation-only creative) is approved like a "
+    "generated one, on the exact version, for one channel account. Its manifest "
+    "(approval-manifest-client-v1) has no prompt or brief; its evidence is validation_report, "
+    "the version's newest valid report that checked exactly what the version holds. Approving "
+    "needs that report finished, current (active policy) and ready_for_approval (PASS, no "
+    "blockers): otherwise VALIDATION_MISSING, VALIDATION_STALE, VALIDATION_FAILED, "
+    "VALIDATION_UNRESOLVED (needs review) or VALIDATION_INCOMPLETE blocks it, never adjudicable. "
+    "Send it back in POST /approvals with creative_kind client_creative.",
+    responses={
+        404: {
+            "model": ErrorBody,
+            "description": "Creative or version not found, or a channel account the caller "
+            "can't use (not in their groups, not connected, another channel or tenant).",
+        }
+    },
+)
+async def get_client_approval_manifest(
+    creative_id: UUID,
+    ctx: CreativeReader,
+    db: DbSession,
+    now: RequestTime,
+    version: Annotated[int | None, Query(ge=1, description="Defaults to the current one.")] = None,
+    channel_account_id: Annotated[
+        UUID | None, Query(description="The channel account the post goes to.")
+    ] = None,
+) -> ApprovalManifestRead:
+    return await approvals.get_manifest(
+        db,
+        ctx,
+        creative_id,
+        version,
+        now,
+        channel_account_ids=() if channel_account_id is None else (channel_account_id,),
+        kind=CreativeKind.CLIENT_CREATIVE,
+    )
+
+
+@router.get(
+    "/client-creatives/{creative_id}/approvals",
+    summary="Decision history and effective approval state of a validation-only post",
+    description="As GET /creatives/{id}/approvals, for a validation-only creative (NRC-40). An "
+    "edit (a new version) makes its approval stale (CONTENT_CHANGED), and a new report for the "
+    "approved version does too (VALIDATION_CHANGED).",
+    responses={404: {"model": ErrorBody}},
+)
+async def list_client_approvals(
+    creative_id: UUID,
+    ctx: CreativeReader,
+    db: DbSession,
+    now: RequestTime,
+    cursor: Annotated[
+        int | None, Query(ge=1, description="next_cursor from the last page.")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> ApprovalHistory:
+    return await approvals.list_approvals(
+        db,
+        ctx,
+        creative_id,
+        before=cursor,
+        limit=limit,
+        now=now,
+        kind=CreativeKind.CLIENT_CREATIVE,
+    )

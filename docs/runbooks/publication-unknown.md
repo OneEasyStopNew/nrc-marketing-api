@@ -4,6 +4,9 @@ UNKNOWN means the request may have reached Meta but no reliable answer came back
 dropped connection, 5xx, an unreadable body, or a worker that stopped mid-call). The post may be
 live. The system never sends it again on its own, and retry is refused until it is settled.
 
+Alert `PublicationOutcomeUnknown` (`deploy/monitoring/alerts.yaml`) fires on the worker lines
+below; work through the sections in order for each publication it names.
+
 Ids only in tickets and chat: tenant, publication, attempt, post and trace ids. Never paste
 tokens, signed media URLs or post text.
 

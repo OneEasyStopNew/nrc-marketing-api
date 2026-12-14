@@ -14,6 +14,7 @@ from app.api.deps import (
     DbSession,
     IdempotencyKey,
     IfMatch,
+    OptionalStorageDep,
     PublicationManager,
     SettingsDep,
     require_any_capability,
@@ -30,6 +31,7 @@ from app.schemas.ad_runs import (
     AdRunEventList,
     AdRunPage,
     AdRunRead,
+    AdRunResultsRead,
     AdStopCreate,
     StudyAdSettingsRead,
     StudyAdSettingsWrite,
@@ -83,7 +85,9 @@ _STATE: Final[dict[int | str, dict[str, Any]]] = {
 }
 
 
-async def get_ads_runtime(request: Request, settings: SettingsDep) -> ad_runs.AdsRuntime:
+async def get_ads_runtime(
+    request: Request, settings: SettingsDep, storage: OptionalStorageDep
+) -> ad_runs.AdsRuntime:
     # The Marketing API (live or the labelled simulator) and what changing ads needs.
     api: MetaAdsApi | None = request.app.state.meta_ads_api
     if settings.ads_mode == "off" or api is None or settings.token_encryption_key is None:
@@ -94,6 +98,7 @@ async def get_ads_runtime(request: Request, settings: SettingsDep) -> ad_runs.Ad
         settings=settings,
         audience=build_audience_policy(settings),
         guard=request.app.state.approval_guard,
+        media=storage,
     )
 
 
@@ -124,12 +129,11 @@ def _answer(request: Request, response: Response, run: AdRunRead) -> AdRunRead:
     description="Creates a campaign, ad set, creative (the existing post, object_story_id) and "
     "ad on the social set's ad account (NRC-51), all PAUSED: nothing delivers until a second "
     "person activates it. Checks first: post PUBLISHED, NRC-12 approval still fresh, study "
-    "recruiting with an IRB number and monthly cap, ad account manageable, the post's caption, "
-    "headline and image text (NRC-53), audience (NRC-53: the study's sites and approved ages), "
-    "budget and "
-    "dates, cap. A failed or unknown Meta step is returned as state FAILED "
-    "or UNKNOWN (retry or reconcile). The same Idempotency-Key and body return the original "
-    "with Idempotent-Replayed: true and call Meta again never.",
+    "recruiting with a monthly spend cap (the IRB number is optional, NRC-65), ad account "
+    "manageable, the post's caption, headline and image text (NRC-53), audience (NRC-53: the "
+    "study's sites and approved ages), budget and dates, cap. A failed or unknown Meta step "
+    "is returned as state FAILED or UNKNOWN (retry or reconcile). The same Idempotency-Key and "
+    "body return the original with Idempotent-Replayed: true and call Meta again never.",
     responses={
         404: {"model": ErrorBody, "description": "Publication not found or not visible."},
         409: {
@@ -187,6 +191,21 @@ async def get_ad_run(
 
 
 @router.get(
+    "/ad-runs/{ad_run_id}/results",
+    summary="What one ad brought in: spend, clicks, leads, screened, enrolled (NRC-63, NRC-54)",
+    description="From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. "
+    "days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). "
+    "recruitment has NRC's imported totals for the run's campaign code (every day) and the cost "
+    "per enrolled; status NOT_REPORTED (null counts) until NRC's figures are imported.",
+    responses=_RUN,
+)
+async def get_ad_run_results(
+    ad_run_id: UUID, ctx: CreativeReader, db: DbSession
+) -> AdRunResultsRead:
+    return await ad_runs.get_results(db, ctx, ad_run_id)
+
+
+@router.get(
     "/ad-runs/{ad_run_id}/events",
     summary="Audit of an ad run: who did what and when",
     responses=_RUN,
@@ -201,7 +220,7 @@ async def list_ad_run_events(ad_run_id: UUID, ctx: CreativeReader, db: DbSession
     description="Requires If-Match. Not the person who created it (403 SECOND_PERSON_REQUIRED). "
     "Re-checks the stop, the approval, the copy and audience rules (NRC-53: 409 AD_NOT_ALLOWED "
     "with details.reason AD_COPY_NOT_ALLOWED or AUDIENCE_NOT_ALLOWED, details.rule and "
-    "details.evidence, as on create), recruitment, IRB number, cap and ad account, then sets "
+    "details.evidence, as on create), recruitment, the spend cap and ad account, then sets "
     "ad, ad set and campaign ACTIVE on Meta. Who and when are recorded.",
     responses={**_VERSIONED, **_STATE, **_META},
 )
@@ -396,7 +415,7 @@ async def lift_ad_stop(ctx: AdsStopper, db: DbSession, settings: SettingsDep) ->
 
 @router.get(
     "/studies/{study_id}/ad-settings",
-    summary="A study's IRB number and monthly ad spend cap",
+    summary="A study's monthly ad spend cap, optional IRB number and apply page",
     responses={404: {"model": ErrorBody, "description": "Study or its ad settings not found."}},
 )
 async def get_study_ad_settings(
@@ -409,11 +428,19 @@ async def get_study_ad_settings(
 
 @router.put(
     "/studies/{study_id}/ad-settings",
-    summary="Set a study's IRB number and monthly ad spend cap (tenant admin)",
+    summary="Set a study's monthly ad spend cap, optional IRB number and apply page (tenant admin)",
     description="The first write needs no If-Match; changing them needs it. The cap is in the "
-    "ad account currency's basic unit (cents for USD) per calendar month (UTC).",
+    "ad account currency's basic unit (cents for USD) per calendar month (UTC). The IRB number "
+    "is optional (NRC-65): omit it, or send null or blank, when the study has none; a PUT "
+    "without it clears a stored one. Ads never wait for it. apply_url is the study's page on "
+    "NRC's Apply to Study site; its host must be in ADS_APPLY_HOSTS.",
     responses={
         404: {"model": ErrorBody, "description": "Study not found."},
+        409: {
+            "model": ErrorBody,
+            "description": "AD_NOT_ALLOWED with details.reason APPLY_LINK_NOT_ALLOWED: the apply "
+            "page's host is not allowed.",
+        },
         412: _VERSIONED[412],
         428: _VERSIONED[428],
     },
@@ -424,8 +451,9 @@ async def put_study_ad_settings(
     ctx: AdsAdmin,
     db: DbSession,
     response: Response,
+    settings: SettingsDep,
     if_match: IfMatch = None,
 ) -> StudyAdSettingsRead:
-    saved = await ad_runs.put_study_settings(db, ctx, study_id, body, _version(if_match))
+    saved = await ad_runs.put_study_settings(db, ctx, study_id, body, _version(if_match), settings)
     response.headers["ETag"] = f'"{saved.version}"'
     return saved

@@ -27,6 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import enum_column
+from app.models.jobs import one_creative_check
 from app.schemas.channel_capabilities import ContentType
 
 # Column sizes; writers truncate messages to them.
@@ -120,6 +121,16 @@ class Publication(Base):
         ),
         ForeignKeyConstraint(["tenant_id", "asset_id"], ["assets.tenant_id", "assets.id"]),
         ForeignKeyConstraint(["tenant_id", "approval_id"], ["approvals.tenant_id", "approvals.id"]),
+        # A validation-only creative version (NRC-40) instead of a generated one: one of the two.
+        ForeignKeyConstraint(
+            ["tenant_id", "client_creative_id"],
+            ["client_creatives.tenant_id", "client_creatives.id"],
+        ),
+        ForeignKeyConstraint(
+            ["client_creative_id", "client_creative_version"],
+            ["client_creative_versions.creative_id", "client_creative_versions.version"],
+        ),
+        CheckConstraint(one_creative_check(), name="one_creative"),
         ForeignKeyConstraint(
             ["tenant_id", "batch_id"], ["publication_batches.tenant_id", "publication_batches.id"]
         ),
@@ -145,6 +156,15 @@ class Publication(Base):
             "channel_account_id",
             unique=True,
             postgresql_where=text("state <> 'CANCELLED'"),
+        ),
+        Index(
+            "uq_publications_active_client",
+            "tenant_id",
+            "client_creative_id",
+            "client_creative_version",
+            "channel_account_id",
+            unique=True,
+            postgresql_where=text("client_creative_id IS NOT NULL AND state <> 'CANCELLED'"),
         ),
         Index("ix_publications_tenant_id_created_at", "tenant_id", "created_at"),
         # NRC-45: post insights due and the social analytics read confirmed posts by time.
@@ -172,8 +192,10 @@ class Publication(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
-    creative_id: Mapped[UUID]
-    creative_version: Mapped[int]
+    creative_id: Mapped[UUID | None]
+    creative_version: Mapped[int | None]
+    client_creative_id: Mapped[UUID | None]
+    client_creative_version: Mapped[int | None]
     # The NRC-12 approval this publishes. The dispatch guard re-checks it, its manifest hash and
     # its placement before every send.
     approval_id: Mapped[UUID]
@@ -275,6 +297,9 @@ class PublicationAttempt(Base):
     # NRC-32's Facebook multi-photo feed post and Page Story publish): from then on the post may
     # be live, so this attempt is reconciled, never sent again. Null means nothing is visible yet.
     publish_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Threads, LinkedIn and X (NRC-34/36/71): the publisher's step progress (provider ids, the
+    # "post requested" mark), stored after every step and before the next provider call.
+    provider_progress: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     # x-fb-trace-id of the last provider answer, for redacted traces and Meta support.
     provider_trace_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
     # True when this attempt was sent to the labelled simulator, not to Facebook.

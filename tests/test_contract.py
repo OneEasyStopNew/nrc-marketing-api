@@ -22,11 +22,18 @@ from app.schemas.ad_runs import (
     AdRunEventList,
     AdRunPage,
     AdRunRead,
+    AdRunResultsRead,
     StudyAdSettingsRead,
 )
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
 from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
-from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
+from app.schemas.analytics_exports import AnalyticsExportDownload, AnalyticsExportRead
+from app.schemas.approvals import (
+    ApprovalCreate,
+    ApprovalHistory,
+    ApprovalManifestRead,
+    ApprovalRead,
+)
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -37,7 +44,12 @@ from app.schemas.channel_accounts import (
 )
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
-from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
+from app.schemas.creatives import (
+    AttachedMedia,
+    CreativeRead,
+    CreativeVersionPage,
+    MediaItemsRead,
+)
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobOperatorActionRead, JobRead
 from app.schemas.linkedin import (
     LinkedInAccountRead,
@@ -58,6 +70,12 @@ from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContext
 from app.schemas.publication_batches import PublicationBatchRead, PublicationBatchRefusal
 from app.schemas.publication_search import PublicationSearchPage
 from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
+from app.schemas.recruitment_results import (
+    RecruitmentImportPage,
+    RecruitmentImportReport,
+    RecruitmentResultPage,
+    RecruitmentSummaryRead,
+)
 from app.schemas.social_access import (
     AccessEventPage,
     AccessGroupDetail,
@@ -79,10 +97,20 @@ from app.schemas.studies import (
     StudySearchPage,
     StudySnapshotPage,
 )
+from app.schemas.study_admin import StudyImportReport, StudyImportRunPage, StudySaved
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
 from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.usage import (
+    AttemptPage,
+    Balance,
+    BalanceEntryRead,
+    BillingAlertList,
+    Forecast,
+    PriceList,
+    TenantAllocationRead,
+)
 from app.schemas.validation_only import (
     ClientCreativeRead,
     ClientCreativeVersionRead,
@@ -134,15 +162,23 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AdRunEventList,
         AdRunPage,
         AdRunRead,
+        AdRunResultsRead,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
+        AnalyticsExportDownload,
+        AnalyticsExportRead,
+        ApprovalCreate,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalPage,
         ApprovalRead,
         ArchiveState,
+        AttemptPage,
         AssetRead,
         AttachedMedia,
+        Balance,
+        BalanceEntryRead,
+        BillingAlertList,
         CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
@@ -156,6 +192,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeVersionPage,
         DraftPage,
         ErrorBody,
+        Forecast,
         GenerationAnalytics,
         GenerationEligibility,
         GenerationModelList,
@@ -167,6 +204,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         LinkedInAccountRead,
         LinkedInConnectionRead,
         LinkedInConnectStarted,
+        MediaItemsRead,
         MediaPage,
         MeRead,
         MetaConnectStarted,
@@ -185,12 +223,17 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PriceList,
         PublicationBatchRead,
         PublicationPage,
         PublicationRead,
         PublicationSearchPage,
         PublishCheckRead,
         PublishingControlsRead,
+        RecruitmentImportPage,
+        RecruitmentImportReport,
+        RecruitmentResultPage,
+        RecruitmentSummaryRead,
         RegenerationEstimate,
         SetAccountBinding,
         SocialAnalytics,
@@ -199,10 +242,14 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialSetRead,
         SocialSetAdAccountRead,
         StudyAdSettingsRead,
+        StudyImportReport,
+        StudyImportRunPage,
         StudyPage,
         StudyRead,
+        StudySaved,
         StudySearchPage,
         StudySnapshotPage,
+        TenantAllocationRead,
         TextSetAccepted,
         TextSetRead,
         ThreadsConnectionRead,

@@ -6,7 +6,7 @@ Two images, six workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 |---|---|---|---|
 | `marketing-api` | API | uvicorn (the image's CMD) on :8000 | 2 replicas spread over zones, PDB, probes on `/livez` and `/readyz` |
 | `connector-worker` | API | `python -m app.workers.connector` | leases outbox events from the DB; no HTTP port |
-| `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); **0 replicas in staging** until the live malware scanner exists (below) |
+| `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); 1 replica in staging, reading the GuardDuty scan tag (NRC-69, below) |
 | `policy-worker` | API | `python -m app.workers.policy` | extracts policy sources and builds bundles (NRC-4); 1 replica, no HTTP port (below) |
 | `ad-spend-sync` | API | `python -m app.workers.ad_spend` | CronJob every 15 minutes: reads ad spend from Meta (NRC-54); one run at a time (below) |
 | `post-insights` | API | `python -m app.workers.post_insights` | CronJob hourly: reads engagement of published Facebook and Instagram posts (NRC-45); one run at a time (below) |
@@ -121,10 +121,32 @@ Manager login secrets with `username` and `password`; every URL goes through RDS
 | `marketing-db-worker` | `DATABASE_URL`, `WORKER_DATABASE_URL`, `KEDA_DATABASE_URL` | connector, media and policy workers, ad spend sync job | `nrc/stg/db-worker` (the workers connect only with `WORKER_DATABASE_URL`) |
 | `marketing-db-admin` | `MIGRATION_DATABASE_URL`, `APP_DB_PASSWORD`, `WORKER_DB_PASSWORD` | migration job | the RDS-managed nrc_admin secret, plus the two passwords above |
 | `marketing-meta` | `META_APP_ID`, `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY` | API (connect flow, sealing tokens), connector worker (publishing with them), ad spend sync job (reading spend with them) | `nrc/stg/meta` keys `app_id`, `app_secret`, `token_encryption_key` |
+| `marketing-threads` (optional) | `THREADS_APP_ID`, `THREADS_APP_SECRET` | API (connect flow), connector worker (publishing) | `nrc/stg/threads` keys `app_id`, `app_secret` |
+| `marketing-linkedin` (optional) | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | API (connect flow), connector worker (publishing) | `nrc/stg/linkedin` keys `client_id`, `client_secret` |
+| `marketing-x` (optional) | `X_CLIENT_ID`, `X_CLIENT_SECRET` | API (connect flow), connector worker (publishing) | `nrc/stg/x` keys `client_id`, `client_secret` |
 
 Every value must be non-empty and on one line, or the step stops and names the secret and key
 (never the value). The deploy role needs `secretsmanager:GetSecretValue` on `nrc/stg/meta` as
 well as on the database secrets.
+
+The three optional ones may be missing: when Secrets Manager has no `nrc/stg/threads` (or
+`linkedin`, `x`) the step builds no Secret and deletes one of that name left from an earlier
+deploy, so old credentials can't come back; its notice says which. The pods reference it with
+`optional: true` (`secrets.optional`), so they start anyway. That channel then stays off:
+connecting answers 501 and its posts are BLOCKED with `PUBLISHING_DISABLED`. Any other error
+reading the entry (access denied, throttling) stops the deploy. The step is
+`deploy/build-secrets.sh`, tested with stub `aws`, `kubectl` and `jq`
+(`tests/test_build_secrets.py`). Pods read a Secret only when they start, so the step also
+hashes each channel's Secrets Manager version id (or "absent") into `CHANNEL_SECRETS_HASH`. One
+`get-secret-value` call per channel returns the version id and both fields, so the Secret and the
+hash always describe the same version, even if the entry is rotated during the deploy. The
+workflow passes it to the chart as `channelSecretsHash`, which becomes the
+`checksum/channel-secrets` annotation on the API and connector worker pod templates. A changed,
+removed or restored entry therefore rolls both Deployments, even when the same commit is
+deployed again, and the next step checks both rolled out onto this deploy's hash. The callback URIs and modes are plain values
+(`THREADS_OAUTH_REDIRECT_URI`, `LINKEDIN_OAUTH_REDIRECT_URI`, `X_OAUTH_REDIRECT_URI`,
+`THREADS_APP_MODE`, `LINKEDIN_APP_MODE`, `X_ACCESS_MODE`) and each callback URI must be
+registered in that network's app.
 
 Meta (NRC-13): the staging Meta app belongs to OctavoLab and is in development mode
 (`META_APP_MODE=development`): only people with a role on the app can connect. The registered
@@ -278,8 +300,11 @@ refused outside local and demo). The scanner is GuardDuty Malware Protection for
 puts a protection plan on `uploads/` in the media and policy buckets, GuardDuty tags each scanned
 object version with `GuardDutyMalwareScanStatus`, and the worker reads that tag on the exact
 version it inspects (`app.services.scanning.GuardDutyScanner`). Only `NO_THREATS_FOUND` makes an
-upload `READY`. A missing or unreadable tag keeps it `QUARANTINED` with a retryable reason until
-`MALWARE_SCAN_STALE_AFTER_SECONDS`; `THREATS_FOUND` rejects it. After a deploy, check the log line
+upload `READY`. A missing or unreadable tag keeps it `QUARANTINED` with a retryable reason
+(`SCAN_UNAVAILABLE`). After `MALWARE_SCAN_STALE_AFTER_SECONDS` (15 minutes) the worker logs a
+warning and keeps waiting; once `MEDIA_INSPECTION_RETRY_WINDOW_SECONDS` (24 hours) has passed since
+the upload completed, it is rejected as `INSPECTION_FAILED` and the user can upload again.
+`THREATS_FOUND` rejects it. After a deploy, check the log line
 `media worker started scan_engine=... simulated=False`, then upload a clean image, a clean video
 and an EICAR test file (the last must be rejected) and attach the three scan tags to NRC-69.
 Production gets the same plans from the same Terraform module and `mediaWorker.replicas: 1` in

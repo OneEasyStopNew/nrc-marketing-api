@@ -242,6 +242,29 @@ async def test_is_own_follows_the_versions_authors_and_image_generator(
     assert _entries(page)[(str(co_written), 2)]["submitted_by"] == "reviewer-a"
 
 
+@pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
+async def test_an_image_format_waits_for_review_only_once_its_image_is_checked(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    post_format: PostFormat,
+) -> None:
+    a = world.a
+    async with owner_session(connection, a.tenant_id) as db:
+        unchecked = await add_draft(db, a, post_format=post_format)
+        await add_run(db, a, unchecked)
+        await add_image(db, a, unchecked)
+        checked = await add_draft(db, a, post_format=post_format)
+        await add_run(db, a, checked)
+        await add_image(db, a, checked)
+        await add_run(db, a, checked, kind=ValidationInputKind.IMAGE)
+
+    page = await _search(client, auth, a.tenant_id, state=["PENDING"])
+
+    assert set(_entries(page)) == {(str(checked), 1)}
+
+
 async def test_sorts_with_approval_id_tiebreak_and_pages(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:

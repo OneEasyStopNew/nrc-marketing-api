@@ -220,7 +220,8 @@ storage.
   `GENERATION_MAX_COST_USD_PER_IMAGE` the job fails `COST_ABOVE_LIMIT`. It then reserves the estimate
   against `GENERATION_GLOBAL_BUDGET_USD` (default 40, across all tenants, table `provider_spend`) in
   the same transaction that marks it submitting; past the budget it fails `BUDGET_EXHAUSTED` and
-  nothing is sent. Failed, rejected and canceled requests give the amount back, completed ones commit
+  nothing is sent. Past the tenant's monthly allocation (`docs/usage.md`) it fails
+  `ALLOCATION_EXHAUSTED` the same way. Failed, rejected and canceled requests give the amount back, completed ones commit
   it (the actual cost if Higgsfield ever reports one, else the estimate), and `UNKNOWN` jobs keep it
   until reconciled.
 - **Output host not allowed.** Images are downloaded only from `HIGGSFIELD_OUTPUT_HOSTS`. If
@@ -505,6 +506,21 @@ uv run python -m app.workers.ad_spend
 Endpoints, freshness, the pacing formula, throttling and what is still pending:
 `docs/meta-ads-spend.md`.
 
+### Usage reconciliation (NRC-42)
+
+Reads Higgsfield's hourly usage report for this environment's key, confirms the cost of billed
+generations whose hour matches (only when `USAGE_RECONCILE_DEDICATED_KEY=true`: on a shared key
+the figures are kept and jobs stay estimated), stores each organisation's computed balance and
+opens or clears its billing alerts. Off unless `USAGE_RECONCILE_ENABLED=true`, and only in live generation mode.
+One run exits when done; the Helm CronJob (`usageReconcile`, off by default) runs it hourly. It
+connects as `marketing_worker` (`WORKER_DATABASE_URL`) and reads the Higgsfield key like the
+connector worker (`HIGGSFIELD_SECRET_ID` on servers, `HIGGSFIELD_API_KEY` locally):
+
+```powershell
+uv run python -m app.workers.usage_reconcile
+```
+
+How it matches, the alerts, the monthly allocation and forecasts: `docs/usage.md`.
 Meta policy alerts (an ad Meta disapproves, opened by the same sync) and the weekly review reminder
 for policy admins and admins: `docs/policy-alerts.md`.
 
@@ -543,7 +559,12 @@ disclosure and interpretation items, `except_when` edges and study-wording point
 activate. `policy_admin` registers sources, creates and edits drafts, reviews every other item,
 submits, and builds, activates, retires and rolls back an approved bundle; it cannot approve.
 One person may hold both roles (`grant_access --member <sub>=policy_admin --member
-<sub>=policy_approver`); whether that is allowed is still open (D-01). The same policy worker builds the
+<sub>=policy_approver`; repeated `--member` options for one sub add up). D-01 was settled for NRC on
+7 Dec (NRC-65): roles stay separate, and a tenant may run in one-person mode
+(`scripts/set_one_person_mode.py --tenant-id <id> --on --by <operator> --reference <sign-off>`, off
+by default), where a login holding every role approves and activates its own bundle, approves its
+own posts and runs its own ads; the audit records `one_person_mode: true`. Every turn on and off is
+kept in `one_person_mode_events` with who did it and the sign-off it rests on. The same policy worker builds the
 search index after approval; with `EMBEDDING_MODE=off` the bundle is searchable by full text only,
 and the audit trail says so. The API calls, If-Match rules and errors are in
 `contracts/examples/nrc4.md`.
@@ -585,8 +606,8 @@ Sign-off before activating a real (non-synthetic) bundle:
 - [ ] Each exact wording appears word for word in its clause (`GET /policy-sources/<id>/clauses`).
 - [ ] Prohibited phrases and exceptions match the source; nothing is `LLM_SIMULATED`.
 - [ ] `is_synthetic` is `false` on the bundle and its sources.
-- [ ] The approver is not the person who edited or activates the bundle (until D-01 decides
-      whether one person may hold both roles, check this by hand in `GET .../audit`).
+- [ ] The approver is not the person who edited or activates the bundle, unless the tenant is in
+      one-person mode (NRC-65); check by hand in `GET .../audit` (`one_person_mode: true` there).
 - [ ] The activation reason names the source document and its version.
 - [ ] After activation, `GET .../audit` shows the actor, reason and time, and the previous bundle
       is `RETIRED`.
@@ -628,6 +649,9 @@ Sign-off before activating a real (non-synthetic) bundle:
 - Ad spend sync (NRC-54): a schedule for `python -m app.workers.ad_spend` with
   `WORKER_DATABASE_URL`, the Meta app settings and `TOKEN_ENCRYPTION_KEY`, and
   `AD_SPEND_SYNC_ENABLED=true`; NRC's ad account bound through NRC-51.
+- Usage reconciliation (NRC-42): Helm `usageReconcile.enabled=true` with
+  `USAGE_RECONCILE_ENABLED=true`, live generation mode and the worker's Higgsfield secret
+  (`HIGGSFIELD_SECRET_ID`, read with `secretsmanager:GetSecretValue`, the same as the connector).
 - Post insights (NRC-45): a schedule for `python -m app.workers.post_insights` like the ad spend
   sync, with `POST_INSIGHTS_ENABLED=true`; accounts connected with `read_insights` (Pages) and
   `instagram_manage_insights` (Instagram), which need Meta App Review.

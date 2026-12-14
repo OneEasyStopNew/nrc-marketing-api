@@ -11,6 +11,8 @@ from pydantic import AfterValidator, BeforeValidator, Field, model_validator
 from app.models.enums import (
     ApprovalDecision,
     Channel,
+    CreativeKind,
+    ExecutionState,
     IdentifiablePerson,
     InvalidationSource,
     Language,
@@ -21,9 +23,11 @@ from app.models.enums import (
 )
 from app.models.policy_graph import RULE_ID_PATTERN
 from app.schemas.common import ApiModel, RequestModel, ReviewText, optional_text
-from app.schemas.validations import IrbFlag, RuleResultValue
+from app.schemas.validations import CoverageGapCode, IrbFlag, RuleResultValue
 
 MANIFEST_SCHEMA: Final = "approval-manifest-v1"
+# A validation-only creative's manifest (NRC-40): its evidence is the version's validation report.
+CLIENT_MANIFEST_SCHEMA: Final = "approval-manifest-client-v1"
 # NRC-68: only a manifest covering more than one account uses v2, so every single-account
 # manifest (and every hash already recorded) stays exactly as it was.
 MULTI_ACCOUNT_MANIFEST_SCHEMA: Final = "approval-manifest-v2"
@@ -35,6 +39,8 @@ MIN_ADJUDICATION_REASON_CHARS: Final = 20
 MIN_DECISION_REASON_CHARS: Final = 10
 MAX_ADJUDICATIONS: Final = 100
 SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
+# A coverage gap's id within its run: its code and its place in the run's coverage_gaps.
+GAP_ID_PATTERN: Final = r"^[A-Z][A-Z0-9_]{0,63}:[0-9]{1,4}$"
 # IRB approval details of an ad: free text, no format check on the reference.
 MAX_IRB_REFERENCE_CHARS: Final = 200
 MAX_IRB_BOARD_NAME_CHARS: Final = 200
@@ -54,10 +60,16 @@ class ManifestCreative(ApiModel):
 
 
 class ManifestContent(ApiModel):
-    prompt: str
+    prompt: str | None = Field(
+        description="The generation prompt; null for a validation-only "
+        "creative (nothing is generated)."
+    )
     caption: str | None
     language: Language
-    script: str | None = Field(description="No scripts yet (video formats); always null in v1.")
+    script: str | None = Field(
+        description="The version's video script (video formats, NRC-9); null for images and for "
+        "a video without one."
+    )
 
 
 class ManifestAccount(ApiModel):
@@ -66,7 +78,9 @@ class ManifestAccount(ApiModel):
     channel_account_id: UUID
     channel: Channel = Field(
         description="The account's network. An Instagram image draft may also cover Facebook "
-        "Pages; a Facebook draft never covers Instagram accounts."
+        "Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts "
+        "may also cover Threads, LinkedIn and X accounts where the network takes the image, "
+        "and an image list Threads and LinkedIn accounts where their multi-image rule takes it."
     )
 
 
@@ -87,10 +101,11 @@ class ManifestPlacement(ApiModel):
     channel_accounts: list[ManifestAccount] | None = Field(
         default=None,
         exclude_if=_absent,
-        min_length=2,
+        min_length=1,
         max_length=MAX_APPROVAL_ACCOUNTS,
         description="approval-manifest-v2 only: every account the approval covers, in the "
-        "order the reviewer chose them. Absent (not null) from a single-account manifest, so "
+        "order the reviewer chose them; two or more, or one on another network than the "
+        "draft's. Absent (not null) from a manifest for one account on the draft's network, so "
         "its canonical JSON and hash stay as in v1.",
     )
 
@@ -118,12 +133,21 @@ class ManifestAsset(ApiModel):
     size_bytes: int
     width_px: int
     height_px: int
+    # Left out (not null) for images, so an image manifest and its hash stay as they were.
+    duration_ms: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Videos only (NRC-9): the inspected duration in milliseconds.",
+    )
 
 
 class ManifestStudy(ApiModel):
     study_id: UUID
-    snapshot_id: UUID
-    snapshot_version: int
+    snapshot_id: UUID | None = Field(
+        description="The approved snapshot the version was written against. Null only for a "
+        "validation-only version made while the study had none (it can't be approved)."
+    )
+    snapshot_version: int | None
 
 
 class ManifestPolicy(ApiModel):
@@ -137,6 +161,29 @@ class ManifestValidationRun(ApiModel):
     outcome: Outcome | None
     input_hash: str
     policy_bundle_version: int
+    asset_id: UUID | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="NRC-32, image runs of a manifest with assets only: the image this run "
+        "checked. Absent (not null) otherwise, so single-image manifests hash as before.",
+    )
+
+
+class ManifestValidationReport(ApiModel):
+    """The validation report a validation-only version is approved on (NRC-40): the newest valid
+    report of the version that checked exactly what the version holds (content hash and pins)."""
+
+    report_id: UUID
+    content_sha256: str
+    state: ExecutionState
+    outcome: Outcome | None
+    ready_for_approval: bool
+    policy_bundle_id: UUID | None
+    policy_bundle_version: int | None
+    study_snapshot_version: int | None
+    validation_run_ids: list[UUID] = Field(
+        description="The stored NRC-7 caption and NRC-8 image runs the report used, sorted."
+    )
 
 
 class ManifestMediaAuthorization(ApiModel):
@@ -150,23 +197,49 @@ class ManifestMediaAuthorization(ApiModel):
 class ApprovalManifest(ApiModel):
     """What a reviewer approves. Its SHA-256 over canonical JSON is the approval's binding."""
 
-    manifest_schema: Literal["approval-manifest-v1", "approval-manifest-v2"] = Field(
+    manifest_schema: Literal[
+        "approval-manifest-v1", "approval-manifest-v2", "approval-manifest-client-v1"
+    ] = Field(
         default=MANIFEST_SCHEMA,
         description="approval-manifest-v1 for one account (or none yet); approval-manifest-v2 "
-        "only when it covers two or more accounts (placement.channel_accounts).",
+        "only when it covers two or more accounts (placement.channel_accounts); "
+        "approval-manifest-client-v1 for a validation-only creative (NRC-40, one account).",
     )
     creative: ManifestCreative
     content: ManifestContent
     placement: ManifestPlacement
-    asset: ManifestAsset | None = Field(description="The version's image; null when none yet.")
+    asset: ManifestAsset | None = Field(
+        description="The version's image, or for a video format its uploaded video "
+        "(video_asset_id); null when none yet. With assets, the first of them."
+    )
+    assets: list[ManifestAsset] | None = Field(
+        default=None,
+        exclude_if=_absent,
+        min_length=2,
+        description="NRC-32: the images of a carousel or multi-photo post in the order they are "
+        "shown (PUT /creatives/{id}/media-items). A dispatch must publish exactly these, in this "
+        "order. Absent (not null) for a single-image post, so its canonical JSON and hash stay "
+        "as before.",
+    )
     study: ManifestStudy
     policy: ManifestPolicy | None = Field(description="The active policy; null when none.")
     validation_runs: list[ManifestValidationRun] = Field(
-        description="Latest stored run per required input kind (brief, caption text, image)."
+        description="Latest stored run per required input kind (brief, caption text, and the "
+        "image, or the video for a video format: the video run is the reference to the NRC-9 "
+        "validation that cleared asset). With assets, one image run per image, in the images' "
+        "order, each naming its asset_id."
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
         description="Usage authorizations of uploaded media in the version: the upload behind "
-        "an attached image (POST /creatives/{id}/media). Empty for a generated image."
+        "an attached image (POST /creatives/{id}/media), behind each image of assets, or each "
+        "upload of a validation-only version. Empty for a generated image."
+    )
+    # Left out of the JSON (and so of the hash) when null, so every v1 manifest keeps its hash.
+    validation_report: ManifestValidationReport | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="approval-manifest-client-v1 only: the report the version is approved on "
+        "(null while it has none). Absent from approval-manifest-v1.",
     )
 
 
@@ -187,11 +260,19 @@ class BlockerCode(StrEnum):
     # The run needs review but names nothing a reviewer may resolve.
     VALIDATION_UNRESOLVED = "VALIDATION_UNRESOLVED"
     # The run has a coverage gap no rule result covers (no policy context, no rules selected, a
-    # simulated model check). Not adjudicable: the evidence is missing.
+    # simulated model check). Not adjudicable: the evidence is missing. The one exception is a gap
+    # that asks a person to look at the image (LOW_OCR_CONFIDENCE): it is listed in
+    # gap_acknowledgements_required instead.
     VALIDATION_INCOMPLETE = "VALIDATION_INCOMPLETE"
     IMAGE_MISSING = "IMAGE_MISSING"
+    # A text post (post_format "text") with no caption: the caption is the whole post.
+    CAPTION_MISSING = "CAPTION_MISSING"
     # No stored image validation for this exact image under the active policy.
     IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
+    # A video format (NRC-9) whose version names no uploaded video.
+    VIDEO_MISSING = "VIDEO_MISSING"
+    # No stored video validation for this exact video under the active policy.
+    VIDEO_NOT_VALIDATED = "VIDEO_NOT_VALIDATED"
     MEDIA_AUTHORIZATION_MISSING = "MEDIA_AUTHORIZATION_MISSING"
     MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
     MEDIA_CHANNEL_NOT_PERMITTED = "MEDIA_CHANNEL_NOT_PERMITTED"
@@ -203,6 +284,16 @@ class BlockerCode(StrEnum):
     # NRC-68: the active policy has a rule for a network the draft was not checked against
     # (rule_id, channel_account_id). Drop the account or validate a draft for that network.
     CHANNEL_RULES_NOT_CHECKED = "CHANNEL_RULES_NOT_CHECKED"
+    # NRC-34/36/71: the caption is over the limit of this account's network, counted as it
+    # counts (X weighted 280, Threads 500). channel_account_id names the account.
+    CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
+    # NRC-32: the network takes no multi-image post of this many images (or of this image type:
+    # asset_id, position). NRC-34/36: also per covered Threads or LinkedIn account
+    # (channel_account_id), from that network's own rule.
+    MEDIA_ITEMS_NOT_SUPPORTED = "MEDIA_ITEMS_NOT_SUPPORTED"
+    # NRC-32: an image of the list was removed from the library (asset_id, position), the code
+    # a single archived image gets as an error (409 ASSET_ARCHIVED).
+    ASSET_ARCHIVED = "ASSET_ARCHIVED"
 
 
 class ApprovalBlocker(ApiModel):
@@ -214,7 +305,19 @@ class ApprovalBlocker(ApiModel):
     channel_account_id: UUID | None = Field(
         default=None,
         description="The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, "
-        "CHANNEL_RULES_NOT_CHECKED); null when it concerns the draft itself.",
+        "CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG, MEDIA_ITEMS_NOT_SUPPORTED); null when it "
+        "concerns the draft itself.",
+    )
+    asset_id: UUID | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="NRC-32: the image of a multi-image manifest this blocker is about (for "
+        "example IMAGE_NOT_VALIDATED); absent otherwise.",
+    )
+    position: int | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="That image's place in assets, from 0; absent with asset_id.",
     )
 
 
@@ -229,6 +332,17 @@ class RequiredAdjudication(ApiModel):
     result: RuleResultValue
 
 
+class RequiredGapAcknowledgement(ApiModel):
+    """A coverage gap a reviewer must explicitly acknowledge, with a note, to approve: the gap asks
+    a person to look at the image (code LOW_OCR_CONFIDENCE)."""
+
+    validation_run_id: UUID
+    input_kind: ValidationInputKind
+    gap_id: str = Field(description="Send it back with validation_run_id to acknowledge the gap.")
+    code: CoverageGapCode
+    reason: str = Field(description="The gap's text, as the validation run stored it.")
+
+
 class ReviewIrbFlag(ApiModel):
     input_kind: ValidationInputKind
     validation_run_id: UUID
@@ -238,15 +352,22 @@ class ReviewIrbFlag(ApiModel):
 
 
 class ApprovalManifestRead(ApiModel):
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
+    )
     creative_id: UUID
     creative_version: int
     manifest: ApprovalManifest
     manifest_sha256: str = Field(description="Send this back in POST /approvals.")
     approvable: bool = Field(
-        description="No blockers. Every adjudications_required item must still be answered."
+        description="No blockers. Every adjudications_required and "
+        "gap_acknowledgements_required item must still be answered."
     )
     blockers: list[ApprovalBlocker]
     adjudications_required: list[RequiredAdjudication]
+    gap_acknowledgements_required: list[RequiredGapAcknowledgement] = Field(
+        description="Coverage gaps the approver must acknowledge after looking at the image."
+    )
     # Outside the manifest on purpose: the hash binds an approval to the manifest, and a notice
     # that never blocks must not make an existing approval stale (NRC-67).
     irb_needed: bool | None = Field(
@@ -291,6 +412,21 @@ class AdjudicationCreate(RequestModel):
             raise ValueError(
                 f"reason must have at least {MIN_ADJUDICATION_REASON_CHARS} characters"
             )
+        return self
+
+
+class GapAcknowledgementCreate(RequestModel):
+    validation_run_id: UUID
+    gap_id: str = Field(pattern=GAP_ID_PATTERN)
+    note: ReviewText = Field(
+        description=f"What the reviewer checked in the image; at least "
+        f"{MIN_ADJUDICATION_REASON_CHARS} characters."
+    )
+
+    @model_validator(mode="after")
+    def _note_says_something(self) -> Self:
+        if len(self.note.strip()) < MIN_ADJUDICATION_REASON_CHARS:
+            raise ValueError(f"note must have at least {MIN_ADJUDICATION_REASON_CHARS} characters")
         return self
 
 
@@ -345,6 +481,11 @@ class IrbApprovalCreate(RequestModel):
 
 
 class ApprovalCreate(RequestModel):
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="client_creative: creative_id is a validation-only creative "
+        "(/client-creatives, NRC-40), approved on its validation report.",
+    )
     creative_id: UUID
     creative_version: int = Field(ge=1)
     manifest_sha256: str = Field(pattern=SHA256_PATTERN)
@@ -362,7 +503,7 @@ class ApprovalCreate(RequestModel):
         max_length=MAX_APPROVAL_ACCOUNTS,
         description="NRC-68, instead of channel_account_id: every account the approval covers, "
         "the same list, in the same order, the manifest was loaded with. One id is the same as "
-        "channel_account_id. Never both.",
+        "channel_account_id. Never both. A client_creative approval takes one account only.",
     )
     decision: ApprovalDecision
     reason: ReviewText | None = Field(
@@ -374,6 +515,11 @@ class ApprovalCreate(RequestModel):
         default_factory=list,
         max_length=MAX_ADJUDICATIONS,
         description="APPROVE only: one per adjudications_required item.",
+    )
+    gap_acknowledgements: list[GapAcknowledgementCreate] = Field(
+        default_factory=list,
+        max_length=MAX_ADJUDICATIONS,
+        description="APPROVE only: one per gap_acknowledgements_required item.",
     )
     expected_sequence: int = Field(
         ge=0, description="latest_sequence from the manifest the reviewer looked at."
@@ -396,6 +542,9 @@ class ApprovalCreate(RequestModel):
         ids = self.channel_account_ids
         if ids is not None and len(set(ids)) != len(ids):
             raise ValueError("channel_account_ids must not repeat an account")
+        # A client manifest (approval-manifest-client-v1) has no multi-account version.
+        if self.creative_kind is CreativeKind.CLIENT_CREATIVE and len(self.account_ids) > 1:
+            raise ValueError("a client_creative approval covers one channel account")
         return self
 
     @property
@@ -415,9 +564,12 @@ class ApprovalCreate(RequestModel):
             pairs = [(item.validation_run_id, item.rule_id) for item in self.adjudications]
             if len(pairs) != len(set(pairs)):
                 raise ValueError("each rule of a run may be adjudicated once")
+            gaps = [(item.validation_run_id, item.gap_id) for item in self.gap_acknowledgements]
+            if len(gaps) != len(set(gaps)):
+                raise ValueError("each gap of a run may be acknowledged once")
             return self
-        if self.adjudications:
-            raise ValueError("adjudications are only allowed with APPROVE")
+        if self.adjudications or self.gap_acknowledgements:
+            raise ValueError("adjudications and gap_acknowledgements are only allowed with APPROVE")
         if self.reason is None or len(self.reason.strip()) < MIN_DECISION_REASON_CHARS:
             raise ValueError(
                 f"reason of at least {MIN_DECISION_REASON_CHARS} characters is required for "
@@ -436,6 +588,19 @@ class Adjudication(ApiModel):
     evidence: str | None
 
 
+class GapAcknowledgement(ApiModel):
+    """A coverage gap the approver acknowledged: who, when, and what they checked."""
+
+    validation_run_id: UUID
+    input_kind: ValidationInputKind
+    gap_id: str
+    code: CoverageGapCode
+    reason: str = Field(description="The gap's text, as the validation run stored it.")
+    note: str
+    acknowledged_by: str = Field(description="The approver's subject.")
+    acknowledged_at: datetime
+
+
 class PermissionPolicy(ApiModel):
     """The permission rules applied to a decision, stored with it."""
 
@@ -444,6 +609,17 @@ class PermissionPolicy(ApiModel):
     approver_roles: list[str]
     separation_required: bool = Field(description="Authors of the content may not approve it.")
     validity_days: int
+    # Defaults keep decisions stored before NRC-65 readable.
+    one_person_mode: bool = Field(
+        default=False,
+        description="The approver acted alone in one-person mode (NRC-65), so separation was "
+        "not required of them.",
+    )
+    self_approved: bool = Field(
+        default=False,
+        description="APPROVE by one of the content's authors: only possible in one-person mode, "
+        "or where separation is switched off (local and demo).",
+    )
 
 
 class ApprovalInvalidationRead(ApiModel):
@@ -464,6 +640,9 @@ class IrbApproval(ApiModel):
 
 class ApprovalRead(ApiModel):
     approval_id: UUID
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
+    )
     creative_id: UUID
     creative_version: int
     sequence: int
@@ -479,6 +658,7 @@ class ApprovalRead(ApiModel):
     approver_roles: list[str]
     reason: str | None
     adjudications: list[Adjudication]
+    gap_acknowledgements: list[GapAcknowledgement]
     permission_policy: PermissionPolicy
     expires_at: datetime | None = Field(description="APPROVE only.")
     created_at: datetime

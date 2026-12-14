@@ -20,8 +20,14 @@ env:
   # The web app's public client (code + PKCE, scopes openid email profile marketing/api).
   COGNITO_CLIENT_IDS: 6tmb5fjbpqgj44tqd29k1hrpuq
   REQUIRED_SCOPE: marketing/api
-  CORS_ORIGINS: https://dh15flv1jiy9v.cloudfront.net
-  WEB_APP_URL: https://dh15flv1jiy9v.cloudfront.net
+  # Web app on staging.nationalresearchcenters.com (Route 53 + ACM, 14 Dec 2026). The CloudFront
+  # default URL stays allowed so open tabs keep working during the switch.
+  CORS_ORIGINS: https://staging.nationalresearchcenters.com,https://dh15flv1jiy9v.cloudfront.net
+  WEB_APP_URL: https://staging.nationalresearchcenters.com
+  # English and Spanish (NRC-4, NRC-9). The policy bundle (v1.1.0 and later) carries Spanish wordings,
+  # so approving it needs es here, and video speech may then be in Spanish too. Shared by the API,
+  # connector worker and policy worker through this env map.
+  POLICY_SUPPORTED_LANGUAGES: en,es
   AWS_REGION: us-east-1
   AWS_S3_BUCKET: nrc-stg-media-694702802041
   # Policy source files (NRC-4): their own bucket. The API signs the upload URLs and reads the
@@ -43,6 +49,9 @@ env:
   # While off, a draft with image text is refused with IMAGE_TEXT_NOT_SUPPORTED.
   GENERATION_PROMPT_TEMPLATES_ENABLED: "true"
   HIGGSFIELD_OUTPUT_HOSTS: d3u0tzju9qaucj.cloudfront.net
+  # Usage page Top up link (NRC-62): Higgsfield's API console, where funds are added. The module
+  # never adds funds itself; Higgsfield has no API for it.
+  USAGE_RECHARGE_URL: https://console.higgsfield.ai/
   # The worker reads the key at startup through its Pod Identity role; the API never needs it.
   HIGGSFIELD_SECRET_ID: nrc/stg/higgsfield
   # Off on purpose: policy search stays lexical and bundles are indexed lexical_only. The roles
@@ -80,6 +89,17 @@ env:
   # version stays the one pinned in the code (META_GRAPH_VERSION).
   META_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback
   META_APP_MODE: development
+  # Threads (NRC-34), LinkedIn (NRC-36), X (NRC-71): ids and secrets from the optional Secrets
+  # below. Until they exist, connecting answers 501 and posts are BLOCKED (PUBLISHING_DISABLED).
+  # Callbacks go through API Gateway's /webhooks route like Meta's.
+  THREADS_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/threads/oauth/callback
+  THREADS_APP_MODE: development
+  LINKEDIN_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/linkedin/oauth/callback
+  LINKEDIN_APP_MODE: development
+  X_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/x/oauth/callback
+  # test_only: OctavoLab's staging X app and the test account @NRCConnectStg (Prabhu, 10 Dec).
+  # Production runs on NRC's own X app.
+  X_ACCESS_MODE: test_only
   # NRC-13: the data deletion callbacks answer with a status URL on this base (with the stage
   # name, as Meta reaches it). The callbacks are served under /webhooks/{meta,threads}/, which
   # reach the API like the OAuth callback (docs/meta-accounts.md).
@@ -89,6 +109,11 @@ env:
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
   # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
   AD_SPEND_SYNC_ENABLED: "true"
+  # Recruitment results (NRC-54): NRC Connect's recruitment module writes the totals, so the
+  # admins' manual import stays off (its endpoints answer 501 RECRUITMENT_IMPORT_DISABLED).
+  # Set "true" only if NRC asks for a one-off manual import.
+  RECRUITMENT_IMPORT_ENABLED: "false"
+
   # Post insights (NRC-45, postInsights below): on, so the CronJob collects engagement of
   # confirmed Facebook and Instagram posts. Until accounts grant the insights permissions every
   # post is recorded as PERMISSION_MISSING without a Graph call.
@@ -114,9 +139,17 @@ env:
 #                        flow and seals the tokens; the connector worker publishes with them and
 #                        the ad spend sync job reads spend with them, and the post insights
 #                        job reads engagement with them.
+#   marketing-threads    THREADS_APP_ID, THREADS_APP_SECRET from nrc/stg/threads
+#                        (app_id, app_secret)
+#   marketing-linkedin   LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET from nrc/stg/linkedin
+#                        (client_id, client_secret)
+#   marketing-x          X_CLIENT_ID, X_CLIENT_SECRET from nrc/stg/x (client_id, client_secret)
+#                        These three are optional: the deploy skips an entry Secrets Manager
+#                        doesn't have, the pods start without it and that channel stays off.
+#                        The API runs the connect flows, the connector worker publishes.
 secrets:
-  api: [marketing-db-app, marketing-meta]
-  worker: [marketing-db-worker, marketing-meta]
+  api: [marketing-db-app, marketing-meta, marketing-threads, marketing-linkedin, marketing-x]
+  worker: [marketing-db-worker, marketing-meta, marketing-threads, marketing-linkedin, marketing-x]
   # The media and policy workers need no provider credentials.
   mediaWorker: [marketing-db-worker]
   policyWorker: [marketing-db-worker]
@@ -125,6 +158,7 @@ secrets:
   # The post insights job, the same way: marketing_worker and the sealed Page tokens.
   postInsights: [marketing-db-worker, marketing-meta]
   migrations: [marketing-db-admin]
+  optional: [marketing-threads, marketing-linkedin, marketing-x]
 
 api:
   # The ALB's TargetGroupBinding points at Service marketing-api:8000 (target type ip, health

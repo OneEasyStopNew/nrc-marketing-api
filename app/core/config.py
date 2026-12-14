@@ -253,8 +253,19 @@ class Settings(RetrievalSettings):
     generation_max_concurrent_events: int = Field(default=4, ge=1, le=100)
     validation_max_concurrent_events: int = Field(default=8, ge=1, le=100)
     publication_max_concurrent_events: int = Field(default=4, ge=1, le=100)
+    # Analytics exports (NRC-45) only read the database and write one small file.
+    analytics_export_max_concurrent_events: int = Field(default=2, ge=1, le=100)
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
+    # Failed runs of an event that has no job (analytics exports) before it is given up.
+    worker_event_max_attempts: int = Field(default=5, ge=1, le=20)
+    # Analytics exports (NRC-45). Files are kept this long after they are built (default 7 days,
+    # at most 30), then the sweep deletes them. A tenant may have this many queued or running.
+    analytics_export_retention_seconds: int = Field(default=604_800, ge=3600, le=2_592_000)
+    analytics_export_max_active_per_tenant: int = Field(default=3, ge=1, le=20)
+    # Download links share the 15-minute S3 cap; exports expired per sweep run.
+    analytics_export_url_ttl_seconds: int = Field(default=300, ge=60, le=900)
+    analytics_export_sweep_batch_size: int = Field(default=100, ge=1, le=100)
     # Video generation (NRC-10) has its own settings, apart from the image ones above: only
     # GENERATION_GLOBAL_BUDGET_USD is shared, during development, so testing can't exhaust it
     # (Firoz, 9 Dec 2026). Remove that sharing when staging has its own video budget.
@@ -316,6 +327,47 @@ class Settings(RetrievalSettings):
     # gives no expiry, counted from when the worker first saw it completed. Default: 7 days,
     # Higgsfield's documented minimum retention.
     provider_output_retention_fallback_seconds: int = Field(default=604_800, ge=3600, le=1_209_600)
+    # Usage page (NRC-42, NRC-62). The provider has no balance API, so the balance is the last
+    # figure an administrator recorded from its console less the generations recorded since; below
+    # this the page warns that funds are low.
+    usage_low_balance_usd: Decimal = Field(default=Decimal(5), ge=0, le=10_000)
+    # The provider console's billing page, where an administrator adds funds. Shown as the Top up
+    # link; funds are never added from the module. None hides the link.
+    usage_recharge_url: HttpUrl | None = None
+    # A recorded console figure older than this is shown as stale (NRC-43): the balance and what
+    # is available to spend still come from it, but the page must say it may be out of date.
+    usage_snapshot_max_age_hours: int = Field(default=24, ge=1, le=24 * 31)
+    # Kept back from available-to-spend so a forecast never promises the last dollars (NRC-43).
+    # 0 means none: the product owner sets the amount.
+    usage_safety_reserve_usd: Decimal = Field(default=Decimal(0), ge=0, le=10_000)
+    # Hourly usage reconciliation (NRC-42), `python -m app.workers.usage_reconcile` as a CronJob.
+    # Off unless true; live generation mode only (the simulator bills nothing).
+    usage_reconcile_enabled: bool = False
+    # True only when the Higgsfield key is used by this environment's connector worker alone (no
+    # other environment, laptop or tool). The report counts per key, so on a shared key an
+    # outside request can stand in for one of ours: then nothing is confirmed, the report is kept
+    # as evidence and jobs stay estimated (app.services.usage_reconciliation.match).
+    usage_reconcile_dedicated_key: bool = False
+    # Hours younger than this are not read yet: the provider's usage report lags.
+    usage_reconcile_lag_minutes: int = Field(default=90, ge=0, le=1440)
+    # How far back each run reads (the report allows 31 days per call). Hours confirmed earlier
+    # are skipped, so a longer window only costs a bigger report.
+    usage_reconcile_lookback_hours: int = Field(default=48, ge=2, le=24 * 31)
+    # One run's whole report fetch must end within this.
+    usage_reconcile_timeout_seconds: float = Field(default=120, ge=1, le=1800)
+    # Report pages per run (100 hours a page). A longer report fails the run, never half-reads it.
+    usage_reconcile_max_pages: int = Field(default=10, ge=1, le=100)
+    # A billed generation still unconfirmed after this many hours opens an UNCONFIRMED_USAGE
+    # alert for its tenant. Above the lag, so a normal delay alerts nobody.
+    usage_unconfirmed_alert_hours: int = Field(default=6, ge=2, le=24 * 31)
+    # Forecasts (NRC-43) price a model from the tenant's generations the usage report confirmed
+    # at most this long ago (app.services.forecasts.unit_price), else at its pinned estimate.
+    usage_price_max_age_days: int = Field(default=14, ge=1, le=366)
+    # Extra attempts a forecast expects per usable image (0.5: one regeneration in two). 0 means
+    # none: the product owner sets it.
+    usage_regeneration_allowance: Decimal = Field(default=Decimal(0), ge=0, le=10)
+    # Items one forecast request may list.
+    usage_forecast_max_items: int = Field(default=20, ge=1, le=100)
 
     # Media storage (NRC-3). The bucket comes only from configuration, never from code. The
     # region (AWS_REGION) is in EmbeddingSettings.
@@ -368,6 +420,10 @@ class Settings(RetrievalSettings):
     # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
     # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
     ad_spend_sync_enabled: bool = False
+    # Manual recruitment results import (NRC-54). Off unless set: NRC Connect's recruitment module
+    # is the system of record and writes the totals itself. While off, the import endpoints
+    # answer 501 RECRUITMENT_IMPORT_DISABLED; reading the totals is not affected.
+    recruitment_import_enabled: bool = False
     # A set's ad account is synced again this long after its last successful sync.
     ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
     # Days read again on every sync (Meta revises recent days as attribution settles), and days
@@ -799,9 +855,9 @@ class Settings(RetrievalSettings):
     # before it is rejected as INSPECTION_FAILED (the uploader can then upload again).
     media_inspection_retry_window_seconds: int = Field(default=86_400, ge=600, le=604_800)
 
-    # Human approvals (NRC-12): days an approval stays valid before it must be given again, and
-    # whether people who wrote or generated a creative may approve it. Separation can be switched
-    # off in local and demo only (a one-person demo); everywhere else it is always on.
+    # Human approvals (NRC-12): days an approval stays valid and whether authors may approve
+    # their own creative. false is refused outside local and demo; a real one-person team uses
+    # the tenant's one-person mode (NRC-65, scripts/set_one_person_mode.py) instead.
     approval_validity_days: int = Field(default=30, ge=1, le=365)
     approval_require_separation: bool = True
 
@@ -1196,6 +1252,32 @@ class Settings(RetrievalSettings):
                 "confirms the retention policy; leave it unset (dry_run)"
             )
         return value
+
+    # Field validators reading the earlier field, not a model validator: pydantic puts a model
+    # validator's whole input (HIGGSFIELD_API_KEY included) in its error.
+    @field_validator("usage_reconcile_lookback_hours")
+    @classmethod
+    def _usage_window_past_the_lag(cls, hours: int, info: ValidationInfo) -> int:
+        # The window must reach past the lag by an hour plus its neighbour, or a run reads nothing.
+        lag = info.data.get("usage_reconcile_lag_minutes")
+        if lag is not None and hours * 60 < lag + 120:
+            raise ValueError(
+                "USAGE_RECONCILE_LOOKBACK_HOURS must cover USAGE_RECONCILE_LAG_MINUTES plus two "
+                "hours"
+            )
+        return hours
+
+    @field_validator("usage_unconfirmed_alert_hours")
+    @classmethod
+    def _unconfirmed_alert_past_the_lag(cls, hours: int, info: ValidationInfo) -> int:
+        # An alert must not fire before the usage report could have confirmed the generation.
+        lag = info.data.get("usage_reconcile_lag_minutes")
+        if lag is not None and hours * 60 <= lag + 60:
+            raise ValueError(
+                "USAGE_UNCONFIRMED_ALERT_HOURS must be over USAGE_RECONCILE_LAG_MINUTES plus an "
+                "hour"
+            )
+        return hours
 
     @field_validator("ad_spend_retry_max_seconds")
     @classmethod

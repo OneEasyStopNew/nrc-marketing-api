@@ -14,6 +14,7 @@ from app.models import Approval
 from app.models.enums import (
     ApprovalDecision,
     Channel,
+    ExecutionState,
     IdentifiablePerson,
     Language,
     Outcome,
@@ -23,6 +24,7 @@ from app.models.enums import (
     ValidationInputKind,
 )
 from app.schemas.approvals import (
+    CLIENT_MANIFEST_SCHEMA,
     ApprovalManifest,
     BlockerCode,
     ManifestAsset,
@@ -32,9 +34,10 @@ from app.schemas.approvals import (
     ManifestPlacement,
     ManifestPolicy,
     ManifestStudy,
+    ManifestValidationReport,
     ManifestValidationRun,
 )
-from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
+from app.schemas.validations import CoverageGap, CoverageGapCode, RuleResult, RuleResultValue
 from app.services.approval_gate import (
     LatestSnapshot,
     StoredRun,
@@ -54,6 +57,7 @@ from app.services.approval_placement import (
     placement_refusal,
 )
 from app.services.approvals import DispatchClearance
+from app.services.image_validation_jobs import low_confidence_reason
 from app.services.validations import input_hash
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -161,6 +165,7 @@ def _in_window(
 ) -> VersionState:
     state = _state([])
     snapshot_id = state.manifest.study.snapshot_id
+    assert snapshot_id is not None
     return replace(
         state, latest_snapshot=LatestSnapshot(snapshot_id, 1, status, starts_at, ends_at)
     )
@@ -336,7 +341,7 @@ def _brief_state(
         id=uuid4(),
         input_kind=ValidationInputKind.BRIEF,
         outcome=outcome,
-        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt),
+        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt or ""),
         policy_bundle_id=POLICY.policy_bundle_id,
         policy_bundle_version=POLICY.version,
         rule_results=tuple(results),
@@ -473,6 +478,204 @@ def test_the_content_hash_refuses_a_kind_the_gate_does_not_check() -> None:
         _content_hash(ValidationInputKind.IMAGE_TEXT, prompt="p", caption="c", checksum=None)
 
 
+def _listed(asset_id: UUID) -> ManifestAsset:
+    return ManifestAsset(
+        asset_id=asset_id,
+        checksum_sha256="c" * 64,
+        s3_version_id="v1",
+        mime_type="image/png",
+        size_bytes=2048,
+        width_px=1080,
+        height_px=1080,
+    )
+
+
+def test_a_list_is_never_judged_without_its_archive_state() -> None:
+    # NRC-32: a loader built with read_archive=False (dispatch, reconciliation) gives no archive
+    # state; evaluate() must refuse it rather than pass an archived image.
+    state = _state([])
+    items = [_listed(uuid4()), _listed(uuid4())]
+    manifest = state.manifest.model_copy(update={"asset": items[0], "assets": items})
+    unread = replace(state, manifest=manifest, archived_items=None)
+
+    with pytest.raises(AppError, match="archive state of the listed images"):
+        evaluate(unread, NOW)
+    # The same state with the archive read is judged normally.
+    assert evaluate(replace(unread, archived_items=frozenset()), NOW).blockers
+
+
+# ---- Coverage gaps a reviewer may acknowledge (low OCR confidence) and those they may not.
+
+GAP_LOW_CONFIDENCE = CoverageGap(
+    reason=low_confidence_reason(2),
+    code=CoverageGapCode.LOW_OCR_CONFIDENCE,
+)
+GAP_SIMULATED_OCR = CoverageGap(
+    reason="The text was read by the SIMULATED OCR engine; this is not evidence.",
+    code=CoverageGapCode.SIMULATED_OCR,
+)
+GAP_MEDIA_HOLD = CoverageGap(
+    reason="The image's usage authorization is EXPIRED, so the media gate needs a person's "
+    "review before this image can be used.",
+    code=CoverageGapCode.MEDIA_AUTHORIZATION,
+)
+PASSED = [_result("REC-02", RuleResultValue.PASS)]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "results", "gaps", "codes", "gap_ids"),
+    [
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            PASSED,
+            [GAP_LOW_CONFIDENCE],
+            [],
+            ["LOW_OCR_CONFIDENCE:0"],
+            id="low-confidence-alone-is-acknowledged",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            PASSED,
+            [GAP_LOW_CONFIDENCE.model_copy(update={"code": None})],
+            ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"],
+            [],
+            id="a-gap-stored-before-codes-stays-blocked",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            PASSED,
+            [GAP_SIMULATED_OCR],
+            ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"],
+            [],
+            id="simulated-ocr-is-never-acknowledged",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            PASSED,
+            [GAP_LOW_CONFIDENCE, GAP_SIMULATED_OCR],
+            ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"],
+            ["LOW_OCR_CONFIDENCE:0"],
+            id="all-or-nothing-with-a-simulated-read",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            PASSED,
+            [GAP_LOW_CONFIDENCE, GAP_MEDIA_HOLD],
+            ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"],
+            ["LOW_OCR_CONFIDENCE:0"],
+            id="all-or-nothing-with-a-media-hold",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            PASSED,
+            [GAP_LOW_CONFIDENCE, GAP_SIMULATED],
+            ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"],
+            ["LOW_OCR_CONFIDENCE:0"],
+            id="all-or-nothing-with-a-simulated-model-check",
+        ),
+        pytest.param(
+            None,
+            PASSED,
+            [GAP_LOW_CONFIDENCE],
+            ["VALIDATION_UNRESOLVED"],
+            ["LOW_OCR_CONFIDENCE:0"],
+            id="no-outcome-stays-unresolved",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [_result("REC-02", RuleResultValue.FAIL)],
+            [GAP_LOW_CONFIDENCE],
+            ["VALIDATION_FAILED"],
+            [],
+            id="a-failed-mandatory-rule-still-fails",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [*PASSED, _result("REC-06", RuleResultValue.UNABLE_TO_ASSESS, mandatory=False)],
+            [
+                CoverageGap(rule_id="REC-06", reason="No automated check exists for this rule."),
+                GAP_LOW_CONFIDENCE,
+            ],
+            [],
+            ["LOW_OCR_CONFIDENCE:1"],
+            id="the-id-is-the-gaps-place-in-the-run",
+        ),
+    ],
+)
+def test_only_a_low_confidence_gap_can_be_acknowledged_and_only_when_it_is_all_that_is_left(
+    outcome: Outcome | None,
+    results: list[RuleResult],
+    gaps: list[CoverageGap],
+    codes: list[str],
+    gap_ids: list[str],
+) -> None:
+    state = _brief_state(outcome, results, gaps)
+
+    evaluation = evaluate(state, NOW)
+
+    assert _brief_codes(state) == codes
+    assert [item.gap_id for item in evaluation.gap_acknowledgements_required] == gap_ids
+
+
+def test_a_required_gap_names_its_run_code_and_text() -> None:
+    state = _brief_state(Outcome.NEEDS_REVIEW, PASSED, [GAP_LOW_CONFIDENCE])
+    run = state.runs[ValidationInputKind.BRIEF]
+
+    [item] = evaluate(state, NOW).gap_acknowledgements_required
+
+    assert item.model_dump() == {
+        "validation_run_id": run.id,
+        "input_kind": ValidationInputKind.BRIEF,
+        "gap_id": "LOW_OCR_CONFIDENCE:0",
+        "code": CoverageGapCode.LOW_OCR_CONFIDENCE,
+        "reason": GAP_LOW_CONFIDENCE.reason,
+    }
+
+
+def test_a_needs_review_rule_and_a_low_confidence_gap_are_both_required() -> None:
+    state = _brief_state(
+        Outcome.NEEDS_REVIEW,
+        [*PASSED, _result("REC-04", RuleResultValue.NEEDS_REVIEW)],
+        [GAP_LOW_CONFIDENCE],
+    )
+
+    evaluation = evaluate(state, NOW)
+
+    assert _brief_codes(state) == []
+    assert [item.rule_id for item in evaluation.adjudications_required] == ["REC-04"]
+    assert [item.gap_id for item in evaluation.gap_acknowledgements_required] == [
+        "LOW_OCR_CONFIDENCE:0"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "advice"),
+    [
+        (CoverageGapCode.OCR_FAILED, "Validate the image again."),
+        (CoverageGapCode.IMAGE_READ_FAILED, "Validate the image again."),
+        (CoverageGapCode.DEADLINE_PASSED, "Validate the image again."),
+        (CoverageGapCode.OCR_TOO_LARGE, "Use a smaller image and validate it."),
+    ],
+)
+def test_an_image_whose_text_was_not_read_stays_blocked_and_says_what_to_do(
+    code: CoverageGapCode, advice: str
+) -> None:
+    # No text was read, so no rule was checked: nothing here is for a reviewer to acknowledge.
+    reason = "The text in the image could not be read; a person must review it."
+    state = _brief_state(
+        Outcome.NEEDS_REVIEW,
+        [_result("REC-02", RuleResultValue.UNABLE_TO_ASSESS, reason=reason)],
+        [CoverageGap(rule_id="REC-02", reason=reason, code=code)],
+    )
+
+    evaluation = evaluate(state, NOW)
+
+    [blocker] = [b for b in evaluation.blockers if b.input_kind is ValidationInputKind.BRIEF]
+    assert (blocker.code, blocker.rule_id) == (BlockerCode.RULE_UNABLE_TO_ASSESS, "REC-02")
+    assert blocker.message.endswith(advice)
+    assert evaluation.gap_acknowledgements_required == []
+
+
 @pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
 def test_every_image_format_needs_a_validated_image(post_format: PostFormat) -> None:
     # A Story image skipped the image check before NRC-32.
@@ -512,3 +715,129 @@ def test_an_approval_without_an_image_check_is_stale_for_an_image_format(
     )
     if stale:
         assert findings[0].details == {"post_format": post_format.value}
+
+
+_POLICY = ManifestPolicy(policy_bundle_id=UUID(int=3), version=2)
+
+
+def _client_report(**changes: object) -> ManifestValidationReport:
+    report = ManifestValidationReport(
+        report_id=uuid4(),
+        content_sha256="c" * 64,
+        state=ExecutionState.SUCCEEDED,
+        outcome=Outcome.PASS,
+        ready_for_approval=True,
+        policy_bundle_id=_POLICY.policy_bundle_id,
+        policy_bundle_version=_POLICY.version,
+        study_snapshot_version=1,
+        validation_run_ids=[uuid4(), uuid4()],
+    )
+    return report.model_copy(update=changes)
+
+
+@pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
+@pytest.mark.parametrize(
+    ("asset", "report", "stale"),
+    [
+        pytest.param(_ASSET, _client_report(), False, id="image-checked-in-report"),
+        pytest.param(_ASSET, None, True, id="no-report"),
+        pytest.param(
+            _ASSET,
+            _client_report(state=ExecutionState.RUNNING, outcome=None, ready_for_approval=False),
+            True,
+            id="image-check-still-running",
+        ),
+        pytest.param(
+            _ASSET,
+            _client_report(outcome=Outcome.NEEDS_REVIEW, ready_for_approval=False),
+            True,
+            id="report-not-cleared",
+        ),
+        pytest.param(_ASSET, _client_report(policy_bundle_version=1), True, id="older-policy"),
+        pytest.param(None, _client_report(), True, id="no-image"),
+    ],
+)
+def test_a_client_post_counts_its_image_checked_only_through_a_clearing_report(
+    post_format: PostFormat,
+    asset: ManifestAsset | None,
+    report: ManifestValidationReport | None,
+    stale: bool,
+) -> None:
+    # A client post (NRC-40) has no stored image run of its own: its image is checked in the
+    # validation report the approval names, so only a report that clears the gate counts.
+    state = _state([])
+    placement = state.manifest.placement.model_copy(update={"post_format": post_format})
+    manifest = state.manifest.model_copy(
+        update={
+            "manifest_schema": CLIENT_MANIFEST_SCHEMA,
+            "placement": placement,
+            "asset": asset,
+            "policy": _POLICY,
+            "validation_runs": [],
+            "validation_report": report,
+        }
+    )
+    state = replace(state, manifest=manifest)
+
+    findings = stale_findings(manifest, NOW + DAY, state, NOW)
+
+    assert [finding.reason for finding in findings] == (
+        [StaleReason.IMAGE_NOT_VALIDATED] if stale else []
+    )
+
+
+def test_a_generated_post_is_not_cleared_by_a_report() -> None:
+    # Only a client manifest reads the report; a generated image still needs its own image run.
+    state = _state([])
+    manifest = state.manifest.model_copy(
+        update={"policy": _POLICY, "validation_runs": [], "validation_report": _client_report()}
+    )
+    state = replace(state, manifest=manifest)
+
+    findings = stale_findings(manifest, NOW + DAY, state, NOW)
+
+    assert [finding.reason for finding in findings] == [StaleReason.IMAGE_NOT_VALIDATED]
+
+
+# ---- The gap text a creator reads when words could not be read clearly (NRC-12).
+
+
+def test_one_word_is_singular() -> None:
+    reason = low_confidence_reason(1)
+
+    assert reason.startswith("1 word could not be read clearly.")
+    assert "for that word." in reason
+    assert "1 words" not in reason
+    assert "those words" not in reason
+
+
+@pytest.mark.parametrize("count", [2, 7, 120])
+def test_more_words_are_plural(count: int) -> None:
+    reason = low_confidence_reason(count)
+
+    assert reason.startswith(f"{count} words could not be read clearly.")
+    assert "for those words." in reason
+    assert "that word" not in reason
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_the_text_says_what_it_is_and_what_to_do(count: int) -> None:
+    reason = low_confidence_reason(count)
+
+    assert "small, blurred or background text" in reason
+    assert "clothing, screens or signs" in reason
+    assert "the checks could not be completed" in reason
+    assert (
+        "says nothing about the study, who can join, results or payment, send it for review"
+        in reason
+    )
+    assert "If it could say something that matters, regenerate the image." in reason
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_the_text_is_not_developer_wording(count: int) -> None:
+    reason = low_confidence_reason(count).lower()
+
+    assert "ocr" not in reason
+    assert "confidence" not in reason
+    assert "word(s)" not in reason

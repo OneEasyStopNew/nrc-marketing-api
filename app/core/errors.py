@@ -103,6 +103,14 @@ class ContextNotAvailableError(NotFoundError):
     default_message = "No policy context was stored for this validation run."
 
 
+class RecruitmentFileRejectedError(AppError):
+    # The recruitment results file can't be imported at all (NRC-54): not CSV, a patient-data,
+    # unknown, missing or repeated column, no rows or too many. details: reason and the columns.
+    # The run is still audited; nothing is saved.
+    code = "RECRUITMENT_FILE_REJECTED"
+    default_message = "The file cannot be imported."
+
+
 class ConflictError(AppError):
     code = "CONFLICT"
     default_message = "The request conflicts with the current state."
@@ -111,6 +119,20 @@ class ConflictError(AppError):
 class IdempotencyKeyReusedError(ConflictError):
     code = "IDEMPOTENCY_KEY_REUSED"
     default_message = "This Idempotency-Key was already used with a different request."
+
+
+class StudySnapshotRefusedError(ConflictError):
+    # Saving would change, roll back or mix approved snapshots (the NRC-2 rules); the message
+    # says which. details.reason: SOURCE_VERSION_REFUSED or STUDY_EXISTS.
+    code = "STUDY_SNAPSHOT_REFUSED"
+    default_message = "This study snapshot cannot be saved."
+
+
+class StudyFileRejectedError(AppError):
+    # The CSV can't be read as a study file (NRC-72). details: unknown_columns,
+    # patient_data_columns, missing_columns, duplicate_columns, or reason. Nothing is saved.
+    code = "STUDY_FILE_REJECTED"
+    default_message = "The file cannot be imported."
 
 
 class StudyClosedError(ConflictError):
@@ -124,7 +146,8 @@ class StudySnapshotMissingError(ConflictError):
 
 
 class GenerationNotEligibleError(ConflictError):
-    # details.reason says which check failed (e.g. STUDY_CLOSED).
+    # details.reason says which check failed (e.g. STUDY_CLOSED, or STUDY_NOT_READY with
+    # details.missing for an internal draft study).
     code = "GENERATION_NOT_ELIGIBLE"
     default_message = "This creative version cannot be sent for image generation."
 
@@ -163,7 +186,8 @@ class ApprovalManifestMismatchError(ConflictError):
 
 
 class ApprovalNotAllowedError(ConflictError):
-    # details: blockers, missing_adjudications and invalid_adjudications (lists).
+    # details: blockers, missing_adjudications, invalid_adjudications,
+    # missing_gap_acknowledgements and invalid_gap_acknowledgements (lists).
     code = "APPROVAL_NOT_ALLOWED"
     default_message = "This creative version cannot be approved yet."
 
@@ -379,6 +403,14 @@ class MediaAttachNotSupportedError(ConflictError):
     default_message = "Uploaded images can be attached to Instagram feed posts only."
 
 
+class MediaItemsNotSupportedError(ConflictError):
+    # The version can't be a carousel or multi-photo post with these images (NRC-32).
+    # details.reason: POST_FORMAT (channel, post_format), MEDIA_ITEM_COUNT (count, min_items,
+    # max_items) or MEDIA_TYPE_MISMATCH (position, mime_type).
+    code = "MEDIA_ITEMS_NOT_SUPPORTED"
+    default_message = "These images can't be one post on this version's network."
+
+
 class MediaNotConvertibleError(AppError):
     # The upload cannot be made into an image Instagram takes. details.reason: MEDIA_TOO_SMALL,
     # MEDIA_TOO_LARGE, MEDIA_CORRUPT, MEDIA_UNSUPPORTED_TYPE or MEDIA_CHANGED (the stored file no
@@ -388,7 +420,8 @@ class MediaNotConvertibleError(AppError):
 
 
 class AssetInUseError(ConflictError):
-    # details.creatives: the drafts showing this file as their current image.
+    # details.creatives: the drafts showing this file as their current image or listing it in
+    # their current image list (NRC-32).
     code = "ASSET_IN_USE"
     default_message = "This file is in use. Remove it from the drafts that use it first."
 
@@ -456,7 +489,8 @@ class UploadLimitError(AppError):
 
 
 class GenerationLimitError(AppError):
-    # details.reason is ACTIVE_JOB_LIMIT or CREDIT_CEILING.
+    # details.reason is a GenerationLimitReason: ACTIVE_JOB_LIMIT, CREDIT_CEILING or
+    # ALLOCATION_EXHAUSTED.
     code = "GENERATION_LIMIT_REACHED"
     default_message = "The tenant's generation limit is reached. Try again later."
     retryable = True
@@ -467,6 +501,25 @@ class ValidationLimitError(AppError):
     code = "VALIDATION_LIMIT_REACHED"
     default_message = "Too many validations are running. Try again when one finishes."
     retryable = True
+
+
+class AnalyticsExportLimitError(AppError):
+    # The tenant has ANALYTICS_EXPORT_MAX_ACTIVE_PER_TENANT exports queued or running.
+    code = "ANALYTICS_EXPORT_LIMIT_REACHED"
+    default_message = "Too many exports are being prepared. Try again when one is ready."
+    retryable = True
+
+
+class AnalyticsExportNotReadyError(ConflictError):
+    # details.state: queued or running (try again later), or failed (request a new export).
+    code = "ANALYTICS_EXPORT_NOT_READY"
+    default_message = "This export has no file to download."
+
+
+class AnalyticsExportExpiredError(AppError):
+    # Past its retention: the file is deleted or about to be. Request a new export.
+    code = "ANALYTICS_EXPORT_EXPIRED"
+    default_message = "This export has expired. Request a new one."
 
 
 class ValidationBudgetError(AppError):
@@ -537,11 +590,25 @@ class FeatureNotAvailableError(AppError):
     default_message = "This endpoint is part of the agreed contract but is not implemented yet."
 
 
+class RecruitmentImportDisabledError(FeatureNotAvailableError):
+    # NRC-54: the manual recruitment import is switched off (RECRUITMENT_IMPORT_ENABLED, off by
+    # default). NRC Connect's recruitment module is the system of record.
+    code = "RECRUITMENT_IMPORT_DISABLED"
+    default_message = "The recruitment results import is switched off here."
+
+
+class UnmappedRecruitmentStageError(AppError):
+    # NRC-54: the recruitment module sent a stage that is not in STAGE_GROUPS. Nothing is
+    # written; the stage list must be mapped first. details.stages names them.
+    code = "RECRUITMENT_STAGE_UNMAPPED"
+    default_message = "A recruitment stage has no stage group."
+
+
 class AdNotAllowedError(ConflictError):
     # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
-    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,
-    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED, AD_COPY_NOT_ALLOWED); the audience and copy
-    # reasons are AdRefusalReason and add details.rule and details.evidence.
+    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, STUDY_NOT_READY,
+    # SPEND_CAP_MISSING, AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED, AD_COPY_NOT_ALLOWED); the
+    # audience and copy reasons are AdRefusalReason and add details.rule and details.evidence.
     code = "AD_NOT_ALLOWED"
     default_message = "This ad cannot be run."
 

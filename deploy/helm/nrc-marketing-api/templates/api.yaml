@@ -28,6 +28,10 @@ spec:
       annotations:
         # Roll the pods when the non-secret settings change.
         checksum/env: {{ toYaml .Values.env | sha256sum }}
+        {{- with .Values.channelSecretsHash }}
+        # Channel Secrets hash: a change rolls the pods (envFrom is read at start).
+        checksum/channel-secrets: {{ . | quote }}
+        {{- end }}
     spec:
       serviceAccountName: {{ .Values.api.serviceAccount.name }}
       automountServiceAccountToken: false
