@@ -19,7 +19,7 @@ migration) owns the table, neither login role is a member of it, and only market
 EXECUTE. The owner-only SELECT policy lets it see every tenant's rows.
 
 Revision ID: 301954e06776
-Revises: 11a8e974180e
+Revises: e9b4d2a68c15
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -29,7 +29,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "301954e06776"
-down_revision: str | None = "11a8e974180e"
+down_revision: str | None = "e9b4d2a68c15"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
