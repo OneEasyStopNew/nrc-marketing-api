@@ -35,6 +35,22 @@ class TitleSource(StrEnum):
     INFERRED = "inferred"
 
 
+class StudyRecordedVia(StrEnum):
+    """How a study snapshot was saved (NRC-72). Older snapshots have none recorded."""
+
+    SCRIPT = "script"  # scripts.import_study_snapshot, run by a developer
+    API = "api"  # created or edited in the app
+    IMPORT = "import"  # a CSV exported from eClinPro, uploaded in the app
+
+
+class StudyWording(StrEnum):
+    # The approved wording a study needs before it may advertise (NRC-72, option B). A study
+    # missing either is an internal draft: no image generation, publishing or ads.
+
+    APPROVED_CLAIMS = "approved_claims"
+    REQUIRED_DISCLOSURES = "required_disclosures"
+
+
 class Language(StrEnum):
     # Spanish is planned; unsupported languages are rejected until they are evaluated.
     EN = "en"
@@ -667,6 +683,16 @@ class IdentifiablePerson(StrEnum):
 # Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
 
 
+class CreativeKind(StrEnum):
+    """Which creative an approval or publication is for, and so which table creative_id names."""
+
+    # A generated creative (/creatives).
+    CREATIVE = "creative"
+    # A validation-only creative: the client's own post, checked and not generated (NRC-40,
+    # /client-creatives).
+    CLIENT_CREATIVE = "client_creative"
+
+
 class ApprovalDecision(StrEnum):
     APPROVE = "APPROVE"
     REJECT = "REJECT"
@@ -681,7 +707,8 @@ class StaleReason(StrEnum):
     CONTENT_CHANGED = "CONTENT_CHANGED"
     # The version's image is a different stored object than the one approved.
     ASSET_CHANGED = "ASSET_CHANGED"
-    # A validation run newer than the approved one exists for the version.
+    # A validation run newer than the approved one exists for the version (for a validation-only
+    # creative: another validation report, or the same one with another result).
     VALIDATION_CHANGED = "VALIDATION_CHANGED"
     # The format needs a validated image and the approval has none: a Story approved before
     # NRC-32 added the Story image check. Revalidate and approve again.

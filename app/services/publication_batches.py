@@ -201,6 +201,7 @@ async def create_batch(
         await db.rollback()
         raise _batch_refused(order, refusals)
     creative = await creatives.get_creative(db, ctx, data.creative_id)
+    snapshot = (creative.study_snapshot_id, creative.study_snapshot_version)
     dispatch_at = resolve_dispatch_at(data, settings, now)
     planned: list[NewPublication] = []
     batch_id = uuid4()
@@ -250,7 +251,7 @@ async def create_batch(
     await db.flush()
     for new in planned:
         try:
-            await record_publication(db, ctx, new, creative, settings)
+            await record_publication(db, ctx, new, snapshot, settings)
         except PublicationExistsError as error:
             # A concurrent POST /publications won the race for this account; nothing is kept.
             raise _batch_refused(order, {new.account.id: _refusal(new.account.id, error)}) from None

@@ -23,7 +23,7 @@ what the server has now.
 |---|---|
 | 404 | creative or version not visible to the caller (other tenant, guessed id), or a channel account the reviewer can't use (unknown, other tenant, not in their groups, not connected, other channel) |
 | 403 `FORBIDDEN` | role without `approval:decide` (creator, admin, policy admin, publisher) |
-| 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image |
+| 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image (not in one-person mode, below) |
 | 409 `APPROVAL_MANIFEST_MISMATCH` | the hash differs from the manifest built now (also: loaded for another account) |
 | 409 `DECISION_CONFLICT` | `expected_sequence` is not the latest decision; `details.current_sequence` |
 | 409 `APPROVAL_NOT_ALLOWED` | blockers (`PLACEMENT_MISSING` when APPROVE names no account), or adjudications missing or not allowed |
@@ -32,6 +32,16 @@ what the server has now.
 
 The same approver sending the same decision on the same manifest again gets the recorded one back
 (`Idempotent-Replayed: true`), so a double click records one decision.
+
+## One-person mode (NRC-65)
+
+A tenant run by one person (NRC: Edwin, decided 7 Dec) can have one-person mode turned on by an
+operator (`scripts/set_one_person_mode.py`; the API cannot change it). Then a login holding every
+role (`acts_alone: true` in `GET /context` and per membership in `GET /me`) may approve a version
+they wrote or generated. A login with fewer roles is still refused with
+`SELF_APPROVAL_NOT_ALLOWED`, and tenants without the mode keep the rule above. The decision's
+`permission_policy` records it: `separation_required: false`, `one_person_mode: true` and
+`self_approved: true`. Both new keys are `false` on decisions recorded before NRC-65.
 
 ## Post for ad and IRB approval
 
@@ -97,6 +107,12 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 | `validation_runs` | per required kind, the newest succeeded run that is current (active policy, input_hash of the content now), else the newest succeeded one: id, outcome, input_hash, policy version |
 | `media_authorizations` | upload id, identifiable person, authorization ref, channels, expiry (empty: see below) |
 
+Validation-only posts (NRC-40) use `approval-manifest-client-v1`: `prompt` and the snapshot id
+are null, `validation_runs` is empty, and `validation_report` holds the passing report (id,
+content hash, state, outcome, policy and snapshot versions, run ids). The report replaces the
+per-run rules; see `validation-only.md`. v1 manifests hash exactly as before (the field is
+left out when null).
+
 ## Gate rules
 
 - The version is the current one; the study is recruiting and has no newer snapshot than the one
@@ -153,7 +169,7 @@ Approvals are never updated. Staleness is computed on every read and recorded in
 | Edit (new version: text, caption, later channel/format/language) | `CONTENT_CHANGED` | the edit, in its own transaction |
 | New image for the version | `ASSET_CHANGED` | reconcile, dispatch guard |
 | New validation run for the version | `VALIDATION_CHANGED` | reconcile, dispatch guard |
-| Image format approved without an image check (a Story approved before NRC-32) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
+| Image format approved without an image check (a Story approved before NRC-32; a client post whose approved report does not clear the gate, since its image is checked in that report) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
 | Policy activated or retracted | `POLICY_CHANGED` | reconcile, dispatch guard |
 | New study snapshot | `STUDY_CHANGED` | reconcile, dispatch guard |
 | Study closed, or its approved recruitment end date passed (`details.recruitment`: `closed`, `past`, `future`) | `STUDY_CLOSED` | reconcile, dispatch guard (its clock after the locks) |
