@@ -95,6 +95,9 @@ CHANGES: dict[str, Callable[[], str]] = {
     "channel": lambda: _key(target=replace(BASE_TARGET, channel="INSTAGRAM")),  # type: ignore[arg-type]  # no second member yet
     "post_format": lambda: _key(target=replace(BASE_TARGET, post_format="STORY")),  # type: ignore[arg-type]  # no second member yet
     "language": lambda: _key(target=replace(BASE_TARGET, language="ES")),  # type: ignore[arg-type]  # no second member yet
+    "enabled_languages": lambda: _key(
+        settings=_settings(policy_supported_languages=(PolicyLanguage.EN, PolicyLanguage.ES))
+    ),
     "policy_bundle id": lambda: _key(
         policy=_policy(bundle_id=UUID("00000000-0000-4000-8000-000000000003"))
     ),

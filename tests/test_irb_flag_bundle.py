@@ -162,5 +162,5 @@ def test_img_01_text_does_not_say_video_is_deferred() -> None:
     assert "deferred" not in rule["requirement"]
     assert "deferred" not in rule["check"]["input_note"]
     assert "frames" in rule["requirement"]
-    # Wording only: the input kinds wait for the video job to be on main.
+    # Wording only in v1.1.0; v1.2.0 adds the video input (D-20, test_policy_bundle_video.py).
     assert rule["check"]["inputs"] == ["image"]

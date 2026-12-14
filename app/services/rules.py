@@ -18,7 +18,9 @@ points: the contract's unit (see TextSpan).
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from itertools import combinations, permutations
 from typing import Final, Protocol
 
@@ -29,6 +31,7 @@ from app.models.enums import (
     ModelCheckFailure,
     Outcome,
     ValidationInputKind,
+    ViolationOutcome,
 )
 from app.schemas.policies import PolicyBundleRead, PolicyRule
 from app.schemas.tenancy import StudyFacts
@@ -54,12 +57,21 @@ PHRASE_AND_FACT_GAP: Final = CoverageGap(
     code=CoverageGapCode.PHRASE_AND_FACT_ONLY,
 )
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
+VIOLATION_UNASSESSABLE: Final = (
+    "A violation was found, but the policy makes a violation of this rule UNABLE_TO_ASSESS; a "
+    "person must decide."
+)
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
 # checks-v3 (NRC-67): runs carry the IRB flag, so an older stored run is never reused for one.
 # checks-v4 (NRC-53): the phrase rules match on the canonical text, so a stored PASS for wording
 # that hid a phrase behind a zero-width or look-alike character is never reused.
-EVALUATION_VERSION: Final = "checks-v4"
+# checks-v5 (NRC-9): a rule's on_violation decides what its violation becomes, so a stored FAIL
+# of a NEEDS_REVIEW or ADVISORY rule is never reused.
+# checks-v6 (NRC-9): CTX-01 and FED-11 read the study snapshot; FACT-01 and FACT-02 are checked.
+# checks-v7 (NRC-9): CTRL-01 checks the contacts in the text against the study's contact_url.
+# checks-v8 (NRC-9): FACT-01 also checks the sites a text names; FACT-03 is not applicable to a run.
+EVALUATION_VERSION: Final = "checks-v8"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -92,6 +104,19 @@ _STRICTNESS: Final[Mapping[RuleResultValue, int]] = {
     RuleResultValue.UNABLE_TO_ASSESS: 2,
     RuleResultValue.FAIL: 3,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class PostContext:
+    """What a rule about the post itself needs: its language, and the languages the policy
+    enables (the setting that gates approving a bundle, POLICY_SUPPORTED_LANGUAGES)."""
+
+    language: str
+    enabled_languages: frozenset[str]
+
+    @classmethod
+    def of(cls, language: StrEnum, enabled: Iterable[StrEnum]) -> PostContext:
+        return cls(language.value, frozenset(item.value for item in enabled))
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,13 +190,79 @@ PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     ),
 )
 PAYMENT_CHECK: Final = PHRASE_CHECKS[5]
-# Also the rule a video's disclosure timing and readability check is merged into.
+# The test graph's disclosure rule; its text check is FACT_CHECKS below.
 DISCLOSURE_RULE_ID: Final = "REC-07"
+# The IPB bundle's disclosure rule (legacy id REC-07): each required wording of the study appears
+# verbatim in the caption (_required_wording), not the research-and-voluntary patterns REC-07 uses.
+BUNDLE_DISCLOSURE_RULE_ID: Final = "FACT-02"
+# The rules a video's disclosure timing and readability check is merged into (every one the run
+# selected). Missing from the run's rules, the check's result is a coverage gap, never dropped.
+VIDEO_DISCLOSURE_RULE_IDS: Final = frozenset({DISCLOSURE_RULE_ID, BUNDLE_DISCLOSURE_RULE_ID})
 _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bresearch study\b", _FLAGS),
     re.compile(r"\bvoluntary\b", _FLAGS),
 )
 _FACTS_RULE: Final = "REC-08"
+# The IPB bundle's rule for the study's ages and payment (it has no legacy id).
+BUNDLE_FACTS_RULE_ID: Final = "FACT-01"
+# Both ids run the age and payment check, and the one that compares ages across texts.
+_FACTS_RULE_IDS: Final = frozenset({_FACTS_RULE, BUNDLE_FACTS_RULE_ID})
+# The IPB bundle's study-snapshot rules (checked from the snapshot, not from the text).
+SNAPSHOT_COMPLETE_RULE_ID: Final = "CTX-01"
+POST_LANGUAGE_RULE_ID: Final = "FED-11"
+NO_POST_LANGUAGE: Final = (
+    "The post's language and the languages the policy enables were not given to the check."
+)
+NO_DISCLOSURE_RECORDS: Final = (
+    "The study snapshot records no approved disclosure, so no language is approved for posts."
+)
+# The IPB bundle's contact rule: every URL and email in the text is exactly the study's contact.
+CONTACT_RULE_ID: Final = "CTRL-01"
+NO_CONTACT_URL: Final = (
+    "The study snapshot records no contact_url, so the contacts in the text can't be checked."
+)
+# Rules the bundle runs on a suggested correction in the suggestion job, not on content: a
+# validation run has nothing of theirs to check, which it says instead of staying unable to assess.
+SUGGESTION_ONLY_RULE_IDS: Final = frozenset({"FACT-03"})
+NOT_A_VALIDATION_RULE: Final = (
+    "Checked on suggested corrections in the suggestion job, not on the content of a run."
+)
+# Places a text names that the study's sites must cover: "Austin, TX" and a named facility. A bare
+# city ("in Austin") is a known miss (no list of places exists to tell it from other words).
+_NAME_LETTERS: Final = "a-zà-öø-ÿ"  # lower case, accented letters included
+_SITE_PATTERNS: Final = (
+    re.compile(rf"\b[A-Z][{_NAME_LETTERS}]+(?:[ -][A-Z][{_NAME_LETTERS}]+)*,\s*[A-Z]{{2}}\b"),
+    re.compile(
+        rf"\b(?:[A-Z][A-Za-z0-9{_NAME_LETTERS}'&.-]*\s+){{1,4}}"
+        r"(?:Clinic|Hospital|Center|Centre|Institute|University)\b"
+    ),
+)
+# "Dr. Jane Smith, MD" is a person with a credential, not a place: a title before the name, or a
+# credential that is no US state code, ends the match as a non-site. (MD and PA are states too, so
+# "Smith, MD" without a title is still taken for Maryland.)
+_PERSON_TITLE: Final = re.compile(
+    r"\b(?:Dr|Prof|Nurse|Mr|Mrs|Ms)\.?\s+(?:[A-Z][\w'-]*\s+){0,2}[A-Z][\w'-]*$"
+)
+_CREDENTIALS: Final = frozenset({"DO", "RN", "NP"})
+NO_SITES_RECORDED: Final = "but the approved study facts list no site."
+NO_REQUIRED_WORDING: Final = (
+    "The study snapshot records no required disclosure, so there is nothing to check the text for."
+)
+# Contacts found in a text. Emails first, then URLs with a scheme, then "www." ones, then bare
+# domains of a known ending (a longer list would take "study.Join" for a domain). A later match
+# inside an earlier one is the same contact. Phone numbers and handles are not looked for yet.
+_CONTACT_END: Final = r"[^\s<>\"')\]]*"
+_CONTACT_PATTERNS: Final = tuple(
+    re.compile(pattern, _FLAGS)
+    for pattern in (
+        r"\b[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,24}\b",
+        rf"\bhttps?://{_CONTACT_END}",
+        rf"\bwww\.{_CONTACT_END}",
+        r"\b(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+"
+        r"(?:com|org|net|edu|gov|io|co|us|info|health|app|me|ly)\b(?:/[^\s<>\"')\]]*)?",
+    )
+)
+_CONTACT_TRAILING: Final = ".,;:!?"
 _AGE_DASH: Final = r"\s*(?:to|and|[-\u2013])\s*"
 _AGE_RANGES: Final = tuple(
     re.compile(pattern, _FLAGS)
@@ -226,6 +317,8 @@ class GraphRule:
     source: SourceReference
     check_type: CheckType
     content: RuleContent | None
+    # What a violation of this rule becomes (the bundle's on_violation); see violation_result.
+    violation_outcome: ViolationOutcome = ViolationOutcome.FAIL
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +369,123 @@ def _disclosure(text: str, facts: StudyFacts) -> list[Hit]:
     ]
 
 
+def _required_wording(text: str, facts: StudyFacts) -> list[Hit]:
+    # Each required wording of the snapshot, verbatim up to whitespace (the bundle's FACT-02). The
+    # snapshot's records hold the approved text with its hash, and the wordings are those of its
+    # language, so one hit per wording that is missing, each with the wording as its correction.
+    # Both sides are canonical (full-width and look-alike forms, format characters as in the
+    # phrase rules) and composed (NFC), so accents typed decomposed never make wording "missing".
+    def flatten(value: str) -> str:
+        return " ".join(unicodedata.normalize("NFC", canonicalise(value).text).split())
+
+    flat = flatten(text)
+    return [
+        Hit(f'Does not include the required disclosure "{wording}".', correction=wording)
+        for wording in facts.required_disclosures
+        if wording.strip() and flatten(wording) not in flat
+    ]
+
+
+def _contacts(canonical_text: str) -> list[re.Match[str]]:
+    # Every contact once, in text order.
+    # A match inside a longer one is part of it (an email in a link's query, a domain in an
+    # email); of two equal matches the first pattern's stands.
+    found = [match for pattern in _CONTACT_PATTERNS for match in pattern.finditer(canonical_text)]
+    kept = [
+        match
+        for index, match in enumerate(found)
+        if not any(
+            other.start() <= match.start()
+            and match.end() <= other.end()
+            and (other.end() - other.start() > match.end() - match.start() or other_index < index)
+            for other_index, other in enumerate(found)
+            if other_index != index
+        )
+    ]
+    return sorted(kept, key=lambda item: item.start())
+
+
+def _contact_check(text: str, facts: StudyFacts) -> list[Hit]:
+    # CTRL-01: any contact other than the study's contact_url, which has to match exactly (a
+    # longer address, another scheme or a trailing slash is another contact). The caller has
+    # settled that contact_url exists. Sentence punctuation after a contact is not part of it.
+    contact = facts.contact_url or ""
+    allowed = {contact, contact.removeprefix("mailto:")}
+    canonical = canonicalise(text)
+    hits: list[Hit] = []
+    for match in _contacts(canonical.text):
+        found = match.group().rstrip(_CONTACT_TRAILING)
+        if found in allowed:
+            continue
+        start, end = canonical.source_span(match.start(), match.start() + len(found))
+        hits.append(
+            Hit(
+                f'Contains "{found}", which is not the study\'s contact {contact}.',
+                span=TextSpan(start=start, end=end),
+                excerpt=text[start:end],
+                correction=contact,
+            )
+        )
+    return hits
+
+
+def _snapshot_complete(facts: StudyFacts, post: PostContext | None) -> list[Hit] | str:
+    # CTX-01: the snapshot records what the other rules rely on. The contact is the study's
+    # contact_url (no list of approved contacts exists yet) and the approved languages are those
+    # of the approved disclosure records. A missing compensation statement is not checked: empty
+    # means the study pays nothing (see _study_facts). Each gap is one finding, which the rule's
+    # on_violation turns into UNABLE_TO_ASSESS (the bundle) and never PASS.
+    present = {
+        "the condition": bool(facts.condition.strip()),
+        "the eligibility summary": bool(facts.eligibility_summary.strip()),
+        "a required disclosure with its approval record": bool(
+            facts.required_disclosure_records
+            and all(wording.strip() for wording in facts.required_disclosures)
+        ),
+        "an approved contact (contact_url)": bool(facts.contact_url),
+    }
+    return [
+        Hit(f"The study snapshot does not record {field}.")
+        for field, there in present.items()
+        if not there
+    ]
+
+
+def _post_language(facts: StudyFacts, post: PostContext | None) -> list[Hit] | str:
+    # FED-11: the post's language is enabled by the policy and approved for the study, which is
+    # to say every required disclosure has an approved record in it.
+    if post is None:
+        return NO_POST_LANGUAGE
+    records = facts.required_disclosure_records
+    if not records:
+        return NO_DISCLOSURE_RECORDS
+    hits: list[Hit] = []
+    if post.language not in post.enabled_languages:
+        enabled = ", ".join(sorted(post.enabled_languages))
+        hits.append(Hit(f"The policy does not enable the language {post.language} ({enabled})."))
+    # A disclosure lacks the post's language when none of its records is in it (a study may hold
+    # the same disclosure in more than one language).
+    in_post_language = {record.key for record in records if record.language.value == post.language}
+    lacking = sorted({record.key for record in records} - in_post_language)
+    if lacking:
+        hits.append(
+            Hit(
+                f"The study has no approved disclosure in {post.language} for: "
+                f"{', '.join(lacking)}."
+            )
+        )
+    return hits
+
+
+# Rules read from the study snapshot and the post, not from the text: (facts, post) in, the
+# hits (empty is a PASS) or the reason the rule can't be assessed out.
+_SnapshotCheck = Callable[[StudyFacts, PostContext | None], list[Hit] | str]
+_SNAPSHOT_CHECKS: Final[Mapping[str, _SnapshotCheck]] = {
+    SNAPSHOT_COMPLETE_RULE_ID: _snapshot_complete,
+    POST_LANGUAGE_RULE_ID: _post_language,
+}
+
+
 def _age_ranges(text: str) -> list[re.Match[str]]:
     # One range per place in the text: "aged 18 to 80 years old" matches two wordings but states
     # one range. The first wording to reach the numbers wins.
@@ -284,6 +494,59 @@ def _age_ranges(text: str) -> list[re.Match[str]]:
         for match in pattern.finditer(text):
             found.setdefault(match.start(1), match)
     return [found[start] for start in sorted(found)]
+
+
+def _site_key(value: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", value).casefold().split())
+
+
+def _site_hits(text: str, facts: StudyFacts) -> list[Hit]:
+    # A place the text names that none of the snapshot's sites covers (either name holds the
+    # other: "Austin, TX" is covered by "Synthetic Clinic, Austin, TX"). It can be a place the
+    # study does not recruit at, or a word that only looks like one, so a person confirms it
+    # (a review hit, never a FAIL).
+    canonical = canonicalise(text)
+    sites = [_site_key(site) for site in facts.sites]
+    hits: list[Hit] = []
+    seen: set[tuple[int, int]] = set()
+    for pattern in _SITE_PATTERNS:
+        for match in pattern.finditer(canonical.text):
+            key = _site_key(match.group())
+            span = (match.start(), match.end())
+            if any(a <= span[0] and span[1] <= b for a, b in seen):
+                continue
+            seen.add(span)
+            if pattern is _SITE_PATTERNS[0] and (
+                match.group()[-2:] in _CREDENTIALS
+                or _PERSON_TITLE.search(
+                    canonical.text[: match.start()] + match.group().rsplit(",", 1)[0]
+                )
+            ):
+                continue
+            # The words before the facility's name may be a sentence's first word ("Visit
+            # Synthetic Clinic"): the mention is covered when its last two or more words are.
+            words = key.split()
+            tails = [" ".join(words[start:]) for start in range(len(words) - 1)]
+            if any(tail in site or site in key for site in sites if site for tail in tails):
+                continue
+            start, end = canonical.source_span(*span)
+            reason = f'Names "{text[start:end]}", which is not one of the approved study sites' + (
+                f" ({', '.join(facts.sites)})." if facts.sites else f", {NO_SITES_RECORDED}"
+            )
+            hits.append(
+                Hit(
+                    reason,
+                    span=TextSpan(start=start, end=end),
+                    excerpt=text[start:end],
+                    review=True,
+                )
+            )
+    return hits
+
+
+def _bundle_facts(text: str, facts: StudyFacts) -> list[Hit]:
+    # FACT-01: ages and payment (as REC-08) and the sites.
+    return [*_study_facts(text, facts), *_site_hits(text, facts)]
 
 
 def _study_facts(text: str, facts: StudyFacts) -> list[Hit]:
@@ -339,7 +602,10 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
 # policy_rules when NRC-4's schema lands.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {
     DISCLOSURE_RULE_ID: _disclosure,
+    BUNDLE_DISCLOSURE_RULE_ID: _required_wording,
     _FACTS_RULE: _study_facts,
+    BUNDLE_FACTS_RULE_ID: _bundle_facts,
+    CONTACT_RULE_ID: _contact_check,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
 TEXT_CHECKS: Final[Mapping[str, _Check]] = {
@@ -364,20 +630,33 @@ def evaluate_graph_rules(
     rules: Sequence[GraphRule],
     facts: StudyFacts,
     review: ModelReview | None = None,
+    checked_elsewhere: AbstractSet[str] = frozenset(),
+    post: PostContext | None = None,
 ) -> Evaluation:
     """Check a text against the rules a context manifest selected, from their stored data.
 
     A prohibited phrase or missing exact wording FAILs the rule, whatever the model says. A
     deterministic rule that had something to check otherwise PASSes. A semantic rule takes the
     model's verified answer from `review`; without one it is UNABLE_TO_ASSESS, as is a rule with
-    nothing to check or no stored row.
+    nothing to check or no stored row. A rule in `checked_elsewhere` that has nothing to check here
+    starts as PASS because a later check decides it and can only make it stricter (the video's
+    disclosure check); the caller names only rules that check will really run for.
     """
     hits: dict[str, list[Hit]] = {}
     unassessed: dict[str, str] = {}
     not_applicable: dict[str, str] = {}
     for rule in rules:
-        outcome = _check_graph_rule(rule, text, facts, review)
-        if isinstance(outcome, str):
+        outcome = _check_graph_rule(
+            rule,
+            text,
+            facts,
+            review,
+            skip_fact_check=rule.rule_id in checked_elsewhere,
+            post=post,
+        )
+        if outcome == NOT_CHECKED and rule.rule_id in checked_elsewhere:
+            hits[rule.rule_id] = []
+        elif isinstance(outcome, str):
             unassessed[rule.rule_id] = outcome
         elif isinstance(outcome, _NotApplicable):
             not_applicable[rule.rule_id] = outcome.reason
@@ -410,9 +689,11 @@ class TextPart:
 ACROSS_SEPARATOR: Final = " "
 # What can be split across texts: phrases and study facts. The disclosure check asks whether
 # wording is present, which is judged per text (and by the disclosure component), not here.
-_ACROSS_FACT_CHECKS: Final[Mapping[str, _Check]] = {_FACTS_RULE: _study_facts}
+_ACROSS_FACT_CHECKS: Final[Mapping[str, _Check]] = dict.fromkeys(_FACTS_RULE_IDS, _study_facts)
 _ACROSS_TEXT_CHECKS: Final[Mapping[str, _Check]] = {
-    rule_id: check for rule_id, check in TEXT_CHECKS.items() if rule_id != DISCLOSURE_RULE_ID
+    rule_id: check
+    for rule_id, check in TEXT_CHECKS.items()
+    if rule_id not in VIDEO_DISCLOSURE_RULE_IDS
 }
 NEEDS_MEANING_ACROSS: Final = (
     "Needs a review of meaning across the caption and the media; the model check has not run."
@@ -461,7 +742,9 @@ def evaluate_text_across(
     # The legacy checks (no policy context) of texts read together, as in
     # evaluate_graph_rules_across; a rule without a hard-coded check is UNABLE_TO_ASSESS. The
     # disclosure rule is left out.
-    checked = {rule_id: rule for rule_id, rule in rules.items() if rule_id != DISCLOSURE_RULE_ID}
+    checked = {
+        rule_id: rule for rule_id, rule in rules.items() if rule_id not in VIDEO_DISCLOSURE_RULE_IDS
+    }
     hits = {
         rule_id: _hits_across(parts, _ACROSS_TEXT_CHECKS[rule_id], facts, rule_id)
         for rule_id in checked
@@ -496,7 +779,7 @@ def _hits_across(
             if span is not None and span.start < end_of_first and span.end > start_of_second:
                 explanation = f"{hit.explanation} Split across {first.label} and {second.label}."
                 found.append(replace(hit, span=None, explanation=explanation))
-    if rule_id == _FACTS_RULE:
+    if rule_id in _FACTS_RULE_IDS:
         found.extend(_conflicting_ages(parts, facts))
     return found
 
@@ -568,15 +851,32 @@ def rules_for_model(text: str, rules: Sequence[GraphRule], facts: StudyFacts) ->
 
 
 def _check_graph_rule(
-    rule: GraphRule, text: str, facts: StudyFacts, review: ModelReview | None
+    rule: GraphRule,
+    text: str,
+    facts: StudyFacts,
+    review: ModelReview | None,
+    *,
+    skip_fact_check: bool = False,
+    post: PostContext | None = None,
 ) -> list[Hit] | str | _NotApplicable:
     # The rule's hits (empty means checked and clean), the reason it can't be assessed, or why
     # it does not apply.
     content = rule.content
     if content is None:
         return RULE_NOT_LOADED
+    if rule.rule_id in SUGGESTION_ONLY_RULE_IDS:
+        return _NotApplicable(NOT_A_VALIDATION_RULE)
+    if rule.rule_id == CONTACT_RULE_ID and not facts.contact_url:
+        return NO_CONTACT_URL
+    snapshot_check = _SNAPSHOT_CHECKS.get(rule.rule_id)
+    if snapshot_check is not None:
+        return snapshot_check(facts, post)
+    if rule.rule_id == BUNDLE_DISCLOSURE_RULE_ID and not any(
+        wording.strip() for wording in facts.required_disclosures
+    ):
+        return NO_REQUIRED_WORDING
     hits = _phrase_hits(content, text)
-    fact_check = FACT_CHECKS.get(rule.rule_id)
+    fact_check = None if skip_fact_check else FACT_CHECKS.get(rule.rule_id)
     if fact_check is not None:
         hits.extend(fact_check(text, facts))
     if content.exact_wording and _normalise(content.exact_wording) not in _normalise(text):
@@ -699,8 +999,20 @@ def summarise(
         for hit in rule_hits
     ]
     results = {
-        rule_id: RuleResultValue.NOT_APPLICABLE if rule_id in exempt else _result(rule_id, hits)
-        for rule_id in rules
+        rule_id: RuleResultValue.NOT_APPLICABLE
+        if rule_id in exempt
+        else violation_result(rule, _result(rule_id, hits))
+        for rule_id, rule in rules.items()
+    }
+    # A violation the policy calls unassessable says so, next to its findings.
+    reasons = {
+        **{
+            rule_id: VIOLATION_UNASSESSABLE
+            for rule_id in rules
+            if results[rule_id] is RuleResultValue.UNABLE_TO_ASSESS
+            and _result(rule_id, hits) is RuleResultValue.FAIL
+        },
+        **reasons,
     }
     rule_results = [
         RuleResult(
@@ -734,6 +1046,27 @@ def summarise(
         findings=findings,
         coverage_gaps=[*gaps, *extra_gaps],
     )
+
+
+def violation_result(rule: RuleInfo, value: RuleResultValue) -> RuleResultValue:
+    """The result a rule's own FAIL becomes under the policy's on_violation; other values stay.
+
+    NEEDS_REVIEW and UNABLE_TO_ASSESS apply to a mandatory rule only: an optional rule's FAIL
+    already needs a person (outcome_of), so a softer setting must not loosen it. ADVISORY applies
+    to any rule: the findings are kept and nothing blocks. A rule without a stored outcome (the
+    legacy bundle's) is FAIL.
+    """
+    if value is not RuleResultValue.FAIL or not isinstance(rule, GraphRule):
+        return value
+    match rule.violation_outcome:
+        case ViolationOutcome.ADVISORY:
+            return RuleResultValue.PASS
+        case ViolationOutcome.NEEDS_REVIEW if rule.mandatory:
+            return RuleResultValue.NEEDS_REVIEW
+        case ViolationOutcome.UNABLE_TO_ASSESS if rule.mandatory:
+            return RuleResultValue.UNABLE_TO_ASSESS
+        case _:
+            return value
 
 
 def outcome_of(results: Iterable[tuple[RuleInfo, RuleResultValue]]) -> Outcome:
@@ -921,5 +1254,10 @@ def _finding(rule: RuleInfo, hit: Hit, region: ImageRegion | None) -> Finding:
         image_region=region,
         offending_excerpt=hit.excerpt,
         suggested_correction=hit.correction,
-        needs_human_decision=not rule.mandatory or hit.review,
+        needs_human_decision=(
+            not rule.mandatory
+            or hit.review
+            # A violation the policy leaves to a person, or only advises on.
+            or (isinstance(rule, GraphRule) and rule.violation_outcome is not ViolationOutcome.FAIL)
+        ),
     )

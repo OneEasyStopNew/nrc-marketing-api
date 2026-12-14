@@ -124,7 +124,13 @@ async def run(
         # missing source, unresolved applicability or a cut-short walk can't pass, even when its
         # code check or the model passed it.
         evaluation = rules.apply_policy_context(
-            rules.evaluate_graph_rules(text, selected, target.facts, review),
+            rules.evaluate_graph_rules(
+                text,
+                selected,
+                target.facts,
+                review,
+                post=rules.PostContext.of(target.language, settings.policy_supported_languages),
+            ),
             {rule.rule_id: rule for rule in selected},
             stored.manifest,
         )

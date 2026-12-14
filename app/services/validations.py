@@ -25,7 +25,7 @@ app.services.video_validation_jobs.
 import hashlib
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
@@ -59,6 +59,7 @@ from app.models import (
     Job,
     MediaUpload,
     OutboxEvent,
+    PolicyRuleRecord,
     StudySnapshot,
     ValidationRun,
     ValidationSpend,
@@ -73,6 +74,7 @@ from app.models.enums import (
     PolicyLanguage,
     PostFormat,
     ValidationInputKind,
+    ViolationOutcome,
 )
 from app.schemas.assets import AssetOrigin
 from app.schemas.common import ApiModel
@@ -870,6 +872,8 @@ def reuse_key(
         "channel": target.channel,
         "post_format": target.post_format,
         "language": target.language,
+        # FED-11 compares the post's language with these (the policy's enabled languages).
+        "enabled_languages": sorted(item.value for item in settings.policy_supported_languages),
         "policy_bundle": f"{policy.policy_bundle_id}:{policy.version}",
         "study_snapshot": f"{target.snapshot_id}:{target.snapshot_version}",
         "evaluation": rules.EVALUATION_VERSION,
@@ -1047,6 +1051,8 @@ async def graph_rules(
         db, tenant_id, policy.policy_bundle_id, rule_ids={rule.rule_id for rule in chosen}
     )
     rows = {(row.rule_id, row.rule_version): row for row in stored.rules}
+    # Not part of the evidence response (the contract the web client reads): read here.
+    violations = await _violation_outcomes(db, tenant_id, policy.policy_bundle_id, rows)
     selected_rules = []
     for selected in chosen:
         row = rows.get((selected.rule_id, selected.rule_version))
@@ -1075,9 +1081,33 @@ async def graph_rules(
                 source=source,
                 check_type=selected.check_type,
                 content=content,
+                violation_outcome=violations.get(
+                    (selected.rule_id, selected.rule_version), ViolationOutcome.FAIL
+                ),
             )
         )
     return selected_rules
+
+
+async def _violation_outcomes(
+    db: AsyncSession, tenant_id: UUID, bundle_id: UUID, rows: Mapping[tuple[str, int], object]
+) -> dict[tuple[str, int], ViolationOutcome]:
+    # What a violation of each rule becomes (the bundle's on_violation); one query for the rules
+    # that were selected, none when no rule has a stored row.
+    if not rows:
+        return {}
+    found = await db.execute(
+        select(
+            PolicyRuleRecord.rule_id,
+            PolicyRuleRecord.rule_version,
+            PolicyRuleRecord.violation_outcome,
+        ).where(
+            PolicyRuleRecord.tenant_id == tenant_id,
+            PolicyRuleRecord.policy_bundle_id == bundle_id,
+            PolicyRuleRecord.rule_id.in_({rule_id for rule_id, _ in rows}),
+        )
+    )
+    return {(rule_id, version): outcome for rule_id, version, outcome in found}
 
 
 def new_run(

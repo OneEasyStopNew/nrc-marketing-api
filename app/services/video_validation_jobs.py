@@ -901,7 +901,21 @@ async def _check(
             return reviewed
         judged, judgement = reviewed.judged, reviewed.judgement
         evaluation = rules.apply_policy_context(
-            rules.evaluate_graph_rules(text, selected, ctx.target.facts, reviewed.review),
+            rules.evaluate_graph_rules(
+                text,
+                selected,
+                ctx.target.facts,
+                reviewed.review,
+                # The disclosure check runs whenever the study requires wording; it settles
+                # the bundle's disclosure rule (not a wording match in the video's text) and a
+                # shortfall makes it stricter (_assemble).
+                checked_elsewhere=frozenset({rules.BUNDLE_DISCLOSURE_RULE_ID})
+                if _required_wordings(ctx)
+                else frozenset(),
+                post=rules.PostContext.of(
+                    ctx.target.language, ctx.settings.policy_supported_languages
+                ),
+            ),
             infos,
             stored.manifest,
         )
@@ -994,6 +1008,7 @@ async def _judge_stage(
         timeline,
         settings.video_model_max_output_tokens,
         _speech_languages(settings),
+        facts=ctx.target.facts,
     )
     # What the judge is asked decides the checkpoint, not the video alone: the same bytes under
     # another policy, study or model must never read this answer.
@@ -1069,7 +1084,9 @@ def _assemble(
     evaluation = _placed(evaluation, evidence, frame_ms)
     check = _disclosure_check(ctx, evidence)
     if check is not None:
-        evaluation = apply_disclosure_check(evaluation, check, infos, rules.DISCLOSURE_RULE_ID)
+        evaluation = apply_disclosure_check(
+            evaluation, check, infos, rules.VIDEO_DISCLOSURE_RULE_IDS
+        )
     checkpoint = evidence.ocr.checkpoint
     coverage = build_coverage(
         CoverageInput(
@@ -1133,11 +1150,15 @@ def _placed(
     return replace(evaluation, findings=findings)
 
 
+def _required_wordings(ctx: _JobContext) -> list[str]:
+    return [text for text in ctx.target.facts.required_disclosures if text.strip()]
+
+
 def _disclosure_check(ctx: _JobContext, evidence: _Evidence) -> DisclosureCheck | None:
     # Each of the study's required wordings, shown long enough, big enough and clear enough (they
     # can be on different screens, so they are looked for one by one). None when the study
     # requires no wording.
-    required = [text for text in ctx.target.facts.required_disclosures if text.strip()]
+    required = _required_wordings(ctx)
     if not required:
         return None
     settings = ctx.settings
