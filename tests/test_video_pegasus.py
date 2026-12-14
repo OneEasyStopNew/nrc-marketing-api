@@ -5,7 +5,7 @@
 import io
 import json
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from botocore.exceptions import (
@@ -97,8 +97,8 @@ def _judge(
 ) -> PegasusVideoJudge:
     return PegasusVideoJudge(
         model_id=PEGASUS_1_5_MODEL_ID,
-        bedrock_client=bedrock,
-        s3_client=s3 or FakeS3(),
+        bedrock_client=cast(Any, bedrock),
+        s3_client=cast(Any, s3 or FakeS3()),
         max_output_tokens=3000,
         call_budget_seconds=budget,
         max_duration_ms=MAX_MS,
@@ -143,6 +143,13 @@ def test_every_supported_video_model_has_a_price() -> None:
     assert set(PEGASUS_PRICES) == SUPPORTED_BEDROCK_VIDEO_MODEL_IDS
     cost = estimate_cost_usd(PEGASUS_1_5_MODEL_ID, 1500, 100)
     assert cost == Decimal("0.00049") * Decimal("1.5") + Decimal("0.00075")
+
+
+def test_the_estimate_before_the_call_prices_the_video_and_the_longest_answer() -> None:
+    estimate = _judge(FakeBedrock()).estimate_cost_usd(duration_ms=60_000, max_output_tokens=4000)
+
+    # 60 s at $0.00049 per second, plus 4000 answer tokens at $7.50 per million.
+    assert estimate == Decimal("0.0294") + Decimal("0.03")
 
 
 async def test_a_clip_at_the_duration_limit_is_judged_and_one_millisecond_over_is_not() -> None:
@@ -339,8 +346,8 @@ def test_an_unsupported_model_is_a_config_error() -> None:
     with pytest.raises(ProviderConfigError, match="not a supported model"):
         PegasusVideoJudge(
             model_id="amazon.nova-pro-v1:0",
-            bedrock_client=FakeBedrock(),
-            s3_client=FakeS3(),
+            bedrock_client=cast(Any, FakeBedrock()),
+            s3_client=cast(Any, FakeS3()),
             max_output_tokens=100,
             call_budget_seconds=1,
             max_duration_ms=1000,

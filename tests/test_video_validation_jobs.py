@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from io import BytesIO
@@ -31,7 +31,6 @@ from app.models.enums import (
     ExecutionState,
     Language,
     PolicyLanguage,
-    ValidationInputKind,
     VideoStage,
 )
 from app.schemas.tenancy import ApprovedWording
@@ -75,6 +74,7 @@ from app.workers import connector
 from app.workers.common import WorkerConfigError
 from app.workers.connector import JobRunHandler, LeaseLostError, VideoValidationHandler, run_once
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
+from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import (
     AuthHeaders,
     SeededTenant,
@@ -98,22 +98,9 @@ INTERVAL_MS = 1000
 @pytest.fixture
 def graph() -> PolicyGraphImport:
     # The real synthetic graph: REC-01 to REC-06 and REC-09 are semantic (the video model decides
-    # them), REC-07 and REC-08 are checked by code. No rule of the shipped graph names video among
-    # its input kinds (which kinds a rule applies to is a policy decision), so this test copy adds
-    # video to every rule that names any kind: without it the context selects no rule.
-    base = load_synthetic_graph()
-    return base.model_copy(
-        update={
-            "nodes": [
-                node.model_copy(
-                    update={"input_kinds": [*node.input_kinds, ValidationInputKind.VIDEO]}
-                )
-                if node.input_kinds
-                else node
-                for node in base.nodes
-            ]
-        }
-    )
+    # them), REC-07 and REC-08 are checked by code. Its rules already name video among their input
+    # kinds (the policy decision of NRC-9), so the context selects them as shipped.
+    return load_synthetic_graph()
 
 
 @pytest.fixture(autouse=True)
@@ -172,12 +159,16 @@ def _transcript(
     languages: frozenset[str] = frozenset({"en"}),
     start_ms: int = 0,
     step_ms: int = 400,
+    confidence: float | None = 0.99,
 ) -> Transcript:
     words = tuple(
         TimedWord(word, start_ms + i * step_ms, start_ms + i * step_ms + 300)
         for i, word in enumerate(text_.split())
     )
-    return Transcript(text_, languages, words, "test-transcribe", 0)
+    # Sure of every word by default, so the language floor is met and no language check runs.
+    return Transcript(
+        text_, languages, words, "test-transcribe", 0, word_confidences=(confidence,) * len(words)
+    )
 
 
 Lines = Callable[[int], "tuple[str, ...] | ProviderError"]
@@ -226,6 +217,11 @@ class ScriptedTranscriber:
         self.finished = False
         self.guard: Guard | None = None
         self.delay = 0.0
+        # The language check (a second job with no language restriction).
+        self.identified: frozenset[str] | None = None
+        self.language_errors: list[Exception] = []
+        self.language_calls = 0
+        self.language_jobs: set[str] = set()
 
     async def transcribe(
         self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
@@ -246,6 +242,18 @@ class ScriptedTranscriber:
         self.finished = True
         return self.transcript
 
+    async def identify_languages(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> frozenset[str]:
+        self.language_calls += 1
+        self.language_jobs.add(job_token)
+        if on_wait is not None:
+            await on_wait()
+        if self.language_errors:
+            raise self.language_errors.pop(0)
+        # By default the service names what the transcript already says it heard.
+        return self.identified if self.identified is not None else self.transcript.languages
+
 
 @dataclass
 class ScriptedJudge:
@@ -264,6 +272,11 @@ class ScriptedJudge:
     guard: Guard | None = None
     started: asyncio.Event = field(default_factory=asyncio.Event)
     hold: asyncio.Event | None = None
+    # What the model would cost for one video, whatever its length (the cost cap tests).
+    price_usd: Decimal = Decimal("0.025")
+
+    def estimate_cost_usd(self, *, duration_ms: int, max_output_tokens: int) -> Decimal:
+        return self.price_usd
 
     async def judge(
         self, video: VideoLocation, prompt: JudgePrompt, *, duration_ms: int
@@ -703,6 +716,186 @@ async def test_a_clean_video_passes_and_the_run_records_everything_that_decided_
     assert coverage["unexamined_spans"] == []
     assert "not all-frame verification" in coverage["sampling_note"]
     assert coverage["disclosure"]["overall"] == "MET"
+
+
+# ---- the "Needs IRB" flag (NRC-67): a notice beside the outcome, read from the speech and the
+# on-screen text; it never changes what the run decides
+
+# Labelled synthetic sponsor, not a real company.
+SPONSOR = "Globex Therapeutics"
+NO_FLAG = {
+    "needed": False,
+    "reasons": [],
+    "terms": [],
+    "suspected": [],
+    "model_check": "NOT_RUN",
+    "model_id": None,
+    "prompt_version": None,
+}
+
+
+@pytest.fixture
+def snapshot_facts(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The seeded study's facts, changed before the world is seeded: list this fixture before
+    # `world` in a test's arguments.
+    for key, value in getattr(request, "param", {}).items():
+        monkeypatch.setitem(SYNTHETIC_FACTS, key, value)
+
+
+async def test_a_clean_video_has_a_flag_that_says_none_is_needed(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "PASS")
+    assert done["irb_flag"] == NO_FLAG
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_sponsor_named_in_the_speech_flags_the_video_and_leaves_the_outcome(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{SPONSOR} invites adults to join", start_ms=1000)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "PASS")
+    flag = done["irb_flag"]
+    assert (flag["needed"], flag["reasons"]) == (True, ["TERM_FOUND"])
+    assert [(t["text"], t["source"]) for t in flag["terms"]] == [(SPONSOR, "STUDY_SPONSOR")]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_sponsor_shown_on_screen_flags_the_video(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = lambda ms: (SPONSOR, DISCLOSURE)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert [t["text"] for t in done["irb_flag"]["terms"]] == [SPONSOR]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"irb_review_every_post": True}], indirect=True)
+async def test_a_study_marked_for_every_post_flags_a_video_that_names_nothing(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["irb_flag"]["needed"], done["irb_flag"]["reasons"]) == (True, ["STUDY_SETTING"])
+    assert done["irb_flag"]["terms"] == []
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"irb_review_every_post": True}], indirect=True)
+async def test_a_video_that_was_not_read_still_carries_the_study_setting_flag(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # A path that stores before the video is read (no frame could be taken, deadline) still
+    # carries the flag, as image runs do.
+    rig.frames.empty = True
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] != "PASS"
+    assert done["irb_flag"]["reasons"] == ["STUDY_SETTING"]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_retried_video_job_stores_the_flag_of_the_attempt_that_finished(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{SPONSOR} invites adults to join", start_ms=1000)
+    rig.frames.error = VideoToolUnavailableError("Taking frames from the video timed out.")
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    assert await _run_row(sessions, queued.run_id) is None
+
+    rig.frames.error = None
+    await _make_due(sessions, queued.run_id)
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert [t["text"] for t in done["irb_flag"]["terms"]] == [SPONSOR]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_reused_video_run_carries_the_flag_of_the_run_it_copies(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{SPONSOR} invites adults to join", start_ms=1000)
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+
+    again = await _post(client, auth, world, queued.creative, queued.asset)
+    copy = await _read(client, auth, world, again.json()["validation_run_id"])
+
+    assert copy["validation_run_id"] != queued.run_id
+    assert [t["text"] for t in copy["irb_flag"]["terms"]] == [SPONSOR]
+
+
+def test_a_video_run_stored_before_the_flag_existed_reads_as_not_checked() -> None:
+    old: dict[str, object] = {
+        "gates": [],
+        "rule_results": [],
+        "findings": [],
+        "coverage_gaps": [],
+        "video_coverage": None,
+    }
+
+    assert validations.StoredResult.model_validate(old).irb_flag is None
 
 
 async def test_the_job_reads_the_pinned_version_once_and_hands_the_model_the_s3_location(
@@ -1815,6 +2008,413 @@ async def test_a_lost_model_answer_is_never_asked_for_again(
     assert _results(done)["REC-01"] == "UNABLE_TO_ASSESS"
     assert any("MODEL_UNAVAILABLE" in r["reason"] for r in done["rule_results"] if r["reason"])
     assert _results(done)["REC-07"] == "PASS"
+
+
+async def test_the_judge_is_sent_the_prompt_that_names_every_supported_speech_language(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # api#57: the job hashed a prompt that named Spanish, while the judge was sent one that named
+    # English only, so Spanish speech could never be judged.
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig, policy_supported_languages=(PolicyLanguage.EN, PolicyLanguage.ES))
+
+    assert (await _job(sessions, queued.run_id)).state is ExecutionState.SUCCEEDED
+    assert len(rig.judge.prompts) == 1
+    assert "Speech in English and Spanish can be judged" in rig.judge.prompts[0].system
+
+
+# ---- the language floor and the language check (Vishnu's review of api#57, 10 Dec)
+
+
+async def _speech_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    **settings: Any,
+) -> tuple[dict[str, Any], Queued]:
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig, **settings)
+    return await _read(client, auth, world, queued.run_id), queued
+
+
+async def test_sure_words_are_confirmed_without_a_language_check(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 0
+    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
+    assert done["outcome"] == "PASS"
+
+
+async def test_unsure_words_start_a_language_check_that_confirms_a_supported_language(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.identified = frozenset({"en"})
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    # Its own Transcribe job, never the transcript's.
+    assert rig.transcriber.language_jobs.isdisjoint(rig.transcriber.jobs)
+    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
+    assert done["outcome"] == "PASS"
+
+
+@pytest.mark.parametrize("heard", [{"fr"}, {"en", "hi"}])
+async def test_a_language_check_that_names_an_unsupported_language_blocks_every_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    heard: set[str],
+) -> None:
+    # French speech Transcribe forced into English words, alone or mixed with English: the words
+    # read as English, but they are not sure, and the second job names what was spoken.
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.identified = frozenset(heard)
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+
+
+async def test_the_judge_saying_nothing_about_language_does_not_confirm_unsure_words(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # The judge reports no gap (ScriptedJudge default), and the second job names French: the
+    # judge's silence is not evidence of English.
+    rig.transcriber.transcript = _transcript(confidence=0.5)
+    rig.transcriber.identified = frozenset({"fr"})
+    assert rig.judge.not_assessed == []
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+
+
+async def test_a_language_check_that_fails_for_good_leaves_the_speech_unchecked(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.language_errors = [ProviderRejectedError("could not process")]
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert done["video_coverage"]["audio"]["status"] == "TRANSCRIPT_FAILED"
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+
+
+async def test_a_language_check_that_fails_retryably_stores_no_run_and_is_not_a_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.language_errors = [ProviderUnavailableError("still running")]
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    job = await _job(sessions, queued.run_id)
+    assert job.state is not ExecutionState.SUCCEEDED
+    assert await _run_row(sessions, queued.run_id) is None
+    assert rig.judge.prompts == []
+
+
+async def test_a_refusal_of_access_by_the_language_check_fails_the_job_with_a_clear_code(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Fault injection for the staging run: the second Transcribe job is refused.
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.language_errors = [ProviderConfigError("denied")]
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    job = await _job(sessions, queued.run_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "VIDEO_PROVIDER_CONFIG")
+    assert await _run_row(sessions, queued.run_id) is None
+    assert rig.judge.prompts == []
+
+
+@pytest.mark.parametrize("failing", ["transcription", "language_check"])
+async def test_a_transcribe_job_that_times_out_on_every_try_ends_as_needs_review_never_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    failing: str,
+) -> None:
+    # Fault injection for the staging run: a provider timeout on each of the job's attempts.
+    timeouts: list[Exception] = [
+        ProviderUnavailableError("still running"),
+        ProviderUnavailableError("still running"),
+    ]
+    if failing == "transcription":
+        rig.transcriber.errors = timeouts
+    else:
+        rig.transcriber.transcript = _transcript(confidence=0.6)
+        rig.transcriber.language_errors = timeouts
+    queued = await _queued(client, auth, world, connection, rig)
+    async with sessions() as db:
+        await db.execute(
+            text("UPDATE jobs SET max_attempts = 2 WHERE id = :id"), {"id": queued.run_id}
+        )
+        await db.commit()
+
+    await _work(sessions, rig)
+    await _make_due(sessions, queued.run_id)
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+    assert rig.judge.prompts == []
+
+
+async def test_speech_the_engine_could_not_read_is_checked_for_a_language(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # An audio track and no words: music, or speech in a language the engine could not read.
+    rig.transcriber.transcript = _transcript("")
+    rig.transcriber.identified = frozenset({"hi"})
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+
+
+async def test_a_short_unsupported_phrase_among_sure_english_words_starts_the_language_check(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # 25 words, 23 of them sure and 2 (a Hindi sentence forced into English) not: the mean stays
+    # high, but one doubtful word is enough to ask the second job (default floor, share 0).
+    heard = _transcript(" ".join(f"word{i}" for i in range(25)))
+    rig.transcriber.transcript = replace(heard, word_confidences=(0.99,) * 23 + (0.4, 0.4))
+    rig.transcriber.identified = frozenset({"en", "hi"})
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+
+
+async def test_a_language_job_that_fails_for_good_on_a_track_with_no_words_cannot_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # An audio track whose first transcript has no words (music, or speech the engine could not
+    # read) and a language job that ends FAILED: that is missing evidence, not a result that says
+    # no speech, so the speech stays unchecked (Vishnu, api#57, 11 Dec).
+    rig.transcriber.transcript = _transcript("", languages=frozenset())
+    rig.transcriber.language_errors = [ProviderRejectedError("could not process")]
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    assert done["video_coverage"]["audio"]["status"] == "TRANSCRIPT_FAILED"
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+
+
+async def test_a_silent_audio_track_is_processed_when_the_language_check_hears_nothing(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript("", languages=frozenset())
+    rig.transcriber.identified = frozenset()
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
+    assert done["outcome"] == "PASS"
+
+
+async def test_the_transcript_checkpoint_is_keyed_by_the_language_floor(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # A transcript judged sure under one floor is not read back under a stricter one.
+    await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    await _queued(client, auth, world, connection, rig, data=b"another synthetic clip")
+    await _work(sessions, rig, video_language_min_mean_confidence=0.995)
+
+    async with sessions() as db:
+        await bind_tenant(db, world.a.tenant_id)
+        versions = list(
+            await db.scalars(
+                select(VideoStageResult.tool_version).where(
+                    VideoStageResult.stage == VideoStage.TRANSCRIPT
+                )
+            )
+        )
+
+    assert len(versions) == 2
+    assert len(set(versions)) == 2
+    assert all(len(version) <= 64 for version in versions)
+
+
+# ---- go-live cost cap per video minute (NRC-9, F85)
+
+# Prices chosen so each part is a round figure: a 4 s clip is 5 frames x 0.002 = 0.010, speech is
+# billed for at least 15 s x 0.001 = 0.015 a job and at worst four jobs (the language check
+# restarts), and the model's estimate is 0.025 (ScriptedJudge).
+_CAP_PRICES = {
+    "video_textract_usd_per_page": Decimal("0.002"),
+    "video_transcribe_usd_per_second": Decimal("0.001"),
+}
+
+
+@pytest.mark.parametrize(
+    ("duration_ms", "audio_codec", "cap", "refused"),
+    [
+        # A clip under a minute is priced as a whole minute, so rounding can't trip the cap.
+        (4000, "aac", Decimal("0.095"), False),  # at the cap
+        (4000, "aac", Decimal("0.094"), True),  # a mill under
+        (4000, "aac", Decimal("0.500"), False),  # the go-live cap
+        (4000, None, Decimal("0.035"), False),  # no sound: no transcription cost, at the cap
+        (4000, None, Decimal("0.034"), True),
+        # 90 s: 91 frames 0.182 + speech 4 x 0.090 + model 0.025 = 0.567 over 1.5 minutes = 0.378.
+        (90_000, "aac", Decimal("0.378"), False),
+        (90_000, "aac", Decimal("0.377"), True),
+    ],
+)
+async def test_a_video_above_the_cost_cap_per_minute_is_refused_before_any_paid_call(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    duration_ms: int,
+    audio_codec: str | None,
+    cap: Decimal,
+    refused: bool,
+) -> None:
+    queued = await _queued(
+        client, auth, world, connection, rig, duration_ms=duration_ms, audio_codec=audio_codec
+    )
+
+    await _work(sessions, rig, video_max_cost_usd_per_minute=cap, **_CAP_PRICES)
+
+    job = await _job(sessions, queued.run_id)
+    if refused:
+        assert (job.state, job.failure_code) == (ExecutionState.FAILED, "VIDEO_COST_ABOVE_LIMIT")
+        assert job.attempt_count == 0
+        assert await _run_row(sessions, queued.run_id) is None
+        assert (rig.ocr.calls, rig.transcriber.calls, rig.judge.prompts) == ([], 0, [])
+    else:
+        assert job.state is ExecutionState.SUCCEEDED
+        assert len(rig.judge.prompts) == 1
+
+
+async def test_the_default_cost_cap_lets_a_normal_clip_through(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    assert (await _job(sessions, queued.run_id)).state is ExecutionState.SUCCEEDED
+
+
+async def test_a_simulated_video_model_has_no_cost_to_cap(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.judge.is_simulated = True
+    rig.judge.price_usd = Decimal("99")
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig, video_max_cost_usd_per_minute=Decimal("0.01"))
+
+    assert (await _job(sessions, queued.run_id)).state is ExecutionState.SUCCEEDED
+
+
+def test_the_cost_cap_setting_is_a_positive_decimal_with_the_go_live_default() -> None:
+    assert _live().video_max_cost_usd_per_minute == Decimal("0.50")
+    with pytest.raises(ValueError, match="video_max_cost_usd_per_minute"):
+        _live(video_max_cost_usd_per_minute=Decimal("0"))
 
 
 # ---- acceptance criterion 4: interrupted workers resume without paying twice

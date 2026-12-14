@@ -42,6 +42,8 @@ class OcrResult:
     lines: tuple[tuple[OcrWord, ...], ...]
     engine_version: str
     is_simulated: bool = False
+    # Pages the engine billed for this read (DocumentMetadata.Pages; an image is one).
+    pages: int = 1
 
     @property
     def words(self) -> tuple[OcrWord, ...]:
@@ -133,9 +135,15 @@ class _Block(BaseModel):
     Relationships: list[_Relationship] | None = None
 
 
+class _Metadata(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    Pages: int = Field(default=1, ge=1, le=3000)
+
+
 class _Response(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
     Blocks: list[_Block]
+    DocumentMetadata: _Metadata = _Metadata()
 
 
 def parse_textract(response: Mapping[str, Any]) -> OcrResult:
@@ -147,10 +155,11 @@ def parse_textract(response: Mapping[str, Any]) -> OcrResult:
             range). The job fails at once: another try gives the same answer.
     """
     try:
-        blocks = _Response.model_validate(response).Blocks
+        parsed = _Response.model_validate(response)
     except ValidationError:
         # Not chained: pydantic's message echoes the input, which holds the image's text.
         raise ProviderOutputError("The OCR response is not in the expected shape") from None
+    blocks = parsed.Blocks
     by_id = {block.Id: block for block in blocks if block.Id is not None}
     lines: list[tuple[OcrWord, ...]] = []
     for block in blocks:
@@ -166,7 +175,11 @@ def parse_textract(response: Mapping[str, Any]) -> OcrResult:
                     words.append(_word(child))
         if words:
             lines.append(tuple(words))
-    return OcrResult(lines=tuple(lines), engine_version=TEXTRACT_ENGINE_VERSION)
+    return OcrResult(
+        lines=tuple(lines),
+        engine_version=TEXTRACT_ENGINE_VERSION,
+        pages=parsed.DocumentMetadata.Pages,
+    )
 
 
 def _word(block: _Block) -> OcrWord:

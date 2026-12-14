@@ -66,7 +66,16 @@ from app.models.enums import (
 )
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.validations import CoverageGap, VideoCoverage
-from app.services import judging, policies, rules, validation_jobs, validations, video_judging
+from app.services import (
+    judging,
+    policies,
+    rules,
+    validation_jobs,
+    validations,
+    video_cost,
+    video_judging,
+    video_language,
+)
 from app.services.jobs import transition
 from app.services.media import MediaRejectedError
 from app.services.policy_context import PolicyContextProvider, StoredManifest
@@ -172,6 +181,10 @@ def _has_word(text: str) -> bool:
 # A retry re-reads at most one batch of frames (each frame is a paid Textract page).
 _OCR_BATCH_FRAMES: Final = 10
 _BATCH_HASH_CHARS: Final = 32
+# Added to the transcript's job token: the language check is its own Transcribe job.
+LANGUAGE_CHECK_PURPOSE: Final = "language-check"
+# Hash characters of the language floor kept in the transcript stage's tool version (64 at most).
+_FLOOR_HASH_CHARS: Final = 12
 
 DEADLINE_REASON: Final = (
     "The check ran past its deadline before the video was read; a person must review it."
@@ -354,6 +367,7 @@ async def run(
         retry_delay,
     )
     ctx = await _prepare(db, job, version, pin, tools, bucket_owner, settings, now, started)
+    _refuse_above_cost_cap(ctx, tools)
     try:
         if ctx.expired():
             raise _DeadlinePassed
@@ -369,6 +383,23 @@ async def run(
             return outcome
         reason = UNREAD_REASON.format(failure=outcome.value)
         return await _store(db, ctx, _unread(ctx.policy, reason))
+
+
+def _refuse_above_cost_cap(ctx: _JobContext, tools: _Tools) -> None:
+    # Before the first paid stage: the estimate needs only the clip's recorded length. A simulated
+    # model bills nothing, so there is nothing to cap.
+    if tools.judge.is_simulated:
+        return
+    settings = ctx.settings
+    video_cost.refuse_above_cap(
+        model_cost_usd=tools.judge.estimate_cost_usd(
+            duration_ms=ctx.video.duration_ms,
+            max_output_tokens=settings.video_model_max_output_tokens,
+        ),
+        duration_ms=ctx.video.duration_ms,
+        has_audio=ctx.video.has_audio,
+        settings=settings,
+    )
 
 
 def _pin_of(job: Job) -> validations.AssetPin:
@@ -732,6 +763,7 @@ async def _transcript_stage(
         location.key,
         location.s3_version_id,
     )
+    floor = video_language.LanguageFloor.from_settings(ctx.settings)
 
     async def compute() -> StageSummary:
         if ctx.expired():
@@ -739,12 +771,35 @@ async def _transcript_stage(
         transcript = await tools.transcriber.transcribe(
             ctx.video.location, token, on_wait=lambda: tools.heartbeat(db)
         )
+        if not tools.transcriber.is_simulated and not video_language.language_is_clear(
+            transcript, floor
+        ):
+            # Transcribe was offered only some languages and can force other speech into one of
+            # them, so unsure words get a second job that names the languages (api#57, Vishnu).
+            # Its own token: a retry resumes it, and it never reuses the transcript's job. An
+            # error here fails the stage, never reads as a clear language.
+            if ctx.expired():
+                raise _DeadlinePassed
+            # No fallback for a failed job, with or without words: only a completed job whose
+            # result names no language (and a transcript with no words) says there was no speech.
+            # A failure is missing evidence, so the speech stays unchecked (api#57, 11 Dec).
+            heard = await tools.transcriber.identify_languages(
+                ctx.video.location,
+                _digest(token, LANGUAGE_CHECK_PURPOSE),
+                on_wait=lambda: tools.heartbeat(db),
+            )
+            transcript = replace(
+                transcript, languages=transcript.languages | heard, language_checked=True
+            )
         return transcript_summary(transcript, is_simulated=tools.transcriber.is_simulated), None
 
     try:
         stage = await run_stage(
             StageStore(db),
-            ctx.stage_key(VideoStage.TRANSCRIPT, f"{engine}:{TRANSCRIPT_STAGE_FORMAT}"),
+            ctx.stage_key(
+                VideoStage.TRANSCRIPT,
+                f"{engine}:{TRANSCRIPT_STAGE_FORMAT}:{_digest(floor.tag())[:_FLOOR_HASH_CHARS]}",
+            ),
             compute,
             heartbeat=tools.heartbeat,
         )
@@ -858,6 +913,7 @@ async def _check(
         judged=judged,
         coverage=coverage,
         engine=evidence.ocr.checkpoint.engine_version,
+        text=text,
     )
 
 
@@ -954,9 +1010,9 @@ async def _judge_stage(
             tools.judge,
             ctx.video.location,
             context,
+            prompt=prompt,
             timeline=timeline,
             duration_ms=ctx.video.duration_ms,
-            max_output_tokens=settings.video_model_max_output_tokens,
             max_attempts=settings.validation_model_max_attempts,
             before_call=lambda: tools.heartbeat(db),
         )
@@ -1025,6 +1081,10 @@ def _assemble(
                 decodable=checkpoint.audio_decodable is not False,
                 transcript=evidence.transcript,
                 judge_gaps=_judge_gaps(judgement),
+                language_clear=evidence.transcript is None
+                or video_language.language_is_clear(
+                    evidence.transcript, video_language.LanguageFloor.from_settings(ctx.settings)
+                ),
             ),
             supported_languages=_speech_languages(ctx.settings),
             disclosure=check,
@@ -1147,11 +1207,19 @@ async def _store(
     judged: validations.Judged | None = None,
     coverage: VideoCoverage | None = None,
     engine: str | None = None,
+    text: str = "",
 ) -> float | None:
     # The media gate needs a person when the video's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
     evaluation = rules.with_media_hold(evaluation, ctx.hold)
     job = ctx.job
+    # The "Needs IRB" notice (NRC-67), from the words spoken and shown (the timeline) and the
+    # study's facts. Every store path carries it: with no text read, the study's every-post
+    # setting still applies. Read before the move below, which begins the insert's transaction.
+    # No model suggestions for video: the check is advisory and a video job has no text judge.
+    irb_flag = await validations.irb_flag_of(
+        db, job.tenant_id, ctx.policy, VIDEO, text, ctx.target, ctx.now
+    )
     # Moved first, in the same transaction as the insert. The row is locked since this
     # transaction began, so this fails only if the job was moved meanwhile; then no run is stored.
     if not await transition(
@@ -1188,6 +1256,7 @@ async def _store(
             # The engine that read the frames; none when no frame was read.
             ocr_engine_version=engine,
             video_coverage=coverage,
+            irb_flag=irb_flag,
         )
     )
     logger.info(

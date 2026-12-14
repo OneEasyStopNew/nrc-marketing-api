@@ -7,7 +7,7 @@ foreign key to assets is added NOT VALID and validated in a second statement, as
 pins. Expand-only: a new table, nothing existing changes.
 
 Revision ID: e9b4d2a68c15
-Revises: 46b9077ad6c3
+Revises: 11a8e974180e
 Create Date: 2026-12-03 09:00:00.000000
 """
 
@@ -18,7 +18,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "e9b4d2a68c15"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "11a8e974180e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

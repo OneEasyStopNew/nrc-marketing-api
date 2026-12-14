@@ -42,7 +42,8 @@ from app.services.video_timeline import FrameText, TextLine
 # s2: audio_decodable. s3: the lines of the frames are in the batch checkpoints the summary names,
 # not copied into it (a captioned clip's copy went over the size cap).
 OCR_STAGE_FORMAT: Final = "s3"
-TRANSCRIPT_STAGE_FORMAT: Final = "t1"
+# t2: each word's confidence and whether the languages were named by the language check.
+TRANSCRIPT_STAGE_FORMAT: Final = "t2"
 # Frames of a clip and lines of a frame: far above any real clip; the summary size cap bounds the
 # rest.
 MAX_FRAMES: Final = 600
@@ -98,6 +99,9 @@ class TranscriptCheckpoint(_Record):
     latency_ms: int = Field(ge=0)
     languages: list[str] = Field(max_length=20)
     words: list[tuple[str, int, int]] = Field(max_length=_MAX_WORDS)
+    # One per word, or empty when the engine gave none.
+    confidences: list[float | None] = Field(default_factory=list, max_length=_MAX_WORDS)
+    language_checked: bool = False
 
 
 class FindingRecord(_Record):
@@ -273,6 +277,8 @@ def transcript_summary(transcript: Transcript, *, is_simulated: bool) -> dict[st
         latency_ms=transcript.latency_ms,
         languages=sorted(transcript.languages),
         words=[(word.text, word.start_ms, word.end_ms) for word in transcript.words],
+        confidences=list(transcript.word_confidences),
+        language_checked=transcript.language_checked,
     ).model_dump(mode="json")
 
 
@@ -286,6 +292,8 @@ def read_transcript(summary: dict[str, object]) -> tuple[Transcript, bool]:
         words=words,
         engine_version=record.engine_version,
         latency_ms=record.latency_ms,
+        word_confidences=tuple(record.confidences),
+        language_checked=record.language_checked,
     ), record.is_simulated
 
 

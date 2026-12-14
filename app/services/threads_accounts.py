@@ -334,6 +334,9 @@ def _apply_profile(
     account.name = session.profile_name or session.username or account.provider_account_id
     account.handle = session.username
     account.page_id = account.provider_account_id
+    # The Threads user is the account itself; stored so the uninstall and deletion callbacks
+    # find it the same way as Meta's (NRC-13).
+    account.provider_user_id = session.threads_user_id
     account.token_encrypted = config.cipher.encrypt(
         token.get_secret_value(),
         context=account_token_context(account.tenant_id, account.id),

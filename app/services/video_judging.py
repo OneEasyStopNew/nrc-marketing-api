@@ -198,11 +198,12 @@ def build_prompt(
     context: JudgeContext,
     timeline: str,
     max_output_tokens: int,
-    speech_languages: Collection[str] = ("en",),
+    speech_languages: Collection[str],
 ) -> JudgePrompt:
     """The rules and evidence as judging builds them, then the timeline of recognised text and
     speech. No exceptions are offered, so the model can't answer NOT_APPLICABLE. The speech
-    languages are the ones the deployment supports (POLICY_SUPPORTED_LANGUAGES)."""
+    languages are the ones the deployment supports (POLICY_SUPPORTED_LANGUAGES); there is no
+    default, so a caller can't send a prompt that judges English only by leaving them out."""
     named = " and ".join(LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages))
     payload = {**judging.context_payload(context), "exceptions": []}
     # ensure_ascii=False keeps the text's characters, as the text judge does.
@@ -313,13 +314,16 @@ async def run_video_judge(
     video: VideoLocation,
     context: JudgeContext,
     *,
+    prompt: JudgePrompt,
     timeline: str,
     duration_ms: int,
-    max_output_tokens: int,
     max_attempts: int,
     before_call: BeforeCall | None = None,
 ) -> VideoJudgement:
-    """Ask the judge, retrying only an invalid answer, at most max_attempts times.
+    """Ask the judge with `prompt`, retrying only an invalid answer, at most max_attempts times.
+
+    The prompt is built once by the caller (build_prompt, with the deployment's speech languages)
+    and is the one the checkpoint key hashes, so what was asked and what was stored can't differ.
 
     Provider errors (timeout, throttling, refusal, a lost answer) are not retried here: they
     propagate, so the job decides when to try again and the run is never stored as judged. The
@@ -340,7 +344,6 @@ async def run_video_judge(
             is_simulated=judge.is_simulated,
             aimed_at_checker=suspicious,
         )
-    prompt = build_prompt(context, timeline, max_output_tokens)
     failure: JudgeFailure | None = None
     cost = Decimal(0)
     latency_ms = 0

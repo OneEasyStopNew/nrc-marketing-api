@@ -36,6 +36,9 @@ class SimulatedVideoJudge:
     def __repr__(self) -> str:
         return "SimulatedVideoJudge()"
 
+    def estimate_cost_usd(self, *, duration_ms: int, max_output_tokens: int) -> Decimal:
+        return Decimal(0)
+
     async def judge(
         self, video: VideoLocation, prompt: JudgePrompt, *, duration_ms: int
     ) -> VideoJudgeReply:
@@ -89,4 +92,11 @@ class SimulatedTranscriber:
             words=words,
             engine_version=self.engine_version,
             latency_ms=0,
+            # Labelled simulated, so no language check runs; the words count as sure.
+            word_confidences=tuple(1.0 for _ in words),
         )
+
+    async def identify_languages(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> frozenset[str]:
+        return frozenset({"en"})

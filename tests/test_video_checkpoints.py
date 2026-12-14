@@ -278,6 +278,26 @@ def test_the_transcript_stage_keeps_the_words_in_the_original_timebase() -> None
     assert read_transcript(transcript_summary(_transcript(), is_simulated=True))[1] is True
 
 
+def test_the_transcript_stage_keeps_the_word_confidences_and_the_language_check() -> None:
+    sure = Transcript(
+        text="Hello, world",
+        languages=frozenset({"en", "fr"}),
+        words=(TimedWord("Hello", 40, 500), TimedWord("world", 520, 1234)),
+        engine_version="transcribe-batch-lang-id-v2",
+        latency_ms=1,
+        word_confidences=(0.97, None),
+        language_checked=True,
+    )
+
+    transcript, _ = read_transcript(transcript_summary(sure, is_simulated=False))
+
+    assert transcript.word_confidences == (0.97, None)
+    assert transcript.language_checked is True
+    # A transcript with neither reads back with neither.
+    plain, _ = read_transcript(transcript_summary(_transcript(), is_simulated=False))
+    assert (plain.word_confidences, plain.language_checked) == ((), False)
+
+
 def test_a_transcript_summary_that_is_not_what_the_job_wrote_is_a_typed_error() -> None:
     summary = transcript_summary(_transcript(), is_simulated=False)
 

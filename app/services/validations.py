@@ -46,6 +46,7 @@ from app.core.errors import (
     NotFoundError,
     PolicyContextUnavailableError,
     UnsupportedMediaError,
+    ValidationBudgetError,
     ValidationLimitError,
 )
 from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
@@ -58,9 +59,11 @@ from app.models import (
     OutboxEvent,
     StudySnapshot,
     ValidationRun,
+    ValidationSpend,
 )
 from app.models.enums import (
     Channel,
+    CheckType,
     ExecutionState,
     Language,
     Outcome,
@@ -78,6 +81,8 @@ from app.schemas.validations import (
     CoverageGap,
     Finding,
     GateResult,
+    IrbFlag,
+    IrbModelCheck,
     RuleResult,
     RuleResultValue,
     SourceReference,
@@ -87,7 +92,16 @@ from app.schemas.validations import (
     ValidationRunSummary,
     VideoCoverage,
 )
-from app.services import idempotency, judging, policies, policy_evidence, rules
+from app.services import (
+    idempotency,
+    irb_flag,
+    irb_judging,
+    irb_rules,
+    judging,
+    policies,
+    policy_evidence,
+    rules,
+)
 from app.services.creatives import visible_to
 from app.services.policy_context import (
     ContextRequest,
@@ -99,7 +113,9 @@ from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, ContextMan
 from app.services.providers.ocr import engine_version_for, video_engine_version_for
 from app.services.providers.text_judge import image_judge_model_id, judge_model_id
 from app.services.providers.video import transcribe_engine_version_for, video_judge_model_id
+from app.services.spend import usd_micros
 from app.services.uploads import REASONS, authorization_status
+from app.services.validation_spend import BUDGET_WINDOW
 from app.services.video_judging import VIDEO_PROMPT_TEMPLATE_VERSION
 from app.services.video_probe import stored_video_refusal
 
@@ -143,8 +159,10 @@ MEDIA_INPUT_BY_JOB_KIND: Final = MappingProxyType(
 # container a little longer than its picture is covered. v3: a verified judge gap about the
 # language or the decoding of the speech makes the speech unchecked, as a transcript in another
 # language does. v4: a quoted finding is placed where the quote is shown or spoken, and each
-# required wording of the study is looked for by itself.
-VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v4"
+# required wording of the study is looked for by itself. v5: speech counts as in a supported
+# language only above the language floor, or when a transcription with no language restriction
+# names the languages; else the speech's language is unverified.
+VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v5"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
@@ -165,6 +183,13 @@ _DEFINITE_NEEDS_REVIEW: Final = and_(
     ~func.jsonb_path_exists(ValidationRun.result, _UNASSESSED_RULE),
 )
 
+# A run whose "Check IRB" model call could not answer (NRC-67) is not copied: the next equal
+# request asks again, so a one-off outage does not pin missing suggestions for the day.
+_IRB_MODEL_ANSWERED: Final = (
+    func.coalesce(ValidationRun.result["irb_flag"]["model_check"].astext, "")
+    != IrbModelCheck.UNAVAILABLE.value
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -178,6 +203,8 @@ class StoredResult(ApiModel):
     video_coverage: VideoCoverage | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # None: the run was stored before the IRB flag existed, so it was never checked (not "no").
+    irb_flag: IrbFlag | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +232,7 @@ class Target:
     channel: Channel
     post_format: PostFormat
     facts: StudyFacts
+    study_id: UUID
     snapshot_id: UUID
     snapshot_version: int
     # The words to render inside the image; None when the image has no text.
@@ -315,6 +343,7 @@ async def create_validation(
         UnsupportedMediaError: a video that breaks today's limits (recorded before they changed).
         ValidationLimitError: too many validations of the kind queued or running for the tenant,
             or the daily limit of images or videos reached.
+        ValidationBudgetError: the tenant's daily validation budget would be passed.
         NoActivePolicyError: the tenant has no policy to validate against.
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
@@ -362,8 +391,16 @@ async def create_validation(
             return _accepted(in_flight.id, in_flight.state), False
         if is_media:
             await check_media_limits(db, ctx.tenant_id, settings, kind, now)
+            mode = (
+                settings.video_validation_mode
+                if kind is ValidationInputKind.VIDEO
+                else settings.image_validation_mode
+            )
+            live = mode == "live"
         else:
             await check_active_limit(db, ctx.tenant_id, settings)
+            live = settings.validation_model_mode == "live"
+        await check_daily_budget(db, ctx.tenant_id, settings, live=live)
         run_id = await queue(
             db,
             ctx,
@@ -438,6 +475,7 @@ async def get_validation(
         findings=result.findings,
         coverage_gaps=result.coverage_gaps,
         video_coverage=result.video_coverage,
+        irb_flag=result.irb_flag,
     )
 
 
@@ -569,6 +607,7 @@ async def load_target(
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
                 StudySnapshot.facts,
+                StudySnapshot.study_id,
                 StudySnapshot.id.label("snapshot_id"),
                 StudySnapshot.version,
             )
@@ -603,6 +642,7 @@ async def load_target(
         channel=row.channel,
         post_format=row.post_format,
         facts=StudyFacts.model_validate(row.facts),
+        study_id=row.study_id,
         snapshot_id=row.snapshot_id,
         snapshot_version=row.version,
     )
@@ -722,6 +762,8 @@ def reuse_key(
         "judge": judge_model_id(settings),
         "judge_fallback": settings.bedrock_validation_fallback_model_id,
         "prompt": judging.PROMPT_TEMPLATE_VERSION,
+        # The "Check IRB" suggestions are part of the stored result (NRC-67).
+        "irb_model": irb_judging.IRB_PROMPT_TEMPLATE_VERSION if settings.irb_model_check else None,
         "embedding": f"{settings.embedding_mode}:{settings.bedrock_embedding_model_id}",
         "retrieval": {
             "max_hops": settings.policy_retrieval_max_hops,
@@ -752,6 +794,18 @@ def reuse_key(
             "max_output_tokens": settings.video_model_max_output_tokens,
             "prompt": VIDEO_PROMPT_TEMPLATE_VERSION,
             "transcript_engine": transcribe_engine_version_for(settings),
+            # The languages the speech may be in, told to the judge and checked by the coverage: a
+            # PASS stored while Spanish was off must not be reused once it is on, or the reverse.
+            "speech_languages": sorted(
+                language.value for language in settings.policy_supported_languages
+            ),
+            # What decides whether the speech's language is confirmed (video_language.py).
+            "language_floor": [
+                settings.video_language_min_words,
+                settings.video_language_min_mean_confidence,
+                settings.video_language_low_word_confidence,
+                settings.video_language_max_low_word_share,
+            ],
             "keyframe_interval_ms": settings.video_keyframe_interval_ms,
             "keyframe_max_count": settings.video_keyframe_max_count,
             # The frames are shrunk to this, so it changes what the OCR reads.
@@ -864,7 +918,13 @@ async def graph_rules(
 ) -> list[rules.GraphRule]:
     # Exactly the rules the manifest selected (mandatory and optional), read from the graph with
     # the sources the policy evidence endpoint shows. A selected rule with no row is not checked.
-    chosen = [*manifest.required_rules, *manifest.optional_rules]
+    # An irb_flag rule (NRC-67) only raises the "Needs IRB" flag, read by irb_rules: it has no
+    # rule result, so it is not checked here, not sent to the model and gives no coverage gap.
+    chosen = [
+        rule
+        for rule in (*manifest.required_rules, *manifest.optional_rules)
+        if rule.check_type is not CheckType.IRB_FLAG
+    ]
     stored = await policy_evidence.get_bundle_rules(
         db, tenant_id, policy.policy_bundle_id, rule_ids={rule.rule_id for rule in chosen}
     )
@@ -923,6 +983,7 @@ def new_run(
     ocr_engine_version: str | None = None,
     vision: Judged | None = None,
     video_coverage: VideoCoverage | None = None,
+    irb_flag: IrbFlag | None = None,
 ) -> ValidationRun:
     return ValidationRun(
         id=run_id,
@@ -957,6 +1018,7 @@ def new_run(
             findings=evaluation.findings,
             coverage_gaps=[*evaluation.coverage_gaps, *context_gaps],
             video_coverage=video_coverage,
+            irb_flag=irb_flag,
         ).model_dump(mode="json"),
         created_by=created_by,
         evaluated_at=evaluated_at,
@@ -970,6 +1032,41 @@ def policy_language(language: Language | str) -> PolicyLanguage | None:
         return PolicyLanguage(language)
     except ValueError:
         return None
+
+
+async def irb_flag_of(
+    db: AsyncSession,
+    tenant_id: UUID,
+    policy: PolicyBundleRead,
+    kind: ValidationInputKind,
+    text: str,
+    target: Target,
+    now: datetime,
+) -> IrbFlag:
+    """The "Needs IRB" flag of the checked text (NRC-67): study facts, and the bundle's irb_flag
+    rules for this study, kind and language. It never touches the run's outcome.
+
+    A language the policy has no text for gets no bundle rules; the study's own sponsor, terms
+    and every-post setting still apply.
+    """
+    language = policy_language(target.language)
+    bundle_rules: list[irb_flag.IrbRule] = []
+    if language is not None:
+        scope = ContextScope(
+            # Text read from an image is judged by the rules for text shown in an image: the
+            # IRB rules name image_text, not image (the picture itself has no words to match).
+            input_kind=ValidationInputKind.IMAGE_TEXT
+            if kind is ValidationInputKind.IMAGE
+            else kind,
+            channel=target.channel,
+            post_format=target.post_format,
+            language=language,
+            evaluated_at=now,
+        )
+        bundle_rules = await irb_rules.applicable_irb_rules(
+            db, tenant_id, policy, scope, target.study_id, target.facts
+        )
+    return irb_flag.detect(text, target.facts, bundle_rules)
 
 
 def pinned_policy_version(job: Job) -> int | None:
@@ -1134,6 +1231,50 @@ async def check_daily_quota(
         raise ValidationLimitError(limits.daily_message)
 
 
+async def check_daily_budget(
+    db: AsyncSession, tenant_id: UUID, settings: Settings, needed: int = 1, *, live: bool
+) -> None:
+    """Refuse new paid jobs when the tenant's validation spend in the last 24 hours (reserved
+    calls at their worst case), plus the worst case of its queued or running jobs and of the new
+    ones (each priced at VALIDATION_MAX_COST_USD_PER_CHECK), passes
+    VALIDATION_DAILY_BUDGET_USD_PER_TENANT. An early refusal only: the worker reserves every
+    paid call against the same budget before making it (app.services.validation_spend).
+
+    Call under admission_lock, after check_active_limit. `live`: the jobs will call paid models;
+    simulated and model-off runs record nothing and are never capped.
+
+    Raises:
+        ValidationBudgetError: retryable once enough of the window's spend is a day old.
+    """
+    if not live:
+        return
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(ValidationSpend.cost_usd_micros), 0)).where(
+            ValidationSpend.tenant_id == tenant_id,
+            ValidationSpend.created_at >= func.now() - BUDGET_WINDOW,
+        )
+    )
+    active = await db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.kind.in_((*VALIDATION_JOB_KINDS, IMAGE_JOB_KIND)),
+            Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
+        )
+    )
+    worst_case = ((active or 0) + needed) * usd_micros(settings.validation_max_cost_usd_per_check)
+    budget = usd_micros(settings.validation_daily_budget_usd_per_tenant)
+    if int(spent or 0) + worst_case > budget:
+        logger.warning(
+            "validation budget reached tenant=%s spent_usd_micros=%s worst_case_usd_micros=%s",
+            tenant_id,
+            spent,
+            worst_case,
+        )
+        raise ValidationBudgetError()
+
+
 async def queue(
     db: AsyncSession,
     ctx: TenantContext,
@@ -1208,6 +1349,7 @@ async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun
             ValidationRun.reuse_key == key,
             ValidationRun.state == ExecutionState.SUCCEEDED,
             or_(ValidationRun.outcome.in_(_REUSABLE), _DEFINITE_NEEDS_REVIEW),
+            _IRB_MODEL_ANSWERED,
         )
         .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
         .limit(1)

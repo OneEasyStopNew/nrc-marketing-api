@@ -44,11 +44,13 @@ while video validation is switched off for the environment.
 - Show `sampling_note` with every video result. `frames` says how many frames were sampled and
   read; `unreadable_spans` and `unexamined_spans` are stretches nobody looked at.
 - `audio.status` is a closed set: `PROCESSED`, `NO_AUDIO` (a silent video is valid and does not
-  block a PASS), `LANGUAGE_NOT_SUPPORTED`, `TRANSCRIPT_FAILED`, `AUDIO_UNDECODABLE`. The last
-  three mean the speech was not checked.
+  block a PASS), `LANGUAGE_NOT_SUPPORTED`, `LANGUAGE_UNVERIFIED`, `TRANSCRIPT_FAILED`,
+  `AUDIO_UNDECODABLE`. The last four mean the speech was not checked. `LANGUAGE_UNVERIFIED` means
+  the words were not sure enough to confirm a supported language and the language check did not
+  settle it.
 - A video's `coverage_gaps[].reason` for incomplete coverage reads `The video's coverage is
   incomplete (CODE: detail).` Read the code between `(` and `:`: `TRANSCRIPT_FAILED`,
-  `LANGUAGE_NOT_SUPPORTED`, `AUDIO_UNDECODABLE`, `NO_FRAMES`, `OCR_FAILED`, `UNEXAMINED_SPANS`.
+  `LANGUAGE_NOT_SUPPORTED`, `LANGUAGE_UNVERIFIED`, `AUDIO_UNDECODABLE`, `NO_FRAMES`, `OCR_FAILED`, `UNEXAMINED_SPANS`.
 - `disclosure` is null when the study needs no disclosure wording. Otherwise it shows how long the
   wording was on screen (`lower_ms` to `upper_ms`, because frames are sampled), its contrast and
   text height, each `MET`, `BELOW_VALUE`, `UNDETERMINED`, `MISSING` or `NOT_CHECKED`.
@@ -61,3 +63,8 @@ while video validation is switched off for the environment.
 Provider or configuration faults (for example `VIDEO_PROVIDER_CONFIG`) fail the job on the server
 side. The client sees `state: FAILED` with no result; the safe response is to offer a new check
 and tell support if it repeats. The error codes are not part of the run document.
+
+`VIDEO_COST_ABOVE_LIMIT` is the same kind of failure: the estimated cost of checking the video is
+above the per-video-minute limit, so no provider was called, nothing was billed and the job is not
+retried. The client sees `state: FAILED` with no result; offering the same video again gives the
+same answer, so offer to check a shorter clip or tell support.

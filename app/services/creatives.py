@@ -38,6 +38,7 @@ from app.schemas.creatives import (
 )
 from app.schemas.validations import ValidationRunSummary
 from app.services import approval_invalidations, briefs, idempotency, policies, video_formats
+from app.services.domain_events import DraftChange, add_draft_changed
 from app.services.video_formats import VideoChoice
 
 CREATE_ROUTE: Final = "POST /creatives"
@@ -111,17 +112,37 @@ async def create_creative(
             created_by=ctx.principal.sub,
         )
     )
+    add_draft_changed(
+        db,
+        tenant_id=ctx.tenant_id,
+        creative_id=creative_id,
+        study_id=data.study_id,
+        version=1,
+        change=DraftChange.CREATED,
+    )
     await idempotency.complete(db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, creative_id)
     await db.commit()
     return await get_creative(db, ctx, creative_id), False
 
 
-async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> CreativeRead:
+async def get_creative(
+    db: AsyncSession, ctx: TenantContext, creative_id: UUID, version: int | None = None
+) -> CreativeRead:
+    """A creative at its current version, or at an older one when version is given.
+
+    The text, image, validation runs and brief issues are those of the version read; ETag and
+    If-Match stay on current_version.
+
+    Raises:
+        NotFoundError: the creative is not visible, or it has no such version.
+    """
+    shown = Creative.current_version if version is None else version
     current_view = (
         select(
             Creative.id,
             Creative.study_id,
-            Creative.current_version.label("version"),
+            CreativeVersion.version,
+            Creative.current_version,
             Creative.original_prompt,
             CreativeVersion.prompt.label("current_prompt"),
             CreativeVersion.caption,
@@ -134,7 +155,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
             CreativeVersion.post_format,
             CreativeVersion.study_snapshot_id,
             StudySnapshot.version.label("study_snapshot_version"),
-            current_asset_id().label("asset_id"),
+            version_asset_id().label("asset_id"),
             Creative.created_by,
             Creative.created_at,
             Creative.updated_at,
@@ -143,7 +164,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
             CreativeVersion,
             and_(
                 CreativeVersion.creative_id == Creative.id,
-                CreativeVersion.version == Creative.current_version,
+                CreativeVersion.version == shown,
             ),
         )
         .join(StudySnapshot, StudySnapshot.id == CreativeVersion.study_snapshot_id)
@@ -151,7 +172,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
     )
     row = (await db.execute(current_view)).one_or_none()
     if row is None:
-        raise NotFoundError("Creative not found.")
+        raise NotFoundError("Creative not found." if version is None else "Version not found.")
     creative = CreativeRead.model_validate(row)
     values = {field: getattr(creative, field.value) for field in BriefField}
     creative.brief_issues = briefs.brief_issues(creative.channel, creative.post_format, values)
@@ -252,6 +273,14 @@ async def update_creative(
     )
     # Approvals of older versions no longer cover the content (NRC-12); recorded in this commit.
     await approval_invalidations.record_content_change(db, ctx.tenant_id, creative_id, new_version)
+    add_draft_changed(
+        db,
+        tenant_id=ctx.tenant_id,
+        creative_id=creative_id,
+        study_id=study_id,
+        version=new_version,
+        change=DraftChange.EDITED,
+    )
     await db.commit()
     return await get_creative(db, ctx, creative_id)
 

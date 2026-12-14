@@ -1,0 +1,106 @@
+{
+  "_note": "NRC-10 sample response for frontend mocks (choosing a video model). All data is synthetic except the model names and estimated prices, which are Higgsfield's quotes of 9 Dec 2026. Validated against the API schemas by tests/test_contract.py.",
+  "video_models": {
+    "request": "GET /v1/marketing/video-models",
+    "status": 200,
+    "schema": "VideoModelList",
+    "body": {
+      "max_cost_usd_per_clip": "2.50",
+      "items": [
+        {
+          "model": "kling-video/v3.0/std/text-to-video",
+          "is_default": true,
+          "label": "Kling 3.0 Std",
+          "resolution": "720p",
+          "aspect_ratios": [
+            "16:9",
+            "1:1",
+            "9:16"
+          ],
+          "audio": "optional",
+          "duration": {
+            "allowed_seconds": [
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15
+            ],
+            "is_fixed_list": false
+          },
+          "max_prompt_chars": 5000,
+          "max_brief_chars": 3000,
+          "usd_per_second": "0.0714",
+          "usd_per_second_with_audio": "0.1071",
+          "max_seconds_under_cap": 15,
+          "max_seconds_under_cap_with_audio": 15,
+          "price_checked_at": "2026-12-09",
+          "quality": null
+        },
+        {
+          "model": "wan/v2.6/text-to-video",
+          "is_default": false,
+          "label": "Wan 2.6",
+          "resolution": "720p",
+          "aspect_ratios": [
+            "16:9",
+            "1:1",
+            "9:16"
+          ],
+          "audio": "none",
+          "duration": {
+            "allowed_seconds": [
+              5,
+              10,
+              15
+            ],
+            "is_fixed_list": true
+          },
+          "max_prompt_chars": 5000,
+          "max_brief_chars": 3000,
+          "usd_per_second": "0.0752",
+          "usd_per_second_with_audio": null,
+          "max_seconds_under_cap": 15,
+          "max_seconds_under_cap_with_audio": null,
+          "price_checked_at": "2026-12-09",
+          "quality": null
+        },
+        {
+          "model": "kling-video/v2.6/pro/text-to-video",
+          "is_default": false,
+          "label": "Kling 2.6 Pro",
+          "resolution": "1080p",
+          "aspect_ratios": [
+            "16:9",
+            "1:1",
+            "9:16"
+          ],
+          "audio": "optional",
+          "duration": {
+            "allowed_seconds": [
+              5,
+              10
+            ],
+            "is_fixed_list": true
+          },
+          "max_prompt_chars": 5000,
+          "max_brief_chars": 3000,
+          "usd_per_second": "0.0666",
+          "usd_per_second_with_audio": "0.1332",
+          "max_seconds_under_cap": 10,
+          "max_seconds_under_cap_with_audio": 10,
+          "price_checked_at": "2026-12-09",
+          "quality": null
+        }
+      ]
+    }
+  }
+}
