@@ -685,7 +685,7 @@ async def test_the_whole_way_to_approval(env: Env) -> None:
             "severity": "critical",
             "mandatory": True,
             # No kinds listed on the node: the rule applies to every kind, image text included.
-            "applies_to": ["brief", "text", "image", "image_text"],
+            "applies_to": ["brief", "text", "image", "image_text", "video"],
             "source": {"source_id": SOURCE_REF, "clause": "DISC-1", "excerpt": None},
             "study_wording_sources": [],
         }
