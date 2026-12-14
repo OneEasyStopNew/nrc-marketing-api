@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.routes.ad_runs import get_ads_runtime
@@ -23,12 +24,14 @@ from app.services import ad_runs
 from app.services.ad_audience import build_audience_policy
 from app.services.meta_ads import ad_account_token, capabilities
 from app.services.providers.meta_ads_api import SimulatedMetaAds
+from app.workers.ad_spend import run_once
 from scripts.seed_simulated_ad_account import (
     PLACEHOLDER_TOKEN,
     SimulatedAdAccountRefusedError,
     seed_simulated_ad_account,
 )
 from tests.conftest import AuthHeaders, Sessions, World, owner_session
+from tests.meta_world import FakeAdsGraph
 from tests.publication_world import KEY, FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import API, Api, seed_social_world
 
@@ -135,6 +138,30 @@ async def test_a_simulated_ad_account_is_refused_outside_the_demo(
     async with owner_session(connection, world.a.tenant_id) as db:
         with pytest.raises(SimulatedAdAccountRefusedError, match=message):
             await seed_simulated_ad_account(db, settings, world.a.tenant_id, set_id, by="ops")
+
+
+async def test_a_simulated_ad_account_is_refused_while_the_spend_sync_is_on(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    world: World,
+    sessions: Sessions,
+) -> None:
+    _, set_id = await _new_set(connection, client, auth, world)
+    tenant = world.a.tenant_id
+    settings = _settings(ad_spend_sync_enabled=True)
+    async with owner_session(connection, tenant) as db:
+        with pytest.raises(SimulatedAdAccountRefusedError, match="AD_SPEND_SYNC_ENABLED=false"):
+            await seed_simulated_ad_account(db, settings, tenant, UUID(set_id), by="ops-demo")
+        bound = await db.scalar(select(func.count()).select_from(SocialSetAdAccount))
+
+    # Nothing was written, so a scheduled run with the sync on has no set to read and the real
+    # Meta is never asked (no listing, no account read, no spend report).
+    graph = FakeAdsGraph()
+    report = await run_once(sessions, graph, TokenCipher(SecretStr(KEY)), settings)
+    assert bound == 0
+    assert (graph.ad_calls, graph.report_calls) == ([], [])
+    assert (sum(report.outcomes.values()), report.skipped, report.errors) == (0, 0, 0)
 
 
 @pytest.mark.parametrize(

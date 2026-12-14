@@ -9,9 +9,11 @@ ads login, and the ads simulator needs a bound account to create campaigns on. T
 named "<name> (SIMULATED)", its id starts with 9000 like the simulator's ids, it is ACTIVE with no
 spend cap and nothing spent, and its token is a placeholder sealed with TOKEN_ENCRYPTION_KEY (use
 the API's key) that Meta would refuse. Runs still need the study's ad settings (IRB number,
-monthly cap, same currency) like any other. Keep AD_SPEND_SYNC_ENABLED=false while it is bound:
-the spend sync always asks the real Meta. Running it again returns the same account; a set that
-already has another ad account (or a disconnected one) is refused, never overwritten.
+monthly cap, same currency) like any other. Refused while AD_SPEND_SYNC_ENABLED=true: the spend
+sync (scheduled and manual) always asks the real Meta, and a CONNECTED account with ads_read
+would be sent to it. Switch the sync off first, and keep it off while the account is bound.
+Running it again returns the same account; a set that already has another ad account (or a
+disconnected one) is refused, never overwritten.
 """
 
 import argparse
@@ -58,13 +60,19 @@ def check_environment(settings: Settings) -> TokenCipher:
     """The cipher to seal the placeholder token with.
 
     Raises:
-        SimulatedAdAccountRefusedError: not local/demo, not ADS_MODE=simulator, or no
-            TOKEN_ENCRYPTION_KEY.
+        SimulatedAdAccountRefusedError: not local/demo, not ADS_MODE=simulator, the ad spend
+            sync is on, or no TOKEN_ENCRYPTION_KEY.
     """
     if settings.app_env not in NON_PRODUCTION_ENVS or settings.ads_mode != "simulator":
         raise SimulatedAdAccountRefusedError(
             "a simulated ad account needs APP_ENV=local or demo and ADS_MODE=simulator "
             f"(APP_ENV={settings.app_env!r}, ADS_MODE={settings.ads_mode!r})"
+        )
+    if settings.ad_spend_sync_enabled:
+        raise SimulatedAdAccountRefusedError(
+            "a simulated ad account needs AD_SPEND_SYNC_ENABLED=false: the spend sync always asks "
+            "the real Meta and would call it with the simulated account "
+            f"(AD_SPEND_SYNC_ENABLED={settings.ad_spend_sync_enabled})"
         )
     if settings.token_encryption_key is None:
         raise SimulatedAdAccountRefusedError("TOKEN_ENCRYPTION_KEY is required (use the API's key)")

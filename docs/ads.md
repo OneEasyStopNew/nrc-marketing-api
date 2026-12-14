@@ -241,8 +241,9 @@ simulator made, so a demo can go from post to ad with nothing reaching Meta or s
   and is refused on a set that already has another ad account.
 - The simulator keeps campaigns in the API process's memory: run one API replica for the demo,
   and don't restart it. The worker's auto-pause does nothing in this mode.
-- Turn `AD_SPEND_SYNC_ENABLED` off while the simulated account is bound: the sync always asks
-  the real Meta and would fail on it every run.
+- The seed script refuses while `AD_SPEND_SYNC_ENABLED=true`, and nothing is written: the sync
+  (scheduled and manual) always asks the real Meta and would call it with the simulated account.
+  Keep it off while the account is bound.
 
 ## Simulated, pending
 
