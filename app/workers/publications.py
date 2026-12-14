@@ -61,6 +61,7 @@ from app.db.session import bind_tenant
 from app.models import (
     Asset,
     ChannelAccount,
+    ClientCreativeVersion,
     CreativeVersion,
     OutboxEvent,
     Publication,
@@ -68,7 +69,7 @@ from app.models import (
     PublicationAttempt,
 )
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import Channel, ExecutionState, JobStage, PostFormat
+from app.models.enums import Channel, CreativeKind, ExecutionState, JobStage, PostFormat
 from app.models.publications import STATE_MESSAGE_MAX_CHARS, PublicationState
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, Network
@@ -1536,15 +1537,17 @@ class PublicationDispatchHandler:
         step: Step,
     ) -> StepContent:
         # The full content checks on the account's network (caption limits counted its way).
+        owner = owner_of(publication)
         checked = await check_content(
             db,
             ContentTarget(
                 publication.tenant_id,
-                publication.creative_id,
-                publication.creative_version,
+                owner.creative_id,
+                owner.version,
                 publication.content_type,
                 approved,
                 Network(publication.channel.value),
+                owner.kind,
             ),
             step.now,
         )
@@ -1966,6 +1969,19 @@ class _VersionPost:
 
 
 async def _version_post(db: AsyncSession, publication: Publication) -> _VersionPost | None:
+    owner = owner_of(publication)
+    if owner.kind is CreativeKind.CLIENT_CREATIVE:
+        # A validation-only version carries no link.
+        client = (
+            await db.execute(
+                select(ClientCreativeVersion.caption, ClientCreativeVersion.post_format).where(
+                    ClientCreativeVersion.tenant_id == publication.tenant_id,
+                    ClientCreativeVersion.creative_id == owner.creative_id,
+                    ClientCreativeVersion.version == owner.version,
+                )
+            )
+        ).one_or_none()
+        return None if client is None else _VersionPost(client.caption, None, client.post_format)
     row = (
         await db.execute(
             select(
@@ -1974,8 +1990,8 @@ async def _version_post(db: AsyncSession, publication: Publication) -> _VersionP
                 CreativeVersion.post_format,
             ).where(
                 CreativeVersion.tenant_id == publication.tenant_id,
-                CreativeVersion.creative_id == publication.creative_id,
-                CreativeVersion.version == publication.creative_version,
+                CreativeVersion.creative_id == owner.creative_id,
+                CreativeVersion.version == owner.version,
             )
         )
     ).one_or_none()
