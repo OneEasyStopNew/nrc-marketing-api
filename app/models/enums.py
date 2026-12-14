@@ -138,6 +138,7 @@ class ValidationInputKind(StrEnum):
     # The words to render inside the image (CreativeVersion.image_text), checked as text. Added
     # last so the order other code sorts by (approval gate) stays as it was.
     IMAGE_TEXT = "image_text"
+    VIDEO = "video"
 
 
 class RegionSource(StrEnum):
@@ -389,6 +390,76 @@ class JudgeFailure(StrEnum):
     # More rules than one answer may cover (text_judge.MAX_RULES_PER_CALL); the model is not
     # called, since its answer could never verify.
     TOO_MANY_RULES = "TOO_MANY_RULES"
+
+
+class VideoGapKind(StrEnum):
+    """What the video judge reports it could not assess (app.services.video_judging). The values
+    are the words its prompt asks for; the frontend branches on them."""
+
+    NO_AUDIO = "no_audio"
+    LANGUAGE_NOT_SUPPORTED = "language_not_supported"
+    AUDIO_UNDECODABLE = "audio_undecodable"
+
+
+class VideoFindingSource(StrEnum):
+    """Where a video finding is: on-screen text, speech, or a picture (the prompt's wording)."""
+
+    OVERLAY = "OVERLAY"
+    AUDIO = "AUDIO"
+    VISUAL = "VISUAL"
+
+
+class AudioStatus(StrEnum):
+    """What became of a video's sound (coverage manifest). The frontend branches on it."""
+
+    PROCESSED = "PROCESSED"
+    # No audio track: nothing unknown hides behind it, so it is reported but does not block PASS.
+    NO_AUDIO = "NO_AUDIO"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    # The speech's language could not be confirmed as a supported one (low confidence and no
+    # independent language answer): it blocks PASS like an unsupported language.
+    LANGUAGE_UNVERIFIED = "LANGUAGE_UNVERIFIED"
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    # The audio track exists but does not decode (corrupt or truncated stream).
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+
+
+class FrameStrategy(StrEnum):
+    """How frames were chosen (coverage manifest)."""
+
+    # One frame every `interval_ms` from 0. Sampling, never all-frame verification.
+    FIXED_INTERVAL = "FIXED_INTERVAL"
+
+
+class VideoCoverageReason(StrEnum):
+    """Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in
+    parentheses ("... incomplete (CODE: detail)."). The frontend branches on these values."""
+
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    LANGUAGE_UNVERIFIED = "LANGUAGE_UNVERIFIED"
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+    NO_FRAMES = "NO_FRAMES"
+    OCR_FAILED = "OCR_FAILED"
+    UNEXAMINED_SPANS = "UNEXAMINED_SPANS"
+
+
+class ValueSource(StrEnum):
+    """Where a video rule's value (visible time, contrast, text height) comes from."""
+
+    # Placeholders for a demo: a shortfall is never an automatic FAIL.
+    DEMO = "DEMO"
+    APPROVED = "APPROVED"
+
+
+class CheckOutcome(StrEnum):
+    """One deterministic video check's result, before it maps to a rule result."""
+
+    MET = "MET"
+    BELOW_VALUE = "BELOW_VALUE"
+    UNDETERMINED = "UNDETERMINED"
+    MISSING = "MISSING"
+    NOT_CHECKED = "NOT_CHECKED"
 
 
 class ModelCheckFailure(StrEnum):
@@ -717,6 +788,15 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
 )
 
 
+class VideoStage(StrEnum):
+    # One media stage of a video validation (NRC-9); the stage column of video_stage_results.
+    TRANSCRIPT = "TRANSCRIPT"
+    OCR = "OCR"
+    # A few frames of the OCR stage, stored as they are read so a retry skips them.
+    OCR_BATCH = "OCR_BATCH"
+    JUDGE = "JUDGE"
+
+
 def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
     """The spec of a post format on a channel; None when the channel does not offer it."""
     return FORMAT_SPECS.get((channel, post_format))
@@ -867,3 +947,32 @@ class PolicyAlertKind(StrEnum):
     # What a policy alert (NRC-70) is about; the frontend branches on these.
     # Meta disapproved an ad of the ad account (effective_status DISAPPROVED).
     META_AD_DISAPPROVED = "META_AD_DISAPPROVED"
+
+
+class AdRefusalReason(StrEnum):
+    # details.reason of AD_NOT_ALLOWED for the audience and ad-copy checks (NRC-53); details.rule
+    # then says which rule (AudienceRule, AdCopyRule) and details.evidence why. The other reasons
+    # (POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, ...) are still plain strings in ad_runs.
+    AUDIENCE_NOT_ALLOWED = "AUDIENCE_NOT_ALLOWED"
+    AD_COPY_NOT_ALLOWED = "AD_COPY_NOT_ALLOWED"
+
+
+class AudienceRule(StrEnum):
+    # details.rule when details.reason is AUDIENCE_NOT_ALLOWED: the frontend branches on these.
+    SITE_PRESET_UNKNOWN = "SITE_PRESET_UNKNOWN"
+    SITE_NOT_IN_STUDY = "SITE_NOT_IN_STUDY"
+    RADIUS = "RADIUS"
+    AGE_RANGE = "AGE_RANGE"
+    STUDY_AGE_RANGE_MISSING = "STUDY_AGE_RANGE_MISSING"
+    # The study's age range, cut to the ages NRC may target, holds no age at all.
+    AGE_RANGE_EMPTY = "AGE_RANGE_EMPTY"
+    AGE_OUTSIDE_STUDY = "AGE_OUTSIDE_STUDY"
+    AUDIENCE_INTERESTS_NOT_ALLOWED = "AUDIENCE_INTERESTS_NOT_ALLOWED"
+    AUDIENCE_INTEREST_DENIED = "AUDIENCE_INTEREST_DENIED"
+
+
+class AdCopyRule(StrEnum):
+    # details.rule when details.reason is AD_COPY_NOT_ALLOWED. The policy rule behind each is in
+    # details.evidence.policy_rule (CH-01 personal attributes, REC-06 payment emphasis).
+    AD_COPY_PERSONAL_ATTRIBUTE = "AD_COPY_PERSONAL_ATTRIBUTE"
+    AD_COPY_PAYMENT_EMPHASIS = "AD_COPY_PAYMENT_EMPHASIS"
