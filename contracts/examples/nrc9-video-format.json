@@ -12,6 +12,7 @@
       "id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
       "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
       "version": 1,
+      "current_version": 1,
       "original_prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
       "current_prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
       "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
@@ -146,6 +147,9 @@
       "approvable": true,
       "blockers": [],
       "adjudications_required": [],
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": [],
       "latest_sequence": 0
     }
   },
@@ -215,10 +219,14 @@
           "message": "Choose the uploaded video for this version.",
           "input_kind": null,
           "validation_run_id": null,
-          "rule_id": null
+          "rule_id": null,
+          "channel_account_id": null
         }
       ],
       "adjudications_required": [],
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": [],
       "latest_sequence": 0
     }
   },
@@ -305,10 +313,14 @@
           "message": "This video has no stored video validation under the active policy. Validate the video.",
           "input_kind": "video",
           "validation_run_id": null,
-          "rule_id": null
+          "rule_id": null,
+          "channel_account_id": null
         }
       ],
       "adjudications_required": [],
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": [],
       "latest_sequence": 0
     }
   },
@@ -402,10 +414,14 @@
           "message": "The validation failed. Fix the content and validate again.",
           "input_kind": "video",
           "validation_run_id": "5e7a9c1d-6f8b-4d0c-9e2a-0c2d4e6a8c80",
-          "rule_id": null
+          "rule_id": null,
+          "channel_account_id": null
         }
       ],
       "adjudications_required": [],
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": [],
       "latest_sequence": 0
     }
   },
@@ -485,7 +501,8 @@
           "resolution_note": null,
           "created_at": "2026-12-10T11:00:00Z"
         }
-      ]
+      ],
+      "batch_id": null
     }
   }
 }
