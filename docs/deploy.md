@@ -9,6 +9,7 @@ Two images, six workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 | `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); **0 replicas in staging** until the live malware scanner exists (below) |
 | `policy-worker` | API | `python -m app.workers.policy` | extracts policy sources and builds bundles (NRC-4); 1 replica, no HTTP port (below) |
 | `ad-spend-sync` | API | `python -m app.workers.ad_spend` | CronJob every 15 minutes: reads ad spend from Meta (NRC-54); one run at a time (below) |
+| `post-insights` | API | `python -m app.workers.post_insights` | CronJob hourly: reads engagement of published Facebook and Instagram posts (NRC-45); one run at a time (below) |
 | `nrc-marketing-api-migrations` | API | `scripts.ensure_db_roles --set-passwords`, then `alembic upgrade head` | Helm pre-install/pre-upgrade hook, before any new pod |
 
 The API image is a plain `docker build .` (the Dockerfile's last stage). The worker image is
@@ -174,6 +175,78 @@ The run refuses to deploy while `values-staging.yaml` still has a `replace-with`
 Test users (one per role, NRC Demo tenant) sign in only through the hosted login (code + PKCE);
 `USER_PASSWORD_AUTH` is off for the web client. Passwords are shared directly, never in the repo.
 
+## Production
+
+Same AWS account and Terraform module as staging with `env="prod"` (Prabhu, 10 Dec): every
+staging name with `nrc-stg` becomes `nrc-prod` and `nrc/stg/` becomes `nrc/prod/`. Values are in
+`deploy/helm/nrc-marketing-api/values-production.yaml`; the deploy is
+`.github/workflows/deploy-production.yml`.
+
+How it runs: Actions > **Deploy production** > Run workflow, from `main`. Manual only, never on
+push. The deploy job runs in the GitHub environment `production`, so its required reviewers
+approve every run before it gets AWS credentials (set them in the repository's environment
+settings). Order: placeholder check, full CI (including a render of the production values), then
+the same build, Secrets and `deploy/helm-deploy.sh deploy` steps as staging, with no cutover
+(production has no old manifests; the script stops if it finds any).
+
+| What | Production name |
+|---|---|
+| Account, region | `694702802041`, `us-east-1` |
+| EKS cluster, namespace | `nrc-prod`, `nrc-marketing` |
+| Images | `694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/marketing-api`, `.../nrc-prod/media-worker` |
+| Buckets | `nrc-prod-media-694702802041`, `nrc-prod-policy-694702802041`, `nrc-prod-evidence-694702802041` |
+| Secrets Manager | `nrc/prod/db-app`, `nrc/prod/db-worker`, `nrc/prod/meta`, `nrc/prod/higgsfield` (`HIGGSFIELD_SECRET_ID`); `nrc/prod/threads` and `nrc/prod/x` exist but nothing on `main` reads them yet |
+| ServiceAccounts (existing) | `marketing-api`, `connector-worker`, `media-worker`, `policy-worker`, Pod Identity roles `nrc-prod-pod-<service>` |
+| Target groups | `nrc-prod-api`, `nrc-prod-webhooks` |
+| Deploy roles | `nrc-prod-gha-api-deploy` (this repo, hard-coded in the workflow), `nrc-prod-gha-web-deploy` (web repo) |
+| ALB subnets (`forwardedAllowIps`, `networkPolicy.apiIngressCIDRs`) | `10.41.64.0/19`, `10.41.96.0/19`, `10.41.128.0/19` |
+| DB subnets (`networkPolicy.postgres.cidrs`) | `10.41.224.0/22`, `10.41.228.0/22`, `10.41.232.0/22` |
+
+### Placeholders (Prabhu fills them after the Terraform apply on Sat 12 Dec)
+
+Each is a `REPLACE_AFTER_TF_APPLY_<name>` value. `scripts/check_placeholders.py` stops the
+deploy, before CI and again in the deploy job, while any is left, and names the file and line.
+
+| Placeholder | Where | Terraform output |
+|---|---|---|
+| `COGNITO_USER_POOL_ID` | `env.COGNITO_USER_POOL_ID` | the prod user pool id (`us-east-1_...`) |
+| `COGNITO_WEB_CLIENT_ID` | `env.COGNITO_CLIENT_IDS` | the web app's public client id |
+| `CLOUDFRONT_DOMAIN` | `env.CORS_ORIGINS`, `env.WEB_APP_URL` | the web app's CloudFront domain (`xxxx.cloudfront.net`) |
+| `API_GATEWAY_ID` | `env.META_OAUTH_REDIRECT_URI` | the API Gateway id; stage `prod`, so the URI is `https://<id>.execute-api.us-east-1.amazonaws.com/prod/webhooks/meta/oauth/callback`. Register the same URI in the production Meta app |
+| `API_TARGET_GROUP_ID`, `WEBHOOKS_TARGET_GROUP_ID` | `api.targetGroupBinding`, `api.webhookTargetGroupBinding` | the last part of the `nrc-prod-api` and `nrc-prod-webhooks` ARNs |
+| `RDS_PROXY_ID` | workflow `DB_HOST` | the RDS Proxy endpoint (`nrc-prod.proxy-....us-east-1.rds.amazonaws.com`) |
+| `RDS_ADMIN_SECRET_NAME` | workflow `ADMIN_SECRET` | the RDS-managed admin secret (`rds!cluster-...`), used for `marketing-db-admin` |
+
+### Production choices (reviewed by Prabhu in the PR)
+
+- `APP_ENV=production`: the app refuses every simulator, `DEMO_STUBS` and `DEV_JWKS_FILE`.
+  Generation runs live; malware scanning is `live` (the default). Text and image validation
+  stay `off` (the run needs review, images 501) until the per-call spend reservation passes the
+  near-limit staging run (Vishnu, 11 Dec; [validation-only.md](validation-only.md#near-limit-staging-run)),
+  then turn `live` on the staging models, which stay set.
+- Publishing live to Facebook and Instagram (`PUBLISHING_MODE=live`, `META_APP_MODE=development`
+  until the production Meta app passes App Review: only people with a role on the app can connect).
+  `off` stops all publishing; a tenant's pause needs no deploy.
+- Threads and X are left out: their Secret wiring is on `feature/NRC-26-channel-secrets-alerts`,
+  not `main`, and X isn't on `main`. LinkedIn and TikTok have no credentials (connecting answers
+  501) and stay in test mode (`LINKEDIN_APP_MODE=development`, `TIKTOK_APP_AUDIT=unaudited`).
+- Ads off (`ADS_MODE=off`, no site presets) and the ad spend sync off until NRC's real ad account
+  (NRC-56). `RECRUITMENT_IMPORT_ENABLED` isn't a setting on `main` yet, so it isn't set.
+- Validation spend caps from Prabhu's cost check (10 Dec), same in staging:
+  `VALIDATION_MAX_COST_USD_PER_CHECK=0.05`, `VALIDATION_DAILY_BUDGET_USD_PER_TENANT=15` and
+  `VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE=0.50` (set, not enforced until video validation is
+  merged). See [validation-only.md](validation-only.md#spend-caps).
+- `GENERATION_DAILY_CREDIT_CEILING_PER_TENANT=20` (the app's default, staging has 100) and
+  `APPROVAL_VALIDITY_DAYS` at the default 30 (staging's 1 was for demos).
+- Replicas: API 2 with its PDB; connector worker 1 and policy worker 1, as in staging (leases
+  make a second connector worker safe if the backlog needs it); media worker 1, since the
+  12 Dec apply creates the GuardDuty scan plans on the prod media and policy buckets (Prabhu,
+  10 Dec). Resources are the chart defaults, as in staging.
+- Network policies on: the same apply turns on the VPC CNI network policy agent in `nrc-prod`.
+- Deploy role `nrc-prod-gha-api-deploy` trusts only the `production` GitHub environment, which
+  has required reviewers. The prod Meta app (NRC's own) goes Live once its callbacks are in,
+  aiming for Mon 14 Dec; `META_APP_MODE` moves to live with it.
+
 ## Checking a deploy
 
 ```powershell
@@ -267,6 +340,28 @@ gets DNS, Postgres and HTTPS out, and no ingress.
 Staging has it on. `helm upgrade --wait` doesn't wait for CronJobs, and until an ad account is
 bound to a social set each run finds nothing due and exits 0. Check runs with
 `kubectl -n nrc-marketing get jobs -l app.kubernetes.io/component=ad-spend-sync`.
+
+## Post insights job (on in staging)
+
+`postInsights.enabled` adds a CronJob that runs `python -m app.workers.post_insights` (NRC-45) at
+:29 every hour (UTC) from the API image, as `marketing_worker`. Each run reads the posts that are
+due (each one every 6 h) and exits; `docs/analytics.md` ("Post insights job") has the settings.
+`templates/post-insights-cronjob.yaml` is the ad spend sync's template with its own names
+(`tests/test_chart_values.py` compares them): one run at a time (`concurrencyPolicy: Forbid`), no
+retry in place (`backoffLimit: 0`), stopped after 30 minutes, 60 s grace on SIGTERM (it finishes
+the post it is reading). Off by default; the app also needs `env.POST_INSIGHTS_ENABLED: "true"`,
+or each run exits at once without calling Meta.
+
+Same ServiceAccount (`connector-worker`) and Secrets as the ad spend sync: `secrets.postInsights`
+is `marketing-db-worker` and `marketing-meta`. No AWS service; with network policies on it gets
+DNS, Postgres and HTTPS out, and no ingress.
+
+Staging has it on with `META_INSIGHTS_SCOPES_ENABLED: "false"`: the Meta app doesn't have
+`read_insights` (Facebook Page/post insights) or `instagram_manage_insights` (Instagram media
+insights) yet, so the login doesn't ask for them and every post shows `PERMISSION_MISSING`
+without a Graph call. Once Prabhu has both on the app, set it `"true"`; accounts then grant them on
+their next connect or reconnect. Check runs with
+`kubectl -n nrc-marketing get jobs -l app.kubernetes.io/component=post-insights`.
 
 ## Infra answers (Prabhu, 4 Dec)
 
