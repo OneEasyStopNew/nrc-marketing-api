@@ -19,16 +19,16 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from decimal import Decimal
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.schemas.jobs import JobKind
 from app.services.providers.base import (
-    FetchedImage,
-    ImageProvider,
-    ImageRequest,
+    AnyProvider,
+    GenerationProvider,
     ProviderError,
     ProviderOutcomeUnknownError,
     ProviderUnavailableError,
@@ -41,19 +41,37 @@ logger = logging.getLogger(__name__)
 _SUBMIT_LOCK_PREFIX: Final = "provider-submit:"
 
 
-async def submit_slot_free(db: AsyncSession, provider: str, settings: Settings) -> bool:
-    """Whether the provider has room for one more generation. Call it in the transaction that
-    moves the job to its submitting stage, right before that move.
+async def submit_slot_free(db: AsyncSession, provider: str, kind: str, settings: Settings) -> bool:
+    """Whether the provider has room for one more generation of this kind. Call it in the
+    transaction that moves the job to its submitting stage, right before that move.
 
-    Takes a transaction-level advisory lock per provider, released when that transaction ends,
-    and counts in-flight jobs across tenants through provider_in_flight() (a SECURITY DEFINER
-    function that returns a count only).
+    Takes a transaction-level advisory lock per provider and kind, released when that transaction
+    ends, and counts in-flight jobs of the kind across tenants through provider_in_flight() (a
+    SECURITY DEFINER function that returns a count only). Images and clips have separate caps.
     """
-    await db.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(_SUBMIT_LOCK_PREFIX + provider, 0)))
+    # Images keep the key they always had, so a worker still on the old version and a new one
+    # exclude each other during a rolling deploy; clips (new) have their own.
+    lock_name = (
+        f"{_SUBMIT_LOCK_PREFIX}{provider}:{kind}"
+        if kind == JobKind.VIDEO_GENERATION
+        else f"{_SUBMIT_LOCK_PREFIX}{provider}"
     )
-    in_flight = await db.scalar(select(func.provider_in_flight(provider)))
-    return (in_flight or 0) < settings.generation_max_in_flight_per_provider
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_name, 0))))
+    in_flight = await db.scalar(select(func.provider_in_flight(provider, kind)))
+    cap = (
+        settings.video_max_in_flight_per_provider
+        if kind == JobKind.VIDEO_GENERATION
+        else settings.generation_max_in_flight_per_provider
+    )
+    return (in_flight or 0) < cap
+
+
+def accepted_grace_seconds(settings: Settings, kind: str) -> int:
+    # How long past its deadline an accepted job may stay unfinished at the provider before it is
+    # parked for review: a clip takes longer than an image, so each kind has its own window.
+    if kind == JobKind.VIDEO_GENERATION:
+        return settings.video_accepted_grace_seconds
+    return settings.generation_accepted_grace_seconds
 
 
 class CircuitBreaker:
@@ -101,17 +119,19 @@ class CircuitBreaker:
             )
 
 
-class GuardedProvider:
-    # An ImageProvider whose estimates and submits go through a circuit breaker.
+class GuardedProvider[RequestT, OutputT]:
+    # An image or video provider whose estimates and submits go through a circuit breaker.
 
-    def __init__(self, inner: ImageProvider, breaker: CircuitBreaker) -> None:
+    def __init__(
+        self, inner: GenerationProvider[RequestT, OutputT], breaker: CircuitBreaker
+    ) -> None:
         self.inner = inner
         self.name = inner.name
         self.model = inner.model
         self.is_simulated = inner.is_simulated
         self._breaker = breaker
 
-    async def estimate_cost_usd(self, request: ImageRequest) -> Decimal | None:
+    async def estimate_cost_usd(self, request: RequestT) -> Decimal | None:
         self._breaker.check()
         try:
             estimate = await self.inner.estimate_cost_usd(request)
@@ -121,7 +141,7 @@ class GuardedProvider:
         self._breaker.record(None)
         return estimate
 
-    async def submit(self, request: ImageRequest) -> SubmitResult:
+    async def submit(self, request: RequestT) -> SubmitResult:
         self._breaker.check()
         try:
             result = await self.inner.submit(request)
@@ -134,19 +154,22 @@ class GuardedProvider:
     async def get_status(self, provider_request_id: str) -> StatusResult:
         return await self.inner.get_status(provider_request_id)
 
-    async def fetch_output(self, result: StatusResult) -> FetchedImage:
+    async def cancel(self, provider_request_id: str) -> None:
+        await self.inner.cancel(provider_request_id)
+
+    async def fetch_output(self, result: StatusResult) -> OutputT:
         return await self.inner.fetch_output(result)
 
 
 def guard_providers(
-    providers: Mapping[str, ImageProvider],
+    providers: Mapping[str, AnyProvider],
     settings: Settings,
     clock: Callable[[], float] = time.monotonic,
-) -> dict[str, GuardedProvider]:
+) -> dict[str, GuardedProvider[Any, Any]]:
     # One breaker per provider name, shared by its models: an outage is the provider's, not a
     # model's. The originals stay with the caller, which closes them.
     breakers: dict[str, CircuitBreaker] = {}
-    guarded: dict[str, GuardedProvider] = {}
+    guarded: dict[str, GuardedProvider[Any, Any]] = {}
     for key, provider in providers.items():
         breaker = breakers.setdefault(provider.name, CircuitBreaker(provider.name, settings, clock))
         guarded[key] = GuardedProvider(provider, breaker)

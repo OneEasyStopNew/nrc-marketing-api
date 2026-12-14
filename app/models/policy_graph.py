@@ -40,6 +40,7 @@ from app.models.enums import (
     ReviewState,
     Severity,
     SourceExtractionState,
+    ViolationOutcome,
     WordingKind,
     enum_column,
 )
@@ -255,6 +256,11 @@ class PolicyRuleRecord(Base):
     severity: Mapped[Severity] = mapped_column(enum_column(Severity))
     mandatory: Mapped[bool]
     check_type: Mapped[CheckType] = mapped_column(enum_column(CheckType))
+    # What a violation of this rule becomes (bundle outcome_policy.on_violation); FAIL for rules
+    # written in the editor.
+    violation_outcome: Mapped[ViolationOutcome] = mapped_column(
+        enum_column(ViolationOutcome), server_default=ViolationOutcome.FAIL.value
+    )
     # Required language, never paraphrased.
     exact_wording: Mapped[str | None] = mapped_column(Text)
     # Checked first, case-insensitive and whole-word; a hit fails the rule without a model call.

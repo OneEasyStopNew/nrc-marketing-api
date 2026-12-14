@@ -22,7 +22,9 @@ from app.services.providers.base import (
     HIGGSFIELD_NAME,
     ImageProvider,
     ProviderConfigError,
+    ProviderJobStatus,
     ProviderOutcomeUnknownError,
+    ProviderRejectedError,
     ProviderUnavailableError,
     StatusResult,
 )
@@ -97,6 +99,97 @@ async def _accepted(
     assert job.provider_request_id is not None
 
 
+class _QueuedProvider(ScriptedProvider):
+    # The provider still has the request queued until it is asked to cancel it.
+
+    def __init__(self, *, accepts_cancel: bool = True) -> None:
+        super().__init__()
+        self.accepts_cancel = accepts_cancel
+        self.cancels: list[str] = []
+        self.queued = True
+        self.canceled = False
+
+    async def get_status(self, provider_request_id: str) -> StatusResult:
+        if self.canceled:
+            return StatusResult(provider_request_id, ProviderJobStatus.CANCELED)
+        if self.queued:
+            return StatusResult(provider_request_id, ProviderJobStatus.QUEUED)
+        return await super().get_status(provider_request_id)
+
+    async def cancel(self, provider_request_id: str) -> None:
+        self.cancels.append(provider_request_id)
+        if not self.accepts_cancel:
+            # Higgsfield answers 400 once the request has started.
+            raise ProviderRejectedError("Higgsfield rejected the request (HTTP 400)")
+        self.canceled = True
+
+
+async def test_a_queued_image_is_cancelled_at_the_provider_and_its_credits_are_released(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    job_id: UUID,
+) -> None:
+    spend_before = await _spend(connection)
+    provider, sink = _QueuedProvider(), FakeSink()
+    provider.cost_usd = Decimal("0.084")
+    await _accepted_queued(sessions, provider, sink, world, job_id)
+    assert (await _cancel(client, auth, world, job_id)).status_code == 202
+
+    await _run(sessions, provider, sink)
+    await _requeue(connection, world)
+    await _run(sessions, provider, sink)
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert provider.cancels == [job.provider_request_id]
+    assert (job.state, job.failure_code) == (ExecutionState.CANCELLED, "CANCELLED")
+    assert reservation is ReservationState.RELEASED
+    assert sink.stored == []
+    await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
+
+
+async def test_a_refused_provider_cancel_leaves_the_image_job_settling_by_its_status(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    job_id: UUID,
+) -> None:
+    spend_before = await _spend(connection)
+    provider, sink = _QueuedProvider(accepts_cancel=False), FakeSink()
+    provider.cost_usd = Decimal("0.084")
+    await _accepted_queued(sessions, provider, sink, world, job_id)
+    await _cancel(client, auth, world, job_id)
+
+    await _run(sessions, provider, sink)
+    job, _ = await _load(sessions, world, job_id)
+    # The 400 changes nothing: the job keeps polling, it is not failed or released.
+    assert job.state is ExecutionState.CANCEL_REQUESTED
+    assert len(provider.cancels) == 1
+
+    provider.queued = False
+    await _requeue(connection, world)
+    await _run(sessions, provider, sink)
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.CANCELLED, "CANCELLED_AFTER_COMPLETION")
+    assert reservation is ReservationState.COMMITTED
+    assert sink.stored == []
+    await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
+
+
+async def _accepted_queued(
+    sessions: Sessions, provider: _QueuedProvider, sink: FakeSink, world: World, job_id: UUID
+) -> None:
+    await _run(sessions, provider, sink)
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.WAITING_PROVIDER
+    assert job.provider_request_id is not None
+
+
 async def test_queued_job_is_cancelled_without_any_provider_call(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -140,6 +233,9 @@ async def test_late_completion_after_cancel_is_billed_but_never_fetched_or_store
     job, reservation = await _load(sessions, world, job_id)
     assert job.state is ExecutionState.CANCELLED
     assert job.failure_code == "CANCELLED_AFTER_COMPLETION"
+    assert job.failure_message == (
+        "The job was cancelled after the provider produced and billed an image; it was not kept."
+    )
     assert job.provider_cost_actual_usd_micros == ACTUAL_MICROS
     assert reservation is ReservationState.COMMITTED
     assert job.provider_spend_state is SpendState.COMMITTED
@@ -178,6 +274,7 @@ async def test_cancelled_job_keeps_polling_while_the_provider_is_still_running(
     job, reservation = await _load(sessions, world, job_id)
     assert job.state is ExecutionState.CANCELLED
     assert job.failure_code == "CANCELLED"
+    assert job.failure_message == "The job was cancelled before the provider produced an image."
     assert reservation is ReservationState.RELEASED
     assert sink.stored == []
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
@@ -573,5 +670,6 @@ async def test_cancel_settles_after_the_jobs_model_is_turned_off(
 
 
 def _registered(keys: list[str], fakes: dict[str, _ModelProvider]) -> dict[str, ImageProvider]:
-    # A fake for each key the live worker registered (`higgsfield:<model>`), and for no other.
-    return {key: fakes[key.split(":", 1)[1]] for key in keys}
+    # A fake for each image key the live worker registered (`higgsfield:<model>`), and for no other
+    # (its video providers are registered too; these tests only run image jobs).
+    return {key: fakes[key.split(":", 1)[1]] for key in keys if key.split(":", 1)[1] in fakes}

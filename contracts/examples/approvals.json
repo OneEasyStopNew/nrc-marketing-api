@@ -77,7 +77,10 @@
       "approvable": true,
       "blockers": [],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "manifest_no_account": {
@@ -166,7 +169,10 @@
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "manifest_needs_adjudication": {
@@ -255,7 +261,10 @@
           "result": "FAIL"
         }
       ],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "manifest_blocked": {
@@ -337,7 +346,10 @@
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "approved": {

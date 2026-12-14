@@ -50,5 +50,5 @@ tracing on, the same `trace_id` finds the spans).
 | `asset.generated` events with no `processed_at` | expected until the NRC-7 validation handler subscribes; they are never leased, so they never fail |
 | `study.changed` or `draft.changed` events with no `processed_at` | expected: nothing consumes them yet (NRC-2 writes them for later consumers); they are never leased, so they never fail |
 
-Never edit `outbox_events` by hand to "retry": `scripts.job_operations replay` adds a fresh run
-event with an audit row, and refuses when that would be unsafe.
+Never edit `outbox_events` by hand to "retry": `POST /v1/marketing/jobs/{job_id}/replay` (the
+`operator` role) adds a fresh run event with an audit row, and refuses when that would be unsafe.

@@ -83,7 +83,7 @@ from app.schemas.approvals import (
 )
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
-from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
+from app.schemas.validations import CoverageGap, IrbFlag, RuleResult, RuleResultValue
 from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import (
@@ -154,6 +154,7 @@ class _StoredResult(ApiModel):
     # The part of a run's JSONB result the gate reads; other keys are ignored.
     rule_results: list[RuleResult]
     coverage_gaps: list[CoverageGap]
+    irb_flag: IrbFlag | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +169,8 @@ class StoredRun:
     coverage_gaps: tuple[CoverageGap, ...] = ()
     # Image runs: the stored image the run checked (None: it names none, so it clears nothing).
     image_pin: ImageRunPin | None = None
+    # A notice for the review screen (NRC-67): read, never judged by the gate.
+    irb_flag: IrbFlag | None = None
 
 
 # Why a study is not open, by its recruitment phase (STUDY_CLOSED covers all three).
@@ -703,6 +706,7 @@ def _stored_run(run: ValidationRun) -> StoredRun:
         rule_results=tuple(stored.rule_results),
         coverage_gaps=tuple(stored.coverage_gaps),
         image_pin=image_run_pins.IMAGE_RUN_PINS.pin_of(run) if is_image else None,
+        irb_flag=stored.irb_flag,
     )
 
 

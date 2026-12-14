@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Final
 from uuid import UUID, uuid4
@@ -58,6 +59,7 @@ from app.models.enums import (
     ReviewState,
     Severity,
     ValidationInputKind,
+    ViolationOutcome,
     WordingKind,
 )
 from app.models.policy_graph import (
@@ -96,6 +98,15 @@ class PolicyGraphImportError(ValueError):
     """The graph file is inconsistent; nothing was written."""
 
 
+class Network(StrEnum):
+    FACEBOOK = Channel.FACEBOOK.value
+    INSTAGRAM = Channel.INSTAGRAM.value
+    THREADS = "threads"
+    YOUTUBE = "youtube"
+    TIKTOK = "tiktok"
+    LINKEDIN = "linkedin"
+
+
 class _ImportModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -128,7 +139,9 @@ class NodeImport(_ImportModel):
     # Conditions the API has a value for are typed with its enum: a typo ("feed-image",
     # "Facebook") is rejected here instead of importing a rule that never applies to any post.
     input_kinds: list[ValidationInputKind] = Field(default_factory=list)
-    channels: list[Channel] = Field(default_factory=list)
+    # The networks the bundle names (youtube, tiktok) include ones the Channel enum does not have
+    # yet. Those rules apply to no creative until it does; a typo is still rejected.
+    channels: list[Network] = Field(default_factory=list)
     post_formats: list[PostFormat] = Field(default_factory=list)
     languages: list[PolicyLanguage] = Field(default_factory=list)
     # No enum for these yet, so they stay free text.
@@ -152,6 +165,8 @@ class RuleImport(_ImportModel):
     severity: Severity
     mandatory: bool
     check_type: CheckType
+    # What a violation becomes (NRC-7 applies it); FAIL unless the file says otherwise.
+    violation_outcome: ViolationOutcome = ViolationOutcome.FAIL
     exact_wording: str | None = None
     # Plain str: a blank phrase must reach validate_graph and raise the typed error.
     prohibited_phrases: list[str] = Field(default_factory=list)

@@ -96,6 +96,12 @@ uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file 
   language gets the next version and this file's approval. The API returns the records as
   `approved_claim_records` and
   `required_disclosure_records` next to the plain text lists.
+- Three optional facts drive the "Needs IRB" flag on validation runs: `sponsor` (the sponsor's
+  name), `irb_terms` (up to 50 names of the study's own product or laboratory) and
+  `irb_review_every_post` (true flags every post of the study, with no word). Left out, they are
+  null, empty and false. A post naming the sponsor or a term gets the flag with the words found;
+  it never blocks a post. Changing one needs a new `source_ref`, like any fact, and a new snapshot
+  version re-validates and makes earlier approvals stale.
 - Each snapshot keeps the `title` it was approved with. A new version with another title renames
   the study, but older versions in the history (and drafts pinned to them) keep their own title.
   Imported snapshots show `study_title_source: "source"`. Snapshots stored before titles were
@@ -176,7 +182,8 @@ Without `AWS_S3_BUCKET` the simulator worker still runs, but finished jobs stop 
 The worker connects as `marketing_worker` through `WORKER_DATABASE_URL` and refuses to start
 without it. A job it gives up on while the provider may still have it stays `UNKNOWN` with its
 credits held; `uv run python -m scripts.list_unknown_jobs` lists those (ids and codes only,
-read-only), and `uv run python -m scripts.job_operations` replays or settles one with an audit row.
+read-only), and a user with the `operator` role replays or settles one through
+`POST /v1/marketing/jobs/{id}/replay` or `/settle`, which record an audit row naming that user.
 Job states, cancel, replay, settle and the provider limits:
 [docs/runbooks/durable-jobs.md](docs/runbooks/durable-jobs.md).
 
@@ -223,6 +230,42 @@ storage.
   the output expires; after expiry the job fails `OUTPUT_EXPIRED` (billed). Without an
   `expires_at` from Higgsfield, expiry is `PROVIDER_OUTPUT_RETENTION_FALLBACK_SECONDS` (7 days)
   after the worker first saw the output completed.
+
+### Video generation
+
+A `video_generation` job runs through the same worker steps as an image job (estimate once,
+reserve under the global budget, commit before the call, same-key reconcile, fetch until the output
+expires). Its settings are separate: `VIDEO_MODELS` and `VIDEO_MODEL` (which pinned models a job may
+choose), `VIDEO_MAX_COST_USD_PER_CLIP` (default 2.50), `VIDEO_CREDITS_PER_CLIP` and
+`VIDEO_DAILY_CREDIT_CEILING_PER_TENANT`, `VIDEO_MAX_ACTIVE_JOBS_PER_TENANT`,
+`VIDEO_MAX_IN_FLIGHT_PER_PROVIDER` (clips and images never take each other's slot),
+`VIDEO_ACCEPTED_GRACE_SECONDS`, `VIDEO_MAX_OUTPUT_BYTES` and `VIDEO_PROMPT_TEMPLATES_ENABLED`.
+
+- **Price.** Higgsfield answers `/estimate` for most video models with a rate description, not a
+  dollar price. The worker checks that the description still states the model's pinned per-second
+  rates (`PINNED_VIDEO_MODELS`) and prices the clip as rate times seconds; a changed quote fails
+  the job `ESTIMATE_RATE_CHANGED` (unbilled), a quote with no price `ESTIMATE_NOT_PRICED`. Billed
+  amounts matched these prices on 9 Dec (`GET /models/usage`: Wan 2.6 5 s 0.376, Kling 3.0 Std with
+  sound 5 s 0.5355).
+- **Output.** The clip is downloaded from `HIGGSFIELD_OUTPUT_HOSTS` by the same SSRF-safe fetcher
+  (MP4 only, `VIDEO_MAX_OUTPUT_BYTES`), streamed to a temp file while it is hashed (never held in
+  memory; the worker needs that much free temp disk per clip in flight, and removes the file when
+  the job is done; the folders are named `nrc-clip-*` in the system temp folder, and one left by a
+  killed worker goes with the container's temp storage on restart: nothing sweeps them) and inspected like an upload (`inspect_video`: ffprobe in a child process, H.264 with AAC or MP3, the `UPLOAD_VIDEO_*`
+  limits). The connector worker needs `ffprobe` (`VIDEO_PROBE_BINARY`) in its image, as the media
+  worker does; the worker refuses to start with video enabled (`VIDEO_MODELS`) and storage
+  configured but no probe. An accepted clip that fails inspection ends `OUTPUT_UNAVAILABLE` (billed, credits kept); a probe
+  that cannot run is retried until the output expires.
+- **Cancel.** A cancelled clip or image is polled until it settles. While Higgsfield still has it
+  queued, the worker also calls Higgsfield's cancel (`POST /requests/<id>/cancel`, 202), so it is never billed.
+  Higgsfield refuses once the clip runs (400): it then completes and bills, up to the per-clip cap
+  (`VIDEO_MAX_COST_USD_PER_CLIP`), and the job ends `CANCELLED_AFTER_COMPLETION` without keeping it.
+- **Storage.** `generated-videos/<yyyy>/<mm>/<uuid>.mp4`, tagged `doc-type=generated-video` and
+  `retention=operational`, with an `assets` row carrying the video fields (length, codecs,
+  audio). The same `asset.generated` event as an image follows in the commit that marks the job
+  SUCCEEDED. The bucket lifecycle rules for images need a matching rule for `generated-videos/`.
+- **Simulator.** `GENERATION_MODE=simulator` serves clips from a bundled 2 second MP4 stamped
+  SIMULATED (`app/services/providers/simulated_clip.mp4`), under the model `simulated-video-v1`.
 
 ## Checks
 
@@ -456,6 +499,22 @@ uv run python -m app.workers.ad_spend
 Endpoints, freshness, the pacing formula, throttling and what is still pending:
 `docs/meta-ads-spend.md`.
 
+Meta policy alerts (an ad Meta disapproves, opened by the same sync) and the weekly review reminder
+for policy admins and admins: `docs/policy-alerts.md`.
+
+### Post insights (NRC-45)
+
+Reads the lifetime engagement of confirmed Facebook Page posts and Instagram media from Meta's
+insights API for `GET /analytics/social`. Off unless `POST_INSIGHTS_ENABLED=true`. One run reads
+the due posts and exits; schedule it hourly, no overlapping runs. It connects as
+`marketing_worker` and needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`:
+
+```powershell
+uv run python -m app.workers.post_insights
+```
+
+Permissions, metrics and limits: `docs/analytics.md`.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
@@ -473,8 +532,8 @@ uv run python -m app.workers.policy
 
 A bundle moves `DRAFT` → `REVIEW` → `APPROVED` → `BUILDING` → `READY` → `ACTIVE` → `RETIRED`.
 Approval and activation are separate roles (policy bundle decision D-16).
-`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception and
-disclosure items, `except_when` edges and study-wording pointers; it cannot edit, build or
+`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception,
+disclosure and interpretation items, `except_when` edges and study-wording pointers; it cannot edit, build or
 activate. `policy_admin` registers sources, creates and edits drafts, reviews every other item,
 submits, and builds, activates, retires and rolls back an approved bundle; it cannot approve.
 One person may hold both roles (`grant_access --member <sub>=policy_admin --member
@@ -496,16 +555,21 @@ uv run python -m scripts.import_policy_graph --tenant-id <tenant> --bundle-id <b
 # 6. As policy_admin: POST .../transitions {"command": "activate", "reason": "..."}
 ```
 
-The policy deliverable's bundle document (v0.3, `scripts/data/nrc-ipb-candidate-bundle-v0.3.json`)
-is imported the same way, into an empty DRAFT, and checked against its checksums first:
+The policy bundle document (v1.0, `scripts/data/nrc-ipb-bundle-v1.0.json`) is imported the same
+way, into an empty DRAFT, and checked against its checksums first:
 
 ```powershell
 uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle>
 ```
 
 The whole document is stored on the bundle, so nothing is lost. Only the rules that run inside
-validation become graph rules, all PROPOSED until reviewed. Rules that quote no source stay
-`MISSING_PROVENANCE` until someone adds their provenance. The reference contract it is checked
+validation become graph rules, all PROPOSED until reviewed: quotations are clauses, a rule's
+interpretation text is an interpretation node (reviewed by the policy owner), and term lists become
+wordings per language. A runtime rule with neither a quotation nor an interpretation, an unknown
+input word or channel, or a lexical rule without a term list for an enabled language is refused.
+Spanish wordings are imported too: approving the bundle needs `POLICY_SUPPORTED_LANGUAGES=en,es`
+on the API and the policy worker, or approve refuses them (`UNSUPPORTED_LANGUAGE`). The importer
+runs as the database owner and records no actor. The reference contract it is checked
 against runs with the tests (`tests/nrc_policy_ref`).
 
 Sign-off before activating a real (non-synthetic) bundle:
@@ -558,6 +622,9 @@ Sign-off before activating a real (non-synthetic) bundle:
 - Ad spend sync (NRC-54): a schedule for `python -m app.workers.ad_spend` with
   `WORKER_DATABASE_URL`, the Meta app settings and `TOKEN_ENCRYPTION_KEY`, and
   `AD_SPEND_SYNC_ENABLED=true`; NRC's ad account bound through NRC-51.
+- Post insights (NRC-45): a schedule for `python -m app.workers.post_insights` like the ad spend
+  sync, with `POST_INSIGHTS_ENABLED=true`; accounts connected with `read_insights` (Pages) and
+  `instagram_manage_insights` (Instagram), which need Meta App Review.
 
 ## Not done yet
 

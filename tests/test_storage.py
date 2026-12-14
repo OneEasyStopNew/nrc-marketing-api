@@ -78,6 +78,39 @@ async def test_save_then_read_round_trip(storage: ObjectStorage) -> None:
 
 
 @needs_seaweedfs
+async def test_a_clip_is_streamed_from_its_file_with_the_hash_taken_while_it_was_written(
+    storage: ObjectStorage, tmp_path: Path
+) -> None:
+    # Larger than one read chunk, so a body that was cut short or buffered wrongly would differ.
+    content = b"mp4-test-bytes" * 200_000
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(content)
+    digest = hashlib.sha256(content).hexdigest()
+
+    stored = await storage.save_generated_video(path, size_bytes=len(content), sha256_hex=digest)
+
+    assert re.fullmatch(r"generated-videos/\d{4}/\d{2}/[0-9a-f-]{36}\.mp4", stored.key)
+    assert stored.version_id
+    assert (stored.size_bytes, stored.checksum_sha256) == (len(content), digest)
+    assert stored.content_type == "video/mp4"
+    assert await storage.read(stored.key, version_id=stored.version_id) == content
+
+
+@needs_seaweedfs
+async def test_a_clip_whose_hash_is_wrong_is_refused_by_the_store(
+    storage: ObjectStorage, tmp_path: Path
+) -> None:
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"mp4-test-bytes")
+
+    # S3 checks the upload against the SHA-256 it was given: a corrupted file never lands.
+    with pytest.raises(StorageError):
+        await storage.save_generated_video(
+            path, size_bytes=14, sha256_hex=hashlib.sha256(b"other").hexdigest()
+        )
+
+
+@needs_seaweedfs
 async def test_object_is_tagged(storage: ObjectStorage, settings: Settings) -> None:
     stored = await storage.save_generated_image(b"tagged", ext="jpg", content_type="image/jpeg")
 
