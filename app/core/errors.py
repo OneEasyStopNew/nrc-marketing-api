@@ -25,9 +25,11 @@ class FieldValidationError(AppError):
     code = "VALIDATION_FAILED"
     default_message = "The request has invalid fields."
 
-    def __init__(self, field: str, msg: str, error_type: str) -> None:
+    def __init__(self, field: str | tuple[str, ...], msg: str, error_type: str) -> None:
+        # A tuple names a nested field: ("irb", "approval_date") is body.irb.approval_date.
+        path = [field] if isinstance(field, str) else list(field)
         super().__init__(
-            details={"fields": [{"loc": ["body", field], "msg": msg, "type": error_type}]}
+            details={"fields": [{"loc": ["body", *path], "msg": msg, "type": error_type}]}
         )
 
 
@@ -41,6 +43,35 @@ class ValidationJobError(AppError):
     # Worker-only: a validation job can't be checked at all (its creative version or policy
     # version is unreadable or gone). Fails the job with this code; never served by the API.
     code = "VALIDATION_JOB_INVALID"
+
+
+class VideoStageError(ValidationJobError):
+    # Worker-only: a video stage checkpoint is unusable (a malformed key, a summary that is not
+    # JSON or is over the size cap, an output key that is a URL). A fault in the stage's code, so
+    # never retried: the job fails at once with this code.
+    code = "VIDEO_STAGE_INVALID"
+
+
+class VideoFrameError(ValidationJobError):
+    # Worker-only: no usable frames can be taken from a stored video (the tool refused a clip that
+    # passed the upload checks, it made none, or a frame is over the providers' size limit).
+    # Retrying gives the same result, so the job fails at once with this code.
+    code = "VIDEO_FRAME_INVALID"
+
+
+class VideoProviderConfigError(ValidationJobError):
+    # Worker-only: OCR, transcription or the video model refused the worker's access or setup (a
+    # missing permission, a model that is not enabled). Retrying gives the same answer and no
+    # run would be evidence, so the job fails at once for an operator to fix.
+    code = "VIDEO_PROVIDER_CONFIG"
+
+
+class VideoCostAboveLimitError(ValidationJobError):
+    # Worker-only: the estimated cost per video minute is above VIDEO_MAX_COST_USD_PER_MINUTE. The
+    # estimate is made before any paid call, so nothing was billed; the same video gives the same
+    # estimate, so the job fails at once and is never retried.
+    code = "VIDEO_COST_ABOVE_LIMIT"
+    default_message = "Checking this video would cost more than the limit per video minute."
 
 
 class AuthenticationError(AppError):
@@ -82,6 +113,20 @@ class IdempotencyKeyReusedError(ConflictError):
     default_message = "This Idempotency-Key was already used with a different request."
 
 
+class StudySnapshotRefusedError(ConflictError):
+    # Saving would change, roll back or mix approved snapshots (the NRC-2 rules); the message
+    # says which. details.reason: SOURCE_VERSION_REFUSED or STUDY_EXISTS.
+    code = "STUDY_SNAPSHOT_REFUSED"
+    default_message = "This study snapshot cannot be saved."
+
+
+class StudyFileRejectedError(AppError):
+    # The CSV can't be read as a study file (NRC-72). details: unknown_columns,
+    # patient_data_columns, missing_columns, duplicate_columns, or reason. Nothing is saved.
+    code = "STUDY_FILE_REJECTED"
+    default_message = "The file cannot be imported."
+
+
 class StudyClosedError(ConflictError):
     code = "STUDY_CLOSED"
     default_message = "The study is closed, so new creatives cannot be started."
@@ -93,7 +138,8 @@ class StudySnapshotMissingError(ConflictError):
 
 
 class GenerationNotEligibleError(ConflictError):
-    # details.reason says which check failed (e.g. STUDY_CLOSED).
+    # details.reason says which check failed (e.g. STUDY_CLOSED, or STUDY_NOT_READY with
+    # details.missing for an internal draft study).
     code = "GENERATION_NOT_ELIGIBLE"
     default_message = "This creative version cannot be sent for image generation."
 
@@ -142,6 +188,17 @@ class DecisionConflictError(ConflictError):
     # details: current_sequence.
     code = "DECISION_CONFLICT"
     default_message = "Someone else decided on this creative first. Reload the history."
+
+
+class AdDetailsConflictError(ConflictError):
+    # The same decision on the same manifest is already recorded with other post-for-ad or IRB
+    # details. Decisions are never changed, so the new details are refused, not dropped.
+    # details: approval_id and recorded ({post_for_ad, irb}).
+    code = "AD_DETAILS_CONFLICT"
+    default_message = (
+        "This decision is already recorded with different post-for-ad or IRB details. Reload the "
+        "history to see them."
+    )
 
 
 class ApprovalNotFreshError(ConflictError):
@@ -297,6 +354,13 @@ class PublicationExistsError(ConflictError):
     default_message = "This version already has a publication for that account."
 
 
+class PublicationBatchNotAllowedError(ConflictError):
+    # NRC-68: one or more accounts of a batch failed their checks, so nothing was created.
+    # details.accounts lists every failing account (PublicationBatchRefusal).
+    code = "PUBLICATION_BATCH_NOT_ALLOWED"
+    default_message = "Some accounts cannot take this post. Nothing was created."
+
+
 class PublicationStateError(ConflictError):
     # details.state, and details.residual_risk when the post may already be live.
     code = "PUBLICATION_STATE_CONFLICT"
@@ -375,6 +439,13 @@ class UploadNotAcceptedError(AppError):
     default_message = "This file cannot be uploaded."
 
 
+class UnsupportedMediaError(AppError):
+    # A stored file that no longer passes today's limits (e.g. the clip limit was lowered after it
+    # was uploaded). details.reason is an UploadReasonCode (app/models/enums.py).
+    code = "UNSUPPORTED_MEDIA"
+    default_message = "This file can no longer be used for this check."
+
+
 class UnknownTimeZoneError(AppError):
     # An analytics time_zone that is not an IANA zone name the database knows. details.field
     # names the query parameter.
@@ -414,6 +485,15 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class ValidationBudgetError(AppError):
+    # NRC-26: the tenant's validation spend in the last 24 hours plus the new jobs' worst case
+    # would pass VALIDATION_DAILY_BUDGET_USD_PER_TENANT. Spend leaves the window 24 hours after
+    # it was recorded, so a retry within a day succeeds.
+    code = "VALIDATION_DAILY_BUDGET_REACHED"
+    default_message = "The daily validation budget is used up. Try again tomorrow."
+    retryable = True
+
+
 class AdSpendSyncTooSoonError(AppError):
     # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
     # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.
@@ -444,12 +524,28 @@ class DependencyUnavailableError(AppError):
     retryable = True
 
 
+class VideoToolUnavailableError(DependencyUnavailableError):
+    # The video tool (ffmpeg) could not start or ran past its timeout and was killed. The clip is
+    # inside every upload limit, so a slow or busy pod is the likelier cause: retryable, within
+    # the job's attempts and deadline.
+    code = "VIDEO_TOOL_UNAVAILABLE"
+    default_message = "The video tool is not available right now."
+
+
 class PolicySourceStorageUnavailableError(DependencyUnavailableError):
     # POLICY_SOURCE_BUCKET is not set: policy uploads never fall back to the media bucket. An
     # operator fixes it; waiting does not help.
     code = "POLICY_STORAGE_UNAVAILABLE"
     default_message = "Policy file storage is not available."
     retryable = False
+
+
+class InvalidSignedRequestError(AppError):
+    # A Meta or Threads callback whose signed_request is missing, malformed, expired, not
+    # HMAC-SHA256 or signed with another secret. One message for every case: the answer must
+    # not help anyone forge one.
+    code = "INVALID_SIGNED_REQUEST"
+    default_message = "The signed request is not valid."
 
 
 class FeatureNotAvailableError(AppError):
@@ -459,8 +555,9 @@ class FeatureNotAvailableError(AppError):
 
 class AdNotAllowedError(ConflictError):
     # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
-    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,
-    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest of details is its evidence.
+    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, STUDY_NOT_READY,
+    # SPEND_CAP_MISSING, AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED, AD_COPY_NOT_ALLOWED); the
+    # audience and copy reasons are AdRefusalReason and add details.rule and details.evidence.
     code = "AD_NOT_ALLOWED"
     default_message = "This ad cannot be run."
 

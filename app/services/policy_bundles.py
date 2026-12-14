@@ -154,6 +154,8 @@ TRANSITIONS: Final[Mapping[Command, Transition]] = {
 }
 # Commands that change which bundle is active: serialised per tenant, and announced.
 _ACTIVATING: Final = frozenset({Command.ACTIVATE, Command.ROLLBACK})
+# Commands whose audit records that a one-person-mode login did them (NRC-65).
+_ONE_PERSON_MARKED: Final = frozenset({Command.APPROVE, Command.ACTIVATE, Command.ROLLBACK})
 _CHANGES_ACTIVE: Final = _ACTIVATING | {Command.RETIRE}
 # Consumers (approval and dispatch invalidation, NRC-12/13) read ids only and load the rest.
 # One event for activate, rollback and retire, named for what changed (the tenant's active
@@ -169,11 +171,14 @@ _REVIEW_MODELS: Final[
     ReviewItemKind.EDGE: PolicyEdge,
     ReviewItemKind.WORDING: PolicyRuleWording,
 }
-# D-16: the policy owner approves exceptions and disclosures (policy:approve), including the
+# D-16: the policy owner approves exceptions, disclosures and interpretations (the meaning NRC
+# gives a rule; policy:approve), including the
 # except_when edges that attach an exception to a rule: approving the link is what turns the
 # exception on. Every other item is reviewed by the policy administrator who drafts the bundle
 # (policy:manage). Creating and editing any item stays policy:manage.
-OWNER_REVIEWED_NODES: Final = frozenset({PolicyNodeType.EXCEPTION, PolicyNodeType.DISCLOSURE})
+OWNER_REVIEWED_NODES: Final = frozenset(
+    {PolicyNodeType.EXCEPTION, PolicyNodeType.DISCLOSURE, PolicyNodeType.INTERPRETATION}
+)
 OWNER_REVIEWED_EDGES: Final = frozenset({PolicyEdgeType.EXCEPT_WHEN})
 
 
@@ -956,9 +961,17 @@ async def transition(
                 },
             )
         previous = await _activate(db, ctx, bundle, supported_languages, body.reason)
-        details = event = {"previous_bundle_id": str(previous) if previous else None}
+        previous_id = str(previous) if previous else None
+        # Two dicts: the audit may gain user ids below, the outbox payload never does.
+        details = {"previous_bundle_id": previous_id}
+        event = {"previous_bundle_id": previous_id}
     elif command is Command.RETIRE:
         event = {"previous_bundle_id": None}
+    if ctx.acts_alone and command in _ONE_PERSON_MARKED:
+        # NRC-65: one login may approve and activate the same bundle; the audit says so.
+        details = {**details, "one_person_mode": True}
+        if command is Command.ACTIVATE:
+            details["approved_by"] = bundle.approved_by
     bundle.lifecycle_state = step.to_state
     await _finish(
         db,

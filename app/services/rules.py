@@ -16,8 +16,10 @@ points: the contract's unit (see TextSpan).
 """
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import combinations, permutations
 from typing import Final, Protocol
 
 from app.models.enums import (
@@ -42,6 +44,7 @@ from app.schemas.validations import (
     SourceReference,
     TextSpan,
 )
+from app.services.canonical_text import canonicalise
 from app.services.policy_context.manifest import ContextManifest
 from app.services.providers.text_judge import JudgeRuleAnswer
 
@@ -51,7 +54,10 @@ PHRASE_AND_FACT_GAP: Final = CoverageGap(
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
-EVALUATION_VERSION: Final = "checks-v2"
+# checks-v3 (NRC-67): runs carry the IRB flag, so an older stored run is never reused for one.
+# checks-v4 (NRC-53): the phrase rules match on the canonical text, so a stored PASS for wording
+# that hid a phrase behind a zero-width or look-alike character is never reused.
+EVALUATION_VERSION: Final = "checks-v4"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -113,7 +119,8 @@ class _PhraseCheck:
 
 
 # Every pattern is linear (no nested quantifiers) and inputs are capped at 4000 characters.
-# re.ASCII keeps \b and [0-9] to ASCII, so look-alike digits never count as an amount or age.
+# re.ASCII keeps \b and [0-9] to ASCII; the phrase checks run on the canonical text, where
+# look-alike signs and digits are already plain (canonical_text.py).
 _FLAGS: Final = re.IGNORECASE | re.ASCII
 PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     _PhraseCheck(
@@ -154,7 +161,8 @@ PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     ),
 )
 PAYMENT_CHECK: Final = PHRASE_CHECKS[5]
-_DISCLOSURE_RULE: Final = "REC-07"
+# Also the rule a video's disclosure timing and readability check is merged into.
+DISCLOSURE_RULE_ID: Final = "REC-07"
 _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bresearch study\b", _FLAGS),
     re.compile(r"\bvoluntary\b", _FLAGS),
@@ -232,15 +240,21 @@ class _NotApplicable:
 
 def _phrase_check(check: _PhraseCheck) -> _Check:
     def run(text: str, facts: StudyFacts) -> list[Hit]:
-        return [
-            Hit(
-                check.explanation,
-                span=TextSpan(start=match.start(), end=match.end()),
-                excerpt=match.group(),
-                correction=check.suggested_correction,
+        # Matched on the canonical form (hidden characters, look-alike letters, signs and digits
+        # folded: api#109), reported against the original text the author wrote.
+        canonical = canonicalise(text)
+        hits: list[Hit] = []
+        for match in check.pattern.finditer(canonical.text):
+            start, end = canonical.source_span(match.start(), match.end())
+            hits.append(
+                Hit(
+                    check.explanation,
+                    span=TextSpan(start=start, end=end),
+                    excerpt=text[start:end],
+                    correction=check.suggested_correction,
+                )
             )
-            for match in check.pattern.finditer(text)
-        ]
+        return hits
 
     return run
 
@@ -320,7 +334,7 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
 # shortcut: study-fact checks are keyed by rule id; move to a fact-check field on
 # policy_rules when NRC-4's schema lands.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {
-    _DISCLOSURE_RULE: _disclosure,
+    DISCLOSURE_RULE_ID: _disclosure,
     _FACTS_RULE: _study_facts,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
@@ -380,6 +394,133 @@ def evaluate_graph_rules(
     return evaluation if rules else without_pass(evaluation)
 
 
+@dataclass(frozen=True, slots=True)
+class TextPart:
+    # One text of the content read on its own: the caption, or what OCR read from one image.
+    # label names it in an explanation ("the caption", "the image").
+    label: str
+    text: str
+
+
+# Two texts read together are joined by a space, so a phrase split across them reads as one.
+ACROSS_SEPARATOR: Final = " "
+# What can be split across texts: phrases and study facts. The disclosure check asks whether
+# wording is present, which is judged per text (and by the disclosure component), not here.
+_ACROSS_FACT_CHECKS: Final[Mapping[str, _Check]] = {_FACTS_RULE: _study_facts}
+_ACROSS_TEXT_CHECKS: Final[Mapping[str, _Check]] = {
+    rule_id: check for rule_id, check in TEXT_CHECKS.items() if rule_id != DISCLOSURE_RULE_ID
+}
+NEEDS_MEANING_ACROSS: Final = (
+    "Needs a review of meaning across the caption and the media; the model check has not run."
+)
+
+
+def evaluate_graph_rules_across(
+    parts: Sequence[TextPart], rules: Sequence[GraphRule], facts: StudyFacts
+) -> Evaluation:
+    """Check texts read together (NRC-40 cross-media) against the rules a manifest selected.
+
+    Only what no text shows on its own counts here, since each text is checked on its own
+    elsewhere: a prohibited phrase or study fact split across two texts, and age ranges that
+    differ between texts. A rule that only requires wording (or the disclosure) is left out:
+    whether wording in one text covers another is not decided here. A semantic rule without
+    such a hit needs a review of meaning (UNABLE_TO_ASSESS), as does a rule with no stored row.
+    """
+    checked: dict[str, GraphRule] = {}
+    hits: dict[str, list[Hit]] = {}
+    unassessed: dict[str, str] = {}
+    for rule in rules:
+        content = rule.content
+        fact_check = _ACROSS_FACT_CHECKS.get(rule.rule_id)
+        semantic = rule.check_type is CheckType.SEMANTIC
+        if content is not None and not (content.prohibited_phrases or fact_check or semantic):
+            continue
+        checked[rule.rule_id] = rule
+        if content is None:
+            unassessed[rule.rule_id] = RULE_NOT_LOADED
+            continue
+        found = _hits_across(parts, _graph_text_check(content, fact_check), facts, rule.rule_id)
+        if found or not semantic:
+            hits[rule.rule_id] = found
+        else:
+            unassessed[rule.rule_id] = NEEDS_MEANING_ACROSS
+    evaluation = summarise(checked, hits, extra_gaps=[], unassessed=unassessed)
+    if rules:
+        return evaluation
+    # Nothing selected is not the same as nothing broken (as in evaluate_graph_rules).
+    return without_pass(replace(evaluation, coverage_gaps=[NO_RULES_SELECTED_GAP]))
+
+
+def evaluate_text_across(
+    parts: Sequence[TextPart], rules: Mapping[str, PolicyRule], facts: StudyFacts
+) -> Evaluation:
+    """The legacy checks (no policy context) of texts read together, as in
+    evaluate_graph_rules_across; a rule without a hard-coded check is UNABLE_TO_ASSESS. The
+    disclosure rule is left out."""
+    checked = {rule_id: rule for rule_id, rule in rules.items() if rule_id != DISCLOSURE_RULE_ID}
+    hits = {
+        rule_id: _hits_across(parts, _ACROSS_TEXT_CHECKS[rule_id], facts, rule_id)
+        for rule_id in checked
+        if rule_id in _ACROSS_TEXT_CHECKS
+    }
+    return summarise(checked, hits, extra_gaps=[PHRASE_AND_FACT_GAP])
+
+
+def _graph_text_check(content: RuleContent, fact_check: _Check | None) -> _Check:
+    def run(text: str, facts: StudyFacts) -> list[Hit]:
+        hits = _phrase_hits(content, text)
+        if fact_check is not None:
+            hits.extend(fact_check(text, facts))
+        return hits
+
+    return run
+
+
+def _hits_across(
+    parts: Sequence[TextPart], check: _Check, facts: StudyFacts, rule_id: str
+) -> list[Hit]:
+    # Each pair of texts joined in both orders (which one a reader takes in first is not known);
+    # only a hit that starts in one text and ends in the other is new. Its span points into the
+    # joined text, which nobody sees, so it is dropped; the excerpt stays.
+    found: list[Hit] = []
+    for first, second in permutations(parts, 2):
+        end_of_first = len(first.text)
+        start_of_second = end_of_first + len(ACROSS_SEPARATOR)
+        joined = f"{first.text}{ACROSS_SEPARATOR}{second.text}"
+        for hit in check(joined, facts):
+            span = hit.span
+            if span is not None and span.start < end_of_first and span.end > start_of_second:
+                explanation = f"{hit.explanation} Split across {first.label} and {second.label}."
+                found.append(replace(hit, span=None, explanation=explanation))
+    if rule_id == _FACTS_RULE:
+        found.extend(_conflicting_ages(parts, facts))
+    return found
+
+
+def _conflicting_ages(parts: Sequence[TextPart], facts: StudyFacts) -> list[Hit]:
+    # Two texts that state different age ranges contradict each other about who can join, even
+    # when each range alone is inside the approved one: a FAIL, never a review hit.
+    stated = [
+        (part, {(int(match.group(1)), int(match.group(2))) for match in _age_ranges(part.text)})
+        for part in parts
+    ]
+    known = facts.min_age is not None and facts.max_age is not None
+    return [
+        Hit(
+            f"The age ranges differ between {first.label} ({_ranges(first_ranges)}) and "
+            f"{second.label} ({_ranges(second_ranges)}), so the content contradicts itself about "
+            "who can join.",
+            correction=f"aged {facts.min_age} to {facts.max_age}" if known else None,
+        )
+        for (first, first_ranges), (second, second_ranges) in combinations(stated, 2)
+        if first_ranges and second_ranges and first_ranges != second_ranges
+    ]
+
+
+def _ranges(ranges: set[tuple[int, int]]) -> str:
+    return ", ".join(f"{low} to {high}" for low, high in sorted(ranges))
+
+
 def without_pass(evaluation: Evaluation) -> Evaluation:
     # The outcome and gates, with every PASS turned into NEEDS_REVIEW.
     return replace(
@@ -389,6 +530,28 @@ def without_pass(evaluation: Evaluation) -> Evaluation:
             gate.model_copy(update={"outcome": _settled_at_most(gate.outcome)})
             for gate in evaluation.gates
         ],
+    )
+
+
+def with_media_hold(evaluation: Evaluation, hold: str | None) -> Evaluation:
+    """The media gate and the run NEEDS_REVIEW at most (FAIL stands), with a coverage gap that
+    says why: a technical restriction on the media (authorization, limits) that no policy PASS
+    can bypass. A gate the rules didn't produce is added, so readiness always sees it."""
+    if hold is None:
+        return evaluation
+    gates = [
+        gate.model_copy(update={"outcome": strictest([gate.outcome, Outcome.NEEDS_REVIEW])})
+        if gate.gate is Gate.MEDIA
+        else gate
+        for gate in evaluation.gates
+    ]
+    if not any(gate.gate is Gate.MEDIA for gate in gates):
+        gates.append(GateResult(gate=Gate.MEDIA, outcome=Outcome.NEEDS_REVIEW))
+    return replace(
+        evaluation,
+        outcome=strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
+        gates=gates,
+        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
     )
 
 
@@ -459,25 +622,46 @@ def _normalise(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
-def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
-    if not content.prohibited_phrases:
-        return []
-    # Whole words by lookaround rather than \b: Unicode-aware (phrases may be Spanish) and right
-    # for a phrase that starts or ends with a symbol. A space in a phrase matches any whitespace
-    # run. Linear: the alternatives are escaped literals.
+def phrase_matches(phrases: Iterable[str], text: str) -> list[re.Match[str]]:
+    """Every whole-word, case-insensitive match of any phrase, in text order.
+
+    Whole words by lookaround rather than \\b: Unicode-aware (phrases may be Spanish) and right
+    for a phrase that starts or ends with a symbol. A space in a phrase matches any whitespace
+    run. A blank phrase is skipped (it would match everywhere). Linear: the alternatives are
+    escaped literals. Offsets are into the original text.
+    """
     alternatives = "|".join(
-        r"\s+".join(re.escape(word) for word in phrase.split())
-        for phrase in content.prohibited_phrases
+        r"\s+".join(re.escape(_fold_accents(word)) for word in phrase.split())
+        for phrase in phrases
+        if phrase.strip()
     )
+    if not alternatives:
+        return []
     pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE)
+    # Matched on the accent-folded NFC text (same length as the NFC text), so offsets are into the
+    # NFC text: callers take the excerpt from it to keep the writer's accents.
+    return list(pattern.finditer(_fold_accents(text)))
+
+
+def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
+    shown = unicodedata.normalize("NFC", text)
     return [
         Hit(
             f'Uses a phrase the rule "{content.title}" prohibits.',
             span=TextSpan(start=match.start(), end=match.end()),
-            excerpt=match.group(),
+            excerpt=shown[match.start() : match.end()],
         )
-        for match in pattern.finditer(text)
+        for match in phrase_matches(content.prohibited_phrases, shown)
     ]
+
+
+# The bundle's matching_rules: a e i o u and the diaeresis on u fold to the plain letter (curacion
+# matches curación); ñ stays distinct (año is not ano). One character to one, so spans line up.
+_ACCENT_FOLD: Final = str.maketrans("áéíóúüÁÉÍÓÚÜ", "aeiouuAEIOUU")
+
+
+def _fold_accents(value: str) -> str:
+    return unicodedata.normalize("NFC", value).translate(_ACCENT_FOLD)
 
 
 def applicable_rules(policy: PolicyBundleRead, kind: ValidationInputKind) -> dict[str, PolicyRule]:
@@ -578,14 +762,22 @@ def apply_policy_context(
     A walk cut short names no rule, so it affects every mandatory rule. Search-only codes
     (full-text only, statements cut) are left in the manifest: search never selects a rule.
     """
-    mandatory = {rule.rule_id for rule in manifest.required_rules} | {
-        rule_id for rule_id, rule in rules.items() if rule.mandatory
+    # An irb_flag rule (NRC-67) has no rule result and only raises the "Needs IRB" flag, so it
+    # is never mandatory here and its context gaps neither block the run nor name a rule the run
+    # has no result for (which the approval gate would read as an incomplete validation).
+    flag_only = {
+        rule.rule_id
+        for rule in (*manifest.required_rules, *manifest.optional_rules)
+        if rule.check_type is CheckType.IRB_FLAG
     }
+    mandatory = {
+        rule.rule_id for rule in manifest.required_rules if rule.rule_id not in flag_only
+    } | {rule_id for rule_id, rule in rules.items() if rule.mandatory}
     changes: dict[str, tuple[RuleResultValue, str]] = {}
     gaps: list[CoverageGap] = []
     for item in manifest.missing_context:
         value = _CONTEXT_RESULTS.get(item.code)
-        if value is None:
+        if value is None or item.rule_id in flag_only:
             continue
         reason = CONTEXT_GAP.format(
             code=item.code, detail=f": {item.detail}" if item.detail else ""

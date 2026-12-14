@@ -112,7 +112,7 @@ next run.
 
 ## Monthly allocation (NRC-43)
 
-An admin can cap this organisation's image generation spend per UTC calendar month
+An admin can cap this organisation's generation spend (images and clips) per UTC calendar month
 (`PUT /usage/allocation {"amount": "25.00"}`; `null` removes it). No cap until one is set. Used
 this month = billed (confirmed cost, else estimate) plus what running generations hold.
 
@@ -120,6 +120,7 @@ this month = billed (confirmed cost, else estimate) plus what running generation
   `ALLOCATION_EXHAUSTED` when the model's highest price is more than what remains, after
   counting generations already admitted and not priced yet (at their model's highest price).
   A token-priced model's highest price is `GENERATION_MAX_COST_USD_PER_IMAGE`.
+  A clip's highest price is `VIDEO_MAX_COST_USD_PER_CLIP`, the most the worker lets a clip cost.
 - The worker checks the job's exact estimate again when it reserves it, against the month the
   job was created in; a job that no longer fits fails `ALLOCATION_EXHAUSTED`, unbilled.
 

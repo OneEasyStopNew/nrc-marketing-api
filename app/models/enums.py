@@ -35,6 +35,22 @@ class TitleSource(StrEnum):
     INFERRED = "inferred"
 
 
+class StudyRecordedVia(StrEnum):
+    """How a study snapshot was saved (NRC-72). Older snapshots have none recorded."""
+
+    SCRIPT = "script"  # scripts.import_study_snapshot, run by a developer
+    API = "api"  # created or edited in the app
+    IMPORT = "import"  # a CSV exported from eClinPro, uploaded in the app
+
+
+class StudyWording(StrEnum):
+    # The approved wording a study needs before it may advertise (NRC-72, option B). A study
+    # missing either is an internal draft: no image generation, publishing or ads.
+
+    APPROVED_CLAIMS = "approved_claims"
+    REQUIRED_DISCLOSURES = "required_disclosures"
+
+
 class Language(StrEnum):
     # Spanish is planned; unsupported languages are rejected until they are evaluated.
     EN = "en"
@@ -47,8 +63,8 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
-    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS says
-    # which post formats each channel offers.
+    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS and
+    # TEXT_FORMAT_SPECS say which post formats each channel offers.
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
 
@@ -59,6 +75,9 @@ class PostFormat(StrEnum):
     FEED_IMAGE = "feed_image"
     # Published as a Story on either network (content_type "story", NRC-32).
     STORY_IMAGE = "story_image"
+    # The caption alone, no image (content_type "text", NRC-14). Facebook only: Instagram has no
+    # text posts. Its spec is in TEXT_FORMAT_SPECS, not FORMAT_SPECS.
+    TEXT = "text"
 
 
 class ImageAdjustment(StrEnum):
@@ -161,14 +180,6 @@ class AllocationPeriod(StrEnum):
     MONTH = "MONTH"
 
 
-class GenerationLimitReason(StrEnum):
-    # details.reason of a 429 GenerationLimitError on POST /creative-jobs.
-    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
-    CREDIT_CEILING = "CREDIT_CEILING"
-    # The tenant's monthly allocation can't cover the model's highest price (NRC-43).
-    ALLOCATION_EXHAUSTED = "ALLOCATION_EXHAUSTED"
-
-
 class ForecastStatus(StrEnum):
     # POST /usage/forecasts (NRC-43): whether the plan could be checked against the balance.
     AVAILABLE = "AVAILABLE"
@@ -209,6 +220,7 @@ class ValidationInputKind(StrEnum):
     # The words to render inside the image (CreativeVersion.image_text), checked as text. Added
     # last so the order other code sorts by (approval gate) stays as it was.
     IMAGE_TEXT = "image_text"
+    VIDEO = "video"
 
 
 class RegionSource(StrEnum):
@@ -242,6 +254,15 @@ class Severity(StrEnum):
     CRITICAL = "critical"
     MAJOR = "major"
     MINOR = "minor"
+
+
+class ViolationOutcome(StrEnum):
+    """What a rule's violation becomes (bundle outcome_policy.on_violation). Applied by NRC-7."""
+
+    FAIL = "FAIL"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+    UNABLE_TO_ASSESS = "UNABLE_TO_ASSESS"
+    ADVISORY = "ADVISORY"
 
 
 class BundleLifecycleState(StrEnum):
@@ -404,6 +425,20 @@ class ExtractionCode(StrEnum):
     FAILED = "SOURCE_EXTRACTION_FAILED"
 
 
+class JobOperationRefusal(StrEnum):
+    """Why an operator replay or settle was refused. Sent as details.reason of
+    JOB_OPERATION_NOT_ALLOWED (409); the frontend branches on these values."""
+
+    JOB_FINISHED = "JOB_FINISHED"
+    NOT_UNKNOWN = "NOT_UNKNOWN"
+    NOT_AWAITING_OPERATOR = "NOT_AWAITING_OPERATOR"
+    RUN_EVENT_PENDING = "RUN_EVENT_PENDING"
+    NOTHING_HELD = "NOTHING_HELD"
+    STATE_CHANGED = "STATE_CHANGED"
+    # The request body catches this first (422); the service keeps the check for other callers.
+    INVALID_ACTUAL_COST = "INVALID_ACTUAL_COST"
+
+
 class PolicyContextReason(StrEnum):
     """Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
     and in brackets in a validation run's coverage gap; the frontend branches on these values."""
@@ -439,6 +474,76 @@ class JudgeFailure(StrEnum):
     TOO_MANY_RULES = "TOO_MANY_RULES"
 
 
+class VideoGapKind(StrEnum):
+    """What the video judge reports it could not assess (app.services.video_judging). The values
+    are the words its prompt asks for; the frontend branches on them."""
+
+    NO_AUDIO = "no_audio"
+    LANGUAGE_NOT_SUPPORTED = "language_not_supported"
+    AUDIO_UNDECODABLE = "audio_undecodable"
+
+
+class VideoFindingSource(StrEnum):
+    """Where a video finding is: on-screen text, speech, or a picture (the prompt's wording)."""
+
+    OVERLAY = "OVERLAY"
+    AUDIO = "AUDIO"
+    VISUAL = "VISUAL"
+
+
+class AudioStatus(StrEnum):
+    """What became of a video's sound (coverage manifest). The frontend branches on it."""
+
+    PROCESSED = "PROCESSED"
+    # No audio track: nothing unknown hides behind it, so it is reported but does not block PASS.
+    NO_AUDIO = "NO_AUDIO"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    # The speech's language could not be confirmed as a supported one (low confidence and no
+    # independent language answer): it blocks PASS like an unsupported language.
+    LANGUAGE_UNVERIFIED = "LANGUAGE_UNVERIFIED"
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    # The audio track exists but does not decode (corrupt or truncated stream).
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+
+
+class FrameStrategy(StrEnum):
+    """How frames were chosen (coverage manifest)."""
+
+    # One frame every `interval_ms` from 0. Sampling, never all-frame verification.
+    FIXED_INTERVAL = "FIXED_INTERVAL"
+
+
+class VideoCoverageReason(StrEnum):
+    """Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in
+    parentheses ("... incomplete (CODE: detail)."). The frontend branches on these values."""
+
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    LANGUAGE_UNVERIFIED = "LANGUAGE_UNVERIFIED"
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+    NO_FRAMES = "NO_FRAMES"
+    OCR_FAILED = "OCR_FAILED"
+    UNEXAMINED_SPANS = "UNEXAMINED_SPANS"
+
+
+class ValueSource(StrEnum):
+    """Where a video rule's value (visible time, contrast, text height) comes from."""
+
+    # Placeholders for a demo: a shortfall is never an automatic FAIL.
+    DEMO = "DEMO"
+    APPROVED = "APPROVED"
+
+
+class CheckOutcome(StrEnum):
+    """One deterministic video check's result, before it maps to a rule result."""
+
+    MET = "MET"
+    BELOW_VALUE = "BELOW_VALUE"
+    UNDETERMINED = "UNDETERMINED"
+    MISSING = "MISSING"
+    NOT_CHECKED = "NOT_CHECKED"
+
+
 class ModelCheckFailure(StrEnum):
     """Why a validation job finished without the model's answer. Shown like JudgeFailure."""
 
@@ -448,6 +553,12 @@ class ModelCheckFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     # Refused in a way retrying can't fix (configuration, rejected request); the log has the code.
     MODEL_REJECTED = "MODEL_REJECTED"
+    # The call's worst-case cost was above VALIDATION_MAX_COST_USD_PER_CHECK (or the model has
+    # no known price), or it would take the job's calls together past that cap; never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The call's worst case would take the tenant's validation spend in the last 24 hours past
+    # VALIDATION_DAILY_BUDGET_USD_PER_TENANT, so it was never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
 
 
 class SuggestionState(StrEnum):
@@ -477,6 +588,31 @@ class SuggestionFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     MODEL_REJECTED = "MODEL_REJECTED"
     DEADLINE_PASSED = "DEADLINE_PASSED"
+    # The suggestion call's worst-case cost was above the per-check cap; it was never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The suggestion call would take the tenant past its daily validation budget; never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
+
+
+class ValidationSpendPurpose(StrEnum):
+    """Which paid call of a validation job a validation_spend row records."""
+
+    JUDGE = "judge"
+    SUGGEST = "suggest"
+    IMAGE = "image"
+    OCR = "ocr"
+
+
+class ValidationSpendState(StrEnum):
+    """Where one paid validation call's reservation stands (validation_spend.state)."""
+
+    # Reserved before the call at its worst case, which is what it counts as until settled. A
+    # worker that dies mid-call leaves it here, so it keeps counting at the worst case.
+    RESERVED = "reserved"
+    # The call was made: the cost is what it was billed (or the worst case when unknown).
+    SETTLED = "settled"
+    # The call was refused before any billable work (throttled, rejected): it counts as zero.
+    RELEASED = "released"
 
 
 class CheckType(StrEnum):
@@ -486,6 +622,9 @@ class CheckType(StrEnum):
     SEMANTIC = "semantic"
     # Policy bundle v0.3: a person attests it (e.g. IRB approval of the exact version); no model.
     MANUAL_ATTESTATION = "manual_attestation"
+    # Rule IRB-01 (NRC-4, read by NRC-67): a phrase hit raises the "Needs IRB" flag on the run. It
+    # is advisory and never a rule result, so it never produces FAIL or NEEDS_REVIEW.
+    IRB_FLAG = "irb_flag"
 
 
 class IndexBuildState(StrEnum):
@@ -560,6 +699,14 @@ class MediaKind(StrEnum):
     VIDEO = "video"
 
 
+class VideoAudioSupport(StrEnum):
+    # What a video model offers for sound, as its price quote shows (GET /video-models).
+    # NONE: the quote has no audio option (whether the model makes sound anyway is not verified).
+    NONE = "none"
+    # A priced on/off switch; a caller may still ask for no audio.
+    OPTIONAL = "optional"
+
+
 def media_kind(mime_type: str) -> MediaKind:
     # Unknown types count as images: every stored type before video was one.
     return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE
@@ -610,6 +757,16 @@ class IdentifiablePerson(StrEnum):
 # Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
 
 
+class CreativeKind(StrEnum):
+    """Which creative an approval or publication is for, and so which table creative_id names."""
+
+    # A generated creative (/creatives).
+    CREATIVE = "creative"
+    # A validation-only creative: the client's own post, checked and not generated (NRC-40,
+    # /client-creatives).
+    CLIENT_CREATIVE = "client_creative"
+
+
 class ApprovalDecision(StrEnum):
     APPROVE = "APPROVE"
     REJECT = "REJECT"
@@ -624,8 +781,12 @@ class StaleReason(StrEnum):
     CONTENT_CHANGED = "CONTENT_CHANGED"
     # The version's image is a different stored object than the one approved.
     ASSET_CHANGED = "ASSET_CHANGED"
-    # A validation run newer than the approved one exists for the version.
+    # A validation run newer than the approved one exists for the version (for a validation-only
+    # creative: another validation report, or the same one with another result).
     VALIDATION_CHANGED = "VALIDATION_CHANGED"
+    # The format needs a validated image and the approval has none: a Story approved before
+    # NRC-32 added the Story image check. Revalidate and approve again.
+    IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
     # Another policy version is active, or none is (activation or retraction).
     POLICY_CHANGED = "POLICY_CHANGED"
     # The study has a newer snapshot than the one the version was written against.
@@ -720,9 +881,114 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
 )
 
 
+@dataclass(frozen=True, slots=True)
+class TextFormatSpec:
+    # A post without an image: only the brief rules of FormatSpec apply.
+    channel: Channel
+    link_fields: frozenset[BriefField]
+    refused_fields: frozenset[BriefField] = frozenset()
+
+
+# Post formats with no image (NRC-14). Kept apart from FORMAT_SPECS so every image path (generation,
+# media attach, image size and type) finds no spec for them and refuses them.
+TEXT_FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], TextFormatSpec]] = MappingProxyType(
+    {
+        # A Page feed post with the caption as its message. The link fields match the feed image
+        # ones; like an image post, it is published without the link for now.
+        (Channel.FACEBOOK, PostFormat.TEXT): TextFormatSpec(
+            Channel.FACEBOOK,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION, BriefField.HEADLINE}),
+        ),
+    }
+)
+# Formats published as the caption alone (content_type "text"): no image, and a caption is
+# required to approve or publish one.
+TEXT_POST_FORMATS: Final = frozenset(post_format for _, post_format in TEXT_FORMAT_SPECS)
+
+
+class VideoStage(StrEnum):
+    # One media stage of a video validation (NRC-9); the stage column of video_stage_results.
+    TRANSCRIPT = "TRANSCRIPT"
+    OCR = "OCR"
+    # A few frames of the OCR stage, stored as they are read so a retry skips them.
+    OCR_BATCH = "OCR_BATCH"
+    JUDGE = "JUDGE"
+
+
 def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
-    """The spec of a post format on a channel; None when the channel does not offer it."""
+    """The image spec of a post format on a channel; None when the channel does not offer it,
+    or the format has no image (see TEXT_FORMAT_SPECS)."""
     return FORMAT_SPECS.get((channel, post_format))
+
+
+def brief_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | TextFormatSpec | None:
+    """The link and refused brief fields of a post format on a channel, image or text; None
+    when the channel does not offer it."""
+    spec = FORMAT_SPECS.get((channel, post_format))
+    return spec if spec is not None else TEXT_FORMAT_SPECS.get((channel, post_format))
+
+
+# ---- Post insights (NRC-45); the analytics schemas re-export these.
+
+
+class CanonicalMetric(StrEnum):
+    VIEWS = "views"
+    IMPRESSIONS = "impressions"
+    REACH = "reach"
+    REACTIONS = "reactions"
+    COMMENTS = "comments"
+    SHARES = "shares"
+    SAVES = "saves"
+    CLICKS = "clicks"
+    WATCH_TIME = "watch_time"
+
+
+class InsightPostStatus(StrEnum):
+    # Collected on schedule while the post is inside the backfill window.
+    ACTIVE = "ACTIVE"
+    # Meta says the post no longer exists: collection stops, stored figures stay.
+    DELETED = "DELETED"
+    # A Story's insights end with the Story (24 hours): collection stops, stored figures stay.
+    STORY_EXPIRED = "STORY_EXPIRED"
+    # A format whose insights the collector doesn't read (Facebook Page Stories).
+    UNSUPPORTED = "UNSUPPORTED"
+
+
+class CollectionError(StrEnum):
+    """Why the last collection of a post gave no figures. Earlier figures stay."""
+
+    # The account was not granted the insights permissions (see the account's granted_scopes).
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    # Meta refused the stored token (expired or revoked), or the account is not connected.
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - an error code, not a secret
+    # The stored token can't be decrypted (wrong TOKEN_ENCRYPTION_KEY, or damaged).
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - an error code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    # Meta's rate limits; the post is tried again after a backoff.
+    THROTTLED = "THROTTLED"
+    # Any other Meta failure, or no answer.
+    META_ERROR = "META_ERROR"
+
+
+class MetricUnavailableReason(StrEnum):
+    """Why one metric of one post has no value. A value is never stored as 0 for these."""
+
+    # Meta doesn't report this metric for this post's format or network.
+    UNSUPPORTED_METRIC = "UNSUPPORTED_METRIC"
+    # Meta answered without the metric (Instagram figures can take up to 48 hours).
+    DATA_DELAYED = "DATA_DELAYED"
+    # No collection has read the post yet (new post, or waiting for the next run's budget).
+    NOT_COLLECTED_YET = "NOT_COLLECTED_YET"
+    # The reasons below come from the post's last collection (CollectionError) or its status.
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - a reason code, not a secret
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - a reason code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    THROTTLED = "THROTTLED"
+    META_ERROR = "META_ERROR"
+    POST_DELETED = "POST_DELETED"
+    STORY_EXPIRED = "STORY_EXPIRED"
+    UNSUPPORTED_FORMAT = "UNSUPPORTED_FORMAT"
 
 
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:
@@ -775,6 +1041,14 @@ class ReviewItemKind(StrEnum):
     WORDING = "wording"
 
 
+class GenerationLimitReason(StrEnum):
+    # details.reason of GENERATION_LIMIT_REACHED (429), for images and video alike.
+    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
+    CREDIT_CEILING = "CREDIT_CEILING"
+    # The tenant's monthly allocation can't cover the model's highest price (NRC-43).
+    ALLOCATION_EXHAUSTED = "ALLOCATION_EXHAUSTED"
+
+
 class GenerationRequestReason(StrEnum):
     # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
     MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
@@ -785,3 +1059,48 @@ class GenerationRequestReason(StrEnum):
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
+    # Video jobs (NRC-10). A video needs its length and aspect ratio; an image job takes neither.
+    VIDEO_OPTION_MISSING = "VIDEO_OPTION_MISSING"
+    VIDEO_OPTION_NOT_FOR_IMAGE = "VIDEO_OPTION_NOT_FOR_IMAGE"
+    # The length is not one the model accepts (details.allowed_seconds).
+    DURATION_NOT_ALLOWED = "DURATION_NOT_ALLOWED"
+    # Sound was asked of a model with no audio switch.
+    AUDIO_NOT_SUPPORTED = "AUDIO_NOT_SUPPORTED"
+    ASPECT_RATIO_NOT_SUPPORTED = "ASPECT_RATIO_NOT_SUPPORTED"
+    # The clip would cost more than the per-clip cap (details.max_seconds: the longest that fits).
+    COST_ABOVE_LIMIT = "COST_ABOVE_LIMIT"
+
+
+class PolicyAlertKind(StrEnum):
+    # What a policy alert (NRC-70) is about; the frontend branches on these.
+    # Meta disapproved an ad of the ad account (effective_status DISAPPROVED).
+    META_AD_DISAPPROVED = "META_AD_DISAPPROVED"
+
+
+class AdRefusalReason(StrEnum):
+    # details.reason of AD_NOT_ALLOWED for the audience and ad-copy checks (NRC-53); details.rule
+    # then says which rule (AudienceRule, AdCopyRule) and details.evidence why. The other reasons
+    # (POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, ...) are still plain strings in ad_runs.
+    AUDIENCE_NOT_ALLOWED = "AUDIENCE_NOT_ALLOWED"
+    AD_COPY_NOT_ALLOWED = "AD_COPY_NOT_ALLOWED"
+
+
+class AudienceRule(StrEnum):
+    # details.rule when details.reason is AUDIENCE_NOT_ALLOWED: the frontend branches on these.
+    SITE_PRESET_UNKNOWN = "SITE_PRESET_UNKNOWN"
+    SITE_NOT_IN_STUDY = "SITE_NOT_IN_STUDY"
+    RADIUS = "RADIUS"
+    AGE_RANGE = "AGE_RANGE"
+    STUDY_AGE_RANGE_MISSING = "STUDY_AGE_RANGE_MISSING"
+    # The study's age range, cut to the ages NRC may target, holds no age at all.
+    AGE_RANGE_EMPTY = "AGE_RANGE_EMPTY"
+    AGE_OUTSIDE_STUDY = "AGE_OUTSIDE_STUDY"
+    AUDIENCE_INTERESTS_NOT_ALLOWED = "AUDIENCE_INTERESTS_NOT_ALLOWED"
+    AUDIENCE_INTEREST_DENIED = "AUDIENCE_INTEREST_DENIED"
+
+
+class AdCopyRule(StrEnum):
+    # details.rule when details.reason is AD_COPY_NOT_ALLOWED. The policy rule behind each is in
+    # details.evidence.policy_rule (CH-01 personal attributes, REC-06 payment emphasis).
+    AD_COPY_PERSONAL_ATTRIBUTE = "AD_COPY_PERSONAL_ATTRIBUTE"
+    AD_COPY_PAYMENT_EMPHASIS = "AD_COPY_PAYMENT_EMPHASIS"

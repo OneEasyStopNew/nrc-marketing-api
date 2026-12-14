@@ -51,15 +51,19 @@ from app.schemas.channel_accounts import (
     MetaConnectStart,
     MetaConnectStarted,
 )
-from app.services import account_access
+from app.services import account_access, channel_capabilities
 from app.services.channel_capabilities import threads as threads_record
 from app.services.channel_capabilities import tiktok as tiktok_record
+from app.services.channel_capabilities import x as x_record
 from app.services.channel_capabilities import youtube as youtube_record
 from app.services.linkedin_capabilities import CAPABILITIES as LINKEDIN_CAPABILITIES
 from app.services.meta_graph import (
     ADS_REQUESTED_SCOPES,
+    FACEBOOK_OPTIONAL_SCOPES,
     FACEBOOK_SCOPES,
+    INSTAGRAM_OPTIONAL_SCOPES,
     INSTAGRAM_SCOPES,
+    OPTIONAL_REQUESTED_SCOPES,
     PUBLISH_TASK,
     REQUESTED_SCOPES,
     MetaConnectGraph,
@@ -92,7 +96,7 @@ CAPABILITIES: Final = MappingProxyType(
             requires_media=False,
             image=True,
             video=True,
-            formats=[PostFormat.FEED_IMAGE],
+            formats=[PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE, PostFormat.TEXT],
             image_mime_types=["image/jpeg", "image/png"],
             max_image_bytes=None,
             min_aspect_ratio=None,
@@ -107,7 +111,7 @@ CAPABILITIES: Final = MappingProxyType(
             requires_media=True,
             image=True,
             video=True,
-            formats=[PostFormat.FEED_IMAGE],
+            formats=[PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE],
             image_mime_types=["image/jpeg"],
             max_image_bytes=8 * 1024 * 1024,
             min_aspect_ratio="4:5",
@@ -174,11 +178,37 @@ CAPABILITIES: Final = MappingProxyType(
             schedule=False,
             delete=False,
         ),
+        # NRC-71. The full record is channel_capabilities/x.py; publishing is
+        # app.services.x_publishing, and X waits for platform access (NRC-31).
+        AccountChannel.X: ChannelCapabilities(
+            version=x_record.RECORD.version,
+            text_only=True,
+            requires_media=False,
+            image=True,
+            video=False,
+            # No creative post format targets X yet (creatives are Facebook-only today).
+            formats=[],
+            image_mime_types=list(x_record.UPLOAD_IMAGE_MIME_TYPES),
+            max_image_bytes=x_record.IMAGE_MAX_BYTES,
+            min_aspect_ratio=None,
+            max_aspect_ratio=None,
+            caption_max_chars=x_record.TEXT_MAX_CHARS,
+            schedule=False,
+            delete=False,
+        ),
     }
 )
 META_CHANNELS: Final = frozenset({AccountChannel.FACEBOOK, AccountChannel.INSTAGRAM})
 SCOPES_BY_CHANNEL: Final = MappingProxyType(
     {AccountChannel.FACEBOOK: FACEBOOK_SCOPES, AccountChannel.INSTAGRAM: INSTAGRAM_SCOPES}
+)
+# What an account keeps in granted_scopes: the required scopes above plus the optional insights
+# ones (NRC-45), which the post insights job checks. Only SCOPES_BY_CHANNEL can be missing.
+KEPT_SCOPES_BY_CHANNEL: Final = MappingProxyType(
+    {
+        AccountChannel.FACEBOOK: frozenset(FACEBOOK_SCOPES + FACEBOOK_OPTIONAL_SCOPES),
+        AccountChannel.INSTAGRAM: frozenset(INSTAGRAM_SCOPES + INSTAGRAM_OPTIONAL_SCOPES),
+    }
 )
 PUBLISHABLE: Final = frozenset({AccountState.CONNECTED, AccountState.TEST_ONLY})
 # Runs before disconnect() forgets an account's token (YouTube revokes the Google grant).
@@ -206,6 +236,8 @@ class MetaConfig:
     # NRC-51: "standard" (app roles; enough for NRC's own ad account), "in_review" (Advanced
     # Access for ads permissions requested) or "advanced".
     ads_access: MetaAdsAccess = "standard"
+    # NRC-45: the organic login also asks for the optional insights permissions.
+    insights_scopes: bool = False
 
 
 def meta_config(settings: Settings) -> MetaConfig | None:
@@ -227,6 +259,7 @@ def meta_config(settings: Settings) -> MetaConfig | None:
         mode=settings.meta_app_mode,
         cipher=TokenCipher(settings.token_encryption_key),
         ads_access=settings.meta_ads_access,
+        insights_scopes=settings.meta_insights_scopes_enabled,
     )
 
 
@@ -331,6 +364,7 @@ def _candidates(pages: list[MetaPage], granted: frozenset[str]) -> list[dict[str
 
 
 def to_read(account: ChannelAccount) -> ChannelAccountRead:
+    record = channel_capabilities.capability_record(account.channel)
     return ChannelAccountRead(
         id=account.id,
         channel=account.channel,
@@ -340,6 +374,8 @@ def to_read(account: ChannelAccount) -> ChannelAccountRead:
         state=account.state,
         state_reason=account.state_reason,
         can_publish=account.state in PUBLISHABLE,
+        connection_state=channel_capabilities.connection_state(account.state, record),
+        publishing_available=channel_capabilities.publishing_available(account.state, record),
         permissions=sorted(account.granted_scopes),
         missing_permissions=list(account.missing_permissions),
         connected_by=account.connected_by,
@@ -449,7 +485,7 @@ async def start_connect(
             # The tenant travels in the state so the callback can scope its lookup; the secret
             # part is what proves the request, and only its hash is stored.
             "state": f"{ctx.tenant_id.hex}.{secret}",
-            "scope": ",".join(SCOPES_BY_PURPOSE[purpose]),
+            "scope": ",".join(requested_scopes(config, purpose)),
             "response_type": "code",
             # Ask again for anything declined last time (reconnect after a missing permission).
             "auth_type": "rerequest",
@@ -461,6 +497,14 @@ async def start_connect(
         authorization_url=f"{config.login_base_url}/{config.version}/dialog/oauth?{query}",
         expires_at=session.expires_at,
     )
+
+
+def requested_scopes(config: MetaConfig, purpose: ConnectPurpose) -> tuple[str, ...]:
+    # The optional insights permissions ride on the organic login only, after the required ones.
+    scopes = SCOPES_BY_PURPOSE[purpose]
+    if purpose is ConnectPurpose.ORGANIC and config.insights_scopes:
+        return scopes + OPTIONAL_REQUESTED_SCOPES
+    return scopes
 
 
 def _landing(config: MetaConfig, path: str, **params: str) -> str:
@@ -606,7 +650,7 @@ async def _refresh_reconnected(
         session.status = ConnectStatus.FAILED
         session.error_code = "account_limit_reached"
         return "failed"
-    _apply_page(config, account, page, granted, session.initiated_by)
+    _apply_page(config, account, page, granted, session.initiated_by, session.meta_user_id)
     session.status = ConnectStatus.COMPLETED
     session.completed_at = _now()
     return "reconnected"
@@ -618,10 +662,11 @@ def _apply_page(
     page: MetaPage,
     granted: frozenset[str],
     user_sub: str,
+    meta_user_id: str | None,
 ) -> None:
     missing = _missing(account.channel, page, granted)
     account.state, account.state_reason = derive_state(missing, config.mode)
-    account.granted_scopes = sorted(granted & set(SCOPES_BY_CHANNEL[account.channel]))
+    account.granted_scopes = sorted(granted & KEPT_SCOPES_BY_CHANNEL[account.channel])
     account.missing_permissions = missing
     account.page_id = page.id
     if account.channel is AccountChannel.INSTAGRAM and page.instagram is not None:
@@ -637,6 +682,9 @@ def _apply_page(
     account.token_expires_at = None
     account.capability_version = CAPABILITY_VERSIONS[account.channel]
     account.connected_by = user_sub
+    # Whose Facebook login the Page token comes from: Meta's deauthorize and data deletion
+    # callbacks name only this user (NRC-13).
+    account.provider_user_id = meta_user_id
     account.connected_at = _now()
     account.last_checked_at = _now()
     account.disconnected_at = None
@@ -755,7 +803,7 @@ async def bind_accounts(
                 details={"channel": pick.channel.value, "account": pick.provider_account_id}
             )
         account = await _claim_account(db, ctx, pick, page)
-        _apply_page(config, account, page, granted, ctx.principal.sub)
+        _apply_page(config, account, page, granted, ctx.principal.sub, session.meta_user_id)
         bound.append(account)
 
     session.status = ConnectStatus.COMPLETED
@@ -904,7 +952,7 @@ async def check_account(
         missing = [s for s in SCOPES_BY_CHANNEL[account.channel] if s not in info.scopes]
         account.state, account.state_reason = derive_state(missing, config.mode)
         account.missing_permissions = missing
-        account.granted_scopes = sorted(info.scopes & set(SCOPES_BY_CHANNEL[account.channel]))
+        account.granted_scopes = sorted(info.scopes & KEPT_SCOPES_BY_CHANNEL[account.channel])
         account.token_expires_at = info.expires_at
     account.last_checked_at = now
     account.updated_at = now

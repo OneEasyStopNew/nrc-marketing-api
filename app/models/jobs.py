@@ -6,10 +6,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
     Index,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -33,12 +35,35 @@ from app.models.enums import (
 
 # jobs.failure_message column size; writers truncate to it.
 FAILURE_MESSAGE_MAX_CHARS = 500
-# job_operator_actions column sizes; the operator script validates input against them.
+# job_operator_actions column sizes; the operator endpoints validate input against them.
 OPERATOR_MAX_CHARS = 128
+OPERATOR_SUB_MAX_CHARS = 128
 REASON_MAX_CHARS = 500
 # Outbox events that announce a change to a domain object and so belong to no job. A prefix up to
 # the first dot: "policy_bundle" alone or "policy_bundleX.y" is not one.
 JOB_ID_UNLESS_DOMAIN_EVENT = "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft)\\.'"
+
+
+# The rows a validation-only creative (NRC-40) may own: its image checks (NRC-8) and its caption
+# checks (NRC-7). SQL for the one_creative CHECKs; migration f3c7a1d9e5b2 writes the same text.
+CLIENT_JOB_KINDS = "kind IN ('image_validation', 'text_validation', 'publication')"
+CLIENT_RUN_KINDS = "input_kind IN ('image', 'text')"
+
+
+def one_creative_check(client_only: str | None = None) -> str:
+    # A generated creative version, or a validation-only one (NRC-40), never both and never
+    # neither. jobs and validation_runs allow the validation-only owner only for client_only rows.
+    client = (
+        "creative_id IS NULL AND creative_version IS NULL"
+        " AND client_creative_id IS NOT NULL AND client_creative_version IS NOT NULL"
+    )
+    if client_only is not None:
+        client = f"{client} AND {client_only}"
+    return (
+        "(creative_id IS NOT NULL AND creative_version IS NOT NULL"
+        " AND client_creative_id IS NULL AND client_creative_version IS NULL)"
+        f" OR ({client})"
+    )
 
 
 class ReservationState(StrEnum):
@@ -54,6 +79,13 @@ class OperatorAction(StrEnum):
     REPLAY = "replay"
     SETTLE_BILLED = "settle_billed"
     SETTLE_NOT_BILLED = "settle_not_billed"
+
+
+class OperatorSource(StrEnum):
+    # How an operator action was made. SCRIPT rows (the removed operator script) name a
+    # self-declared operator; API rows name the caller's Cognito user (operator_sub).
+    SCRIPT = "script"
+    API = "api"
 
 
 class SpendState(StrEnum):
@@ -97,6 +129,26 @@ class Job(Base):
             use_alter=True,
             name="fk_jobs_asset_id_assets",
         ),
+        # An image or caption validation job of a validation-only creative (NRC-40) has a client
+        # creative version instead; exactly one of the two is set.
+        ForeignKeyConstraint(
+            ["tenant_id", "client_creative_id"],
+            ["client_creatives.tenant_id", "client_creatives.id"],
+        ),
+        ForeignKeyConstraint(
+            ["client_creative_id", "client_creative_version"],
+            ["client_creative_versions.creative_id", "client_creative_versions.version"],
+        ),
+        CheckConstraint(one_creative_check(CLIENT_JOB_KINDS), name="one_creative"),
+        Index(
+            "ix_jobs_tenant_id_client_creative",
+            "tenant_id",
+            "client_creative_id",
+            "client_creative_version",
+        ),
+        CheckConstraint(
+            "duration_seconds IS NULL OR duration_seconds > 0", name="duration_seconds_positive"
+        ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
         # The asset's foreign key is checked on every asset delete; never a full scan.
         Index("ix_jobs_tenant_id_asset_id", "tenant_id", "asset_id"),
@@ -128,8 +180,12 @@ class Job(Base):
     tenant_id: Mapped[UUID]
     # A JobKind value (app.schemas.jobs); plain text so a new kind needs no migration.
     kind: Mapped[str] = mapped_column(String(32))
-    creative_id: Mapped[UUID]
-    creative_version: Mapped[int]
+    # NULL only for a validation-only creative's image or caption validation (client_creative_*
+    # set).
+    creative_id: Mapped[UUID | None]
+    creative_version: Mapped[int | None]
+    client_creative_id: Mapped[UUID | None]
+    client_creative_version: Mapped[int | None]
     study_snapshot_id: Mapped[UUID]
     study_snapshot_version: Mapped[int]
     policy_bundle_version: Mapped[str | None] = mapped_column(String(64))
@@ -159,6 +215,11 @@ class Job(Base):
     # this column, and any model without a template). A same-key resend reads it, so changing
     # GENERATION_PROMPT_TEMPLATES_ENABLED never changes the body of a request already priced.
     prompt_template_version: Mapped[str | None] = mapped_column(String(32))
+    # What a video job was accepted for (NRC-10), kept so a same-key resend builds the identical
+    # request. NULL on image jobs and on every job from before these columns.
+    duration_seconds: Mapped[int | None] = mapped_column(SmallInteger)
+    audio: Mapped[bool | None] = mapped_column(Boolean)
+    aspect_ratio: Mapped[str | None] = mapped_column(String(8))
     # The provider's reported cost, when its status response states one (micro-USD).
     provider_cost_actual_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
     # Where that cost came from when the usage reconciliation (NRC-42) confirmed it; NULL with a
@@ -203,6 +264,13 @@ class OutboxEvent(Base):
             "event_type",
             "available_at",
             postgresql_where=text("processed_at IS NULL"),
+        ),
+        # Live leases per event type, counted by lease_outbox_event_capped() against a job
+        # class's cap (NRC-6).
+        Index(
+            "ix_outbox_events_leased",
+            "event_type",
+            postgresql_where=text("processed_at IS NULL AND leased_until IS NOT NULL"),
         ),
     )
 
@@ -294,14 +362,24 @@ class JobOperatorAction(Base):
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "job_id"], ["jobs.tenant_id", "jobs.id"]),
         Index("ix_job_operator_actions_tenant_id_job_id", "tenant_id", "job_id"),
+        # An action made through the API always names the authenticated caller.
+        CheckConstraint(
+            f"operator_source <> '{OperatorSource.API.value}' OR operator_sub IS NOT NULL",
+            name="api_action_has_sub",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
     job_id: Mapped[UUID]
     action: Mapped[OperatorAction] = mapped_column(enum_column(OperatorAction))
-    # Who acted: an operator id the script was given, not a login.
+    # Who acted. API rows: the caller's Cognito username, with its subject in operator_sub.
+    # SCRIPT rows (before the operator endpoints): an id the script was given, not a login.
     operator: Mapped[str] = mapped_column(String(OPERATOR_MAX_CHARS))
+    operator_sub: Mapped[str | None] = mapped_column(String(OPERATOR_SUB_MAX_CHARS))
+    operator_source: Mapped[OperatorSource] = mapped_column(
+        enum_column(OperatorSource), server_default=OperatorSource.SCRIPT.value
+    )
     reason: Mapped[str] = mapped_column(String(REASON_MAX_CHARS))
     job_state_before: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))
     job_state_after: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))

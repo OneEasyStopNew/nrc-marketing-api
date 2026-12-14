@@ -18,6 +18,9 @@ Page Reels (NRC-14).
 - `POST /publications` with `content_type: "multi_image"` takes `asset_ids` (the media in the
   order they are shown) instead of `asset_id`. 422 for one item, a repeated item, or
   `asset_ids` on any other type. `story` takes one `asset_id`.
+- A Story needs a `story_image` approval, and a `story_image` approval publishes only as a Story:
+  otherwise 409 `PUBLICATION_NOT_ALLOWED` with `details.reason` `CONTENT_TYPE_NOT_APPROVED`
+  (BLOCKED with that code at dispatch). See [publications.md](publications.md).
 - Every publication now returns `asset_ids` (one for single media, none for text); `asset_id`
   is the first item. Every attempt returns `provider_child_ids`: Instagram carousel item
   containers or Facebook unpublished photos, in item order.
@@ -169,3 +172,15 @@ generated image or an upload's Instagram copy from `POST /creatives/{id}/media` 
 attached to the version). An upload as uploaded is refused `MEDIA_NOT_INSTAGRAM_READY` with its
 `position`. Videos are sent as uploaded. An Instagram `story_image` creative (9:16 JPEG) is
 published with `content_type: "story"`, like a Facebook `story_image` creative.
+
+## Facebook text posts (NRC-14)
+
+A creative with `post_format: "text"` (Facebook only; an Instagram one is a 422) has no image:
+image generation is refused (`GENERATION_NOT_ELIGIBLE`, `FORMAT_NOT_ALLOWED`) and so is
+attaching media (`MEDIA_ATTACH_NOT_SUPPORTED`). It is approved on its brief and caption runs
+(`CAPTION_MISSING` without a caption) and published with `content_type: "text"` and no
+`asset_id`: `POST /{page}/feed` with the caption as `message`. Any other content type for it, or
+`text` for an image creative, is `CONTENT_TYPE_MISMATCH`. Link fields follow `feed_image`
+(headline, call to action and destination URL together or none), and like an image post the
+link is not sent yet, so a version with one is refused at publishing
+(`APPROVAL_PLACEMENT_MISMATCH`).

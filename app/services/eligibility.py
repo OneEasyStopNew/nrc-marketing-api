@@ -36,6 +36,8 @@ REASON_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
         EligibilityReason.ELIGIBLE: "The brief passed validation (active policy).",
         EligibilityReason.STALE_VERSION: "A newer version of this creative exists. Reload it.",
         EligibilityReason.STUDY_CLOSED: "The study is closed to recruitment.",
+        EligibilityReason.STUDY_NOT_READY: "The study has no approved claims or required "
+        "disclosures yet, so it is an internal draft.",
         EligibilityReason.NO_ACTIVE_POLICY: "This tenant has no active policy to validate against.",
         EligibilityReason.NOT_VALIDATED: "Validate the brief for this version before generating.",
         EligibilityReason.VALIDATION_FAILED: "The brief failed validation. Fix and revalidate.",
@@ -119,12 +121,18 @@ async def check_generation_eligibility(
 
 
 async def assert_generation_allowed(
-    session: AsyncSession, tenant_id: UUID, creative_id: UUID, creative_version: int
+    session: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    creative_version: int,
+    *,
+    needs_image_text: bool = True,
 ) -> None:
     """The validation-PASS gate for generating this exact creative version.
 
     The caller (app.services.generation_checks) has already checked that the creative is visible,
-    current and in a recruiting study.
+    current and in a recruiting study. needs_image_text is False for a video clip, which shows no
+    image text, so a draft's text result never blocks it.
 
     Raises:
         ValidationNotPassedError: details.validation_run_id is the latest run of the input that
@@ -132,7 +140,9 @@ async def assert_generation_allowed(
             "image_text") for the version (None when there is none) and details.status the
             EligibilityReason: NOT_VALIDATED, VALIDATION_FAILED, NEEDS_REVIEW or NO_ACTIVE_POLICY.
     """
-    status = await _validation_status(session, tenant_id, creative_id, creative_version)
+    status = await _validation_status(
+        session, tenant_id, creative_id, creative_version, needs_image_text=needs_image_text
+    )
     if status.reason is EligibilityReason.ELIGIBLE:
         return
     run_id = None if status.latest_run_id is None else str(status.latest_run_id)
@@ -157,17 +167,24 @@ async def _blocking_reason(
     # Closed explicitly, or the approved end date has passed.
     if latest is None or latest.recruitment_phase(datetime.now(UTC)) in RECRUITMENT_OVER:
         return EligibilityReason.STUDY_CLOSED
+    if latest.missing_wording():
+        return EligibilityReason.STUDY_NOT_READY
     return None
 
 
 async def _validation_status(
-    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    version: int,
+    *,
+    needs_image_text: bool = True,
 ) -> _ValidationStatus:
     policy = await policies.get_active_policy_summary(db, tenant_id)
     brief = await _kind_status(
         db, tenant_id, creative_id, version, policy, ValidationInputKind.BRIEF
     )
-    if brief.reason is not EligibilityReason.ELIGIBLE:
+    if brief.reason is not EligibilityReason.ELIGIBLE or not needs_image_text:
         return brief
     # Image text is rendered into the picture, so a version that has any needs its own PASS too.
     has_image_text = await db.scalar(

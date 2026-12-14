@@ -1,6 +1,7 @@
 # Validation endpoints.
 # Briefs and captions are validated for real (app.services.validations). Image validation
-# answers from the demo stubs when DEMO_STUBS=true, else 501.
+# answers from the demo stubs when DEMO_STUBS=true, else 501 (or a real job once its mode is on).
+# Video has no stub: with or without DEMO_STUBS it follows VIDEO_VALIDATION_MODE (501 when off).
 
 from typing import Any
 from uuid import UUID
@@ -44,7 +45,24 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     429: {
         "model": ErrorBody,
         "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the "
-        "tenant; retry later.",
+        "tenant; retry later. VALIDATION_DAILY_BUDGET_REACHED: the tenant's validation spend in "
+        "the last 24 hours, plus the worst case of its queued jobs, would pass the daily budget; "
+        "retry once older spend leaves the window.",
+    },
+}
+# POST /validations also answers for images and videos.
+_VALIDATION_CREATE: dict[int | str, dict[str, Any]] = {
+    **_VALIDATIONS,
+    422: {
+        "model": ErrorBody,
+        "description": "Invalid fields (see details.fields), or UNSUPPORTED_MEDIA: the video "
+        "no longer meets the current limits (details.reason is the upload reason code, e.g. "
+        "VIDEO_TOO_LONG or VIDEO_UNSUPPORTED_CODEC).",
+    },
+    501: {
+        "model": ErrorBody,
+        "description": "Not implemented yet: DEMO_STUBS is off, or image or video validation is "
+        "switched off for the environment.",
     },
 }
 
@@ -53,7 +71,7 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     "/validations",
     tags=["validations"],
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Validate a brief, caption, image text or image",
+    summary="Validate a brief, caption, image text, image or video",
     description="Briefs, captions and image text (input_kind image_text, the words inside the "
     "image) are queued as a job (state QUEUED) and checked against the "
     "active policy and the study facts by the worker: poll GET /validations/{validation_run_id} "
@@ -69,8 +87,18 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     "an image of the creative's study, or one generated for the creative, and its exact stored "
     "version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. "
     "Image runs have their own limit of queued or running validations and a daily limit per "
-    "tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. "
-    "A retry with the same "
+    "tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Live runs also stop at the "
+    "tenant's daily validation budget (429 VALIDATION_DAILY_BUDGET_REACHED). The worker also "
+    "reserves every paid call's worst case before making it: a call that would take the check "
+    "past the per-check cap (its calls added together) isn't made and the run needs review with "
+    "reason VALIDATION_COST_LIMIT; one that would pass the daily budget, with reason "
+    "VALIDATION_DAILY_BUDGET_REACHED. Poll until SUCCEEDED. "
+    "Videos (input_kind video with an asset_id) are admitted the same way when "
+    "VIDEO_VALIDATION_MODE is on, and 501 otherwise: the asset must be a video of the creative's "
+    "study, its exact stored version and hash are pinned, and it must still meet the current "
+    "upload limits (422 UNSUPPORTED_MEDIA otherwise). Videos have their own limit of queued or "
+    "running validations and their own daily limit (429 VALIDATION_LIMIT_REACHED), counted apart "
+    "from images. A retry with the same "
     "Idempotency-Key and body returns the original run. Each brief or caption run also stores "
     "the policy context it was checked against (see GET /validations/{validation_run_id}/context). "
     "What that context can't settle is part of the stored run: a mandatory rule with a missing "
@@ -78,7 +106,7 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     "conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context "
     "can't be gathered at all (each of its database queries has a time limit), every mandatory "
     "rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
-    responses=_VALIDATIONS,
+    responses=_VALIDATION_CREATE,
 )
 async def create_validation(
     body: ValidationCreate,
@@ -115,7 +143,8 @@ async def create_validation(
     "options (items, best first), using all the fields together; suggestions are never applied "
     "and are not validated: edit the creative and validate the new version. Every job the set "
     "queues needs a slot under the "
-    "tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the "
+    "tenant's validation limit and fit in its daily validation budget; if they don't all fit, "
+    "nothing is queued (429). A retry with the "
     "same Idempotency-Key and body returns the original set. A field whose equal run is already "
     "queued or running for this version (an earlier click, or POST /validations) points at "
     "that run instead of queueing another, so two sets can share a field's validation_run_id.",

@@ -1,4 +1,4 @@
-"""Tenant allocations (NRC-43): a tenant's monthly cap on image provider spend.
+"""Tenant allocations (NRC-43): a tenant's monthly cap on provider spend (images and clips).
 
 Separate from the provider balance: organisations that share one provider account (staging) can
 each be held to a part of it, and production can keep NRC's own spend under a budget. Set by the
@@ -30,6 +30,7 @@ from app.models.jobs import SpendState
 from app.schemas.usage import BalanceAllocation, TenantAllocationRead, TenantAllocationSet
 from app.services.analytics.common import usd_from_micros
 from app.services.providers.pinned_models import PINNED_MODELS
+from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
 from app.services.spend import usd_micros
 
 # A generation in these states with no spend state has been admitted but not reserved yet.
@@ -101,7 +102,10 @@ async def use(db: AsyncSession, tenant_id: UUID, provider: str, now: datetime) -
 
 
 def worst_case_usd_micros(settings: Settings, model: str) -> int:
-    # The most one image of this model can be priced at when the worker estimates it.
+    # The most one image or clip of this model can be priced at when the worker estimates it.
+    if model in PINNED_VIDEO_MODELS:
+        # The worker refuses a clip priced above this (COST_ABOVE_LIMIT), so nothing costs more.
+        return usd_micros(settings.video_max_cost_usd_per_clip)
     pinned = PINNED_MODELS.get(model)
     cap = usd_micros(settings.generation_max_cost_usd_per_image)
     if pinned is None:
@@ -167,7 +171,7 @@ async def check_admission(
     remaining -= await _admitted(db, tenant_id, provider, current.period_start, settings)
     if worst_case_usd_micros(settings, model) > remaining:
         raise GenerationLimitError(
-            "This month's image generation allocation is used up.",
+            "This month's generation allocation is used up.",
             details={"reason": GenerationLimitReason.ALLOCATION_EXHAUSTED},
         )
 

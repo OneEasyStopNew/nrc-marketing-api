@@ -3,7 +3,7 @@
 import hashlib
 import unicodedata
 from datetime import datetime
-from typing import Final, Self
+from typing import Annotated, Final, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, Field, model_validator
@@ -21,12 +21,24 @@ from app.models.enums import (
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
 
+ONE_PERSON_MODE_DESCRIPTION: Final = (
+    "The tenant lets one login holding every capability approve and activate its own work "
+    "(NRC-65). Off unless an operator turned it on."
+)
+ACTS_ALONE_DESCRIPTION: Final = (
+    "One-person mode is on and this login holds every capability: it may approve its own post, "
+    "activate or resume its own ads, approve its own budget change and approve and activate "
+    "its own rule bundle. False means a second person is needed as before."
+)
+
 
 class TenantMembershipRead(ApiModel):
     tenant_id: UUID
     tenant_name: str
     roles: list[Role]
     capabilities: list[Capability]
+    one_person_mode: bool = Field(description=ONE_PERSON_MODE_DESCRIPTION)
+    acts_alone: bool = Field(description=ACTS_ALONE_DESCRIPTION)
 
 
 class MeRead(ApiModel):
@@ -38,6 +50,10 @@ class MeRead(ApiModel):
 # A wording's id within its study, the same across snapshots.
 WORDING_KEY_PATTERN: Final = r"^[a-z0-9][a-z0-9-]{0,49}$"
 TEXT_SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
+# Bounds on the IRB name lists a snapshot carries (NRC-67), so one snapshot can't make every
+# validation scan an unbounded list.
+MAX_IRB_TERMS: Final = 50
+MAX_IRB_TERM_CHARS: Final = 200
 
 
 def wording_sha256(text: str) -> str:
@@ -104,6 +120,25 @@ class StudyFacts(ApiModel):
     required_disclosure_records: list[ApprovedWording]
     compensation_statement: str | None = None
     contact_url: str | None = None
+    protocol_number: str | None = Field(
+        default=None, description="The sponsor's protocol number, as the source gives it."
+    )
+    # IRB flag (NRC-67). A post that names the sponsor or one of irb_terms (the study's own
+    # investigational product or laboratory) gets a "Needs IRB" flag; irb_review_every_post
+    # flags every post of the study. The flag never blocks. Absent in older snapshots.
+    sponsor: str | None = Field(
+        default=None,
+        max_length=MAX_IRB_TERM_CHARS,
+        description="The study's sponsor, as the source gives it.",
+    )
+    irb_terms: list[Annotated[str, Field(max_length=MAX_IRB_TERM_CHARS)]] = Field(
+        default_factory=list,
+        max_length=MAX_IRB_TERMS,
+        description="Names of the study's own product or laboratory that need IRB review.",
+    )
+    irb_review_every_post: bool = Field(
+        default=False, description="The sponsor wants IRB review of every post of this study."
+    )
 
     @model_validator(mode="after")
     def _records_match_texts(self) -> Self:
@@ -161,9 +196,13 @@ class StudySnapshotRead(ApiModel):
 class PostFormatOption(ApiModel):
     channel: Channel
     post_format: PostFormat
-    aspect_ratio: str
-    width_px: int
-    height_px: int
+    has_image: bool = Field(
+        description="False for a text post: the caption is the whole post, with no image to "
+        "generate or attach, so the image fields below are null."
+    )
+    aspect_ratio: str | None
+    width_px: int | None
+    height_px: int | None
     link_fields: list[BriefField] = Field(
         description="A post with a link fills all of these, or none. Not enforced on save; "
         "missing ones show in the creative's brief_issues."
@@ -172,9 +211,9 @@ class PostFormatOption(ApiModel):
         description="Brief fields this channel has no place for; saving one is refused "
         "(422, type not_on_channel). Instagram posts carry no link."
     )
-    mime_type: str = Field(
+    mime_type: str | None = Field(
         description="The type generated images are stored as: image/png, or image/jpeg on "
-        "Instagram (it takes JPEG only)."
+        "Instagram (it takes JPEG only). Null for a text post."
     )
 
 
@@ -183,6 +222,8 @@ class ContextRead(ApiModel):
     tenant_name: str
     roles: list[Role]
     capabilities: list[Capability]
+    one_person_mode: bool = Field(description=ONE_PERSON_MODE_DESCRIPTION)
+    acts_alone: bool = Field(description=ACTS_ALONE_DESCRIPTION)
     studies: list[StudySnapshotRead]
     languages: list[Language]
     post_formats: list[PostFormatOption]

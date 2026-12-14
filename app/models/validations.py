@@ -4,6 +4,8 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
     Index,
@@ -21,8 +23,12 @@ from app.models.enums import (
     Outcome,
     SuggestionState,
     ValidationInputKind,
+    ValidationSpendPurpose,
+    ValidationSpendState,
+    VideoStage,
     enum_column,
 )
+from app.models.jobs import CLIENT_RUN_KINDS, one_creative_check
 
 
 class ValidationRun(Base):
@@ -49,6 +55,23 @@ class ValidationRun(Base):
             name="fk_validation_runs_asset_id_assets",
         ),
         Index("ix_validation_runs_tenant_id_asset_id", "tenant_id", "asset_id"),
+        # An image or caption run of a validation-only creative (NRC-40) has a client creative
+        # version instead; exactly one of the two is set.
+        ForeignKeyConstraint(
+            ["tenant_id", "client_creative_id"],
+            ["client_creatives.tenant_id", "client_creatives.id"],
+        ),
+        ForeignKeyConstraint(
+            ["client_creative_id", "client_creative_version"],
+            ["client_creative_versions.creative_id", "client_creative_versions.version"],
+        ),
+        CheckConstraint(one_creative_check(CLIENT_RUN_KINDS), name="one_creative"),
+        Index(
+            "ix_validation_runs_tenant_id_client_creative",
+            "tenant_id",
+            "client_creative_id",
+            "client_creative_version",
+        ),
         # Latest run of one version and kind: the generation gate and the UI read it.
         Index(
             "ix_validation_runs_latest",
@@ -71,8 +94,11 @@ class ValidationRun(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
-    creative_id: Mapped[UUID]
-    creative_version: Mapped[int]
+    # NULL only for a validation-only creative's image or caption run (client_creative_* set).
+    creative_id: Mapped[UUID | None]
+    creative_version: Mapped[int | None]
+    client_creative_id: Mapped[UUID | None]
+    client_creative_version: Mapped[int | None]
     input_kind: Mapped[ValidationInputKind] = mapped_column(enum_column(ValidationInputKind))
     state: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))
     outcome: Mapped[Outcome | None] = mapped_column(enum_column(Outcome))
@@ -161,3 +187,86 @@ class TextSuggestion(Base):
     attempts: Mapped[int | None]
     reuse_key: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VideoStageResult(Base):
+    """The checkpoint of one media stage of a video validation (NRC-9). Insert-only.
+
+    Reusable across jobs: the key is the video's bytes (sha256), the stage and the version of the
+    tool that produced it, so a retry or a second job on the same file skips a finished stage
+    and a new tool version never reuses an old result. Only the worker reads and writes it.
+    output_key is the S3 key of a bulky output (the extracted audio, a keyframe set), never a URL.
+    summary holds small facts only (frame times, durations; at most a few KB): the caller
+    validates its shape and size before the insert, the database does not.
+    """
+
+    __tablename__ = "video_stage_results"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "asset_id"],
+            ["assets.tenant_id", "assets.id"],
+            name="fk_video_stage_results_tenant_id_assets",
+        ),
+        Index("ix_video_stage_results_tenant_id_asset_id", "tenant_id", "asset_id"),
+        # Two jobs on the same bytes share one checkpoint.
+        UniqueConstraint(
+            "tenant_id",
+            "asset_checksum_sha256",
+            "stage",
+            "tool_version",
+            name="uq_video_stage_results_checkpoint",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID]
+    asset_id: Mapped[UUID]
+    asset_checksum_sha256: Mapped[str] = mapped_column(String(64))
+    stage: Mapped[VideoStage] = mapped_column(enum_column(VideoStage))
+    # The tool and its version (an ffprobe or ffmpeg build, a model id) that produced the result.
+    tool_version: Mapped[str] = mapped_column(String(64))
+    output_key: Mapped[str | None] = mapped_column(String(1024))
+    summary: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ValidationSpend(Base):
+    """One paid call of a validation job (NRC-26 spend caps): a model call or an OCR page.
+
+    The worker inserts the row before the call, reserved at its worst case, under a per-tenant
+    lock and only if it fits the daily budget and the job's per-check cap
+    (app.services.validation_spend); after the call it settles the row at the billed cost, or
+    releases it to zero when nothing was billed. The API reads the last 24 hours for the daily
+    budget. Nobody deletes a row. No row for simulated calls.
+    """
+
+    __tablename__ = "validation_spend"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "job_id"], ["jobs.tenant_id", "jobs.id"]),
+        CheckConstraint("cost_usd_micros >= 0", name="cost_not_negative"),
+        CheckConstraint("estimate_usd_micros >= 0", name="estimate_not_negative"),
+        CheckConstraint(
+            "state <> 'released' OR cost_usd_micros = 0", name="released_costs_nothing"
+        ),
+        Index("ix_validation_spend_tenant_id_created_at", "tenant_id", "created_at"),
+        Index("ix_validation_spend_tenant_id_job_id", "tenant_id", "job_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID]
+    job_id: Mapped[UUID]
+    purpose: Mapped[ValidationSpendPurpose] = mapped_column(enum_column(ValidationSpendPurpose))
+    # The Bedrock model id, or "textract" for an OCR page.
+    model_id: Mapped[str] = mapped_column(String(100))
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    pages: Mapped[int | None]
+    # The worst case reserved before the call, and what the row counts against the budget: the
+    # worst case while reserved; once settled, the cost from the reported usage (or the worst
+    # case when the provider reported none, usage_reported false); zero once released.
+    estimate_usd_micros: Mapped[int] = mapped_column(BigInteger)
+    cost_usd_micros: Mapped[int] = mapped_column(BigInteger)
+    usage_reported: Mapped[bool]
+    state: Mapped[ValidationSpendState] = mapped_column(enum_column(ValidationSpendState))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

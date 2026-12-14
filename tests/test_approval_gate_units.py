@@ -14,6 +14,7 @@ from app.models import Approval
 from app.models.enums import (
     ApprovalDecision,
     Channel,
+    ExecutionState,
     IdentifiablePerson,
     Language,
     Outcome,
@@ -23,14 +24,18 @@ from app.models.enums import (
     ValidationInputKind,
 )
 from app.schemas.approvals import (
+    CLIENT_MANIFEST_SCHEMA,
     ApprovalManifest,
     BlockerCode,
+    ManifestAsset,
     ManifestContent,
     ManifestCreative,
     ManifestMediaAuthorization,
     ManifestPlacement,
     ManifestPolicy,
     ManifestStudy,
+    ManifestValidationReport,
+    ManifestValidationRun,
 )
 from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
 from app.services.approval_gate import (
@@ -41,6 +46,7 @@ from app.services.approval_gate import (
     evaluate,
     manifest_sha256,
     media_blockers,
+    required_kinds,
     stale_findings,
 )
 from app.services.approval_placement import (
@@ -98,6 +104,27 @@ def test_media_needs_a_current_authorization_for_the_channel(
     assert [blocker.code.value for blocker in blockers] == codes
 
 
+_ASSET = ManifestAsset(
+    asset_id=UUID(int=7),
+    checksum_sha256="a" * 64,
+    s3_version_id=None,
+    mime_type="image/jpeg",
+    size_bytes=1000,
+    width_px=1080,
+    height_px=1350,
+)
+
+
+def _image_run() -> ManifestValidationRun:
+    return ManifestValidationRun(
+        input_kind=ValidationInputKind.IMAGE,
+        validation_run_id=uuid4(),
+        outcome=Outcome.PASS,
+        input_hash=_ASSET.checksum_sha256,
+        policy_bundle_version=1,
+    )
+
+
 def _state(media: list[ManifestMediaAuthorization]) -> VersionState:
     snapshot_id = uuid4()
     manifest = ApprovalManifest(
@@ -116,10 +143,10 @@ def _state(media: list[ManifestMediaAuthorization]) -> VersionState:
             site=None,
             destination_url=None,
         ),
-        asset=None,
+        asset=_ASSET,
         study=ManifestStudy(study_id=uuid4(), snapshot_id=snapshot_id, snapshot_version=1),
         policy=None,
-        validation_runs=[],
+        validation_runs=[_image_run()],
         media_authorizations=media,
     )
     return VersionState(
@@ -137,6 +164,7 @@ def _in_window(
 ) -> VersionState:
     state = _state([])
     snapshot_id = state.manifest.study.snapshot_id
+    assert snapshot_id is not None
     return replace(
         state, latest_snapshot=LatestSnapshot(snapshot_id, 1, status, starts_at, ends_at)
     )
@@ -263,7 +291,8 @@ def test_a_text_clearance_carries_no_media() -> None:
         update={
             "placement": _state([]).manifest.placement.model_copy(
                 update={"channel_account_id": ACCOUNT}
-            )
+            ),
+            "asset": None,
         }
     )
     approval = Approval(
@@ -311,7 +340,7 @@ def _brief_state(
         id=uuid4(),
         input_kind=ValidationInputKind.BRIEF,
         outcome=outcome,
-        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt),
+        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt or ""),
         policy_bundle_id=POLICY.policy_bundle_id,
         policy_bundle_version=POLICY.version,
         rule_results=tuple(results),
@@ -446,3 +475,126 @@ def test_the_content_hash_refuses_a_kind_the_gate_does_not_check() -> None:
     # Image text is advice, not an approval input: it must not quietly hash the brief (api#56).
     with pytest.raises(AppError, match="image_text"):
         _content_hash(ValidationInputKind.IMAGE_TEXT, prompt="p", caption="c", checksum=None)
+
+
+@pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
+def test_every_image_format_needs_a_validated_image(post_format: PostFormat) -> None:
+    # A Story image skipped the image check before NRC-32.
+    kinds = required_kinds(caption="c", post_format=post_format)
+
+    assert ValidationInputKind.IMAGE in kinds
+
+
+@pytest.mark.parametrize(
+    ("post_format", "asset", "runs", "stale"),
+    [
+        pytest.param(PostFormat.STORY_IMAGE, _ASSET, [], True, id="story-approved-before-nrc-32"),
+        pytest.param(PostFormat.STORY_IMAGE, None, [], True, id="story-without-image"),
+        pytest.param(PostFormat.FEED_IMAGE, _ASSET, [], True, id="feed-without-image-run"),
+        pytest.param(PostFormat.STORY_IMAGE, _ASSET, [_image_run()], False, id="story-checked"),
+    ],
+)
+def test_an_approval_without_an_image_check_is_stale_for_an_image_format(
+    post_format: PostFormat,
+    asset: ManifestAsset | None,
+    runs: list[ManifestValidationRun],
+    stale: bool,
+) -> None:
+    # An approval given before Story images were checked (NRC-32) holds no image run: dispatch,
+    # reconcile and the history read must all see it as stale.
+    state = _state([])
+    placement = state.manifest.placement.model_copy(update={"post_format": post_format})
+    manifest = state.manifest.model_copy(
+        update={"placement": placement, "asset": asset, "validation_runs": runs}
+    )
+    state = replace(state, manifest=manifest)
+
+    findings = stale_findings(manifest, NOW + DAY, state, NOW)
+
+    assert [finding.reason for finding in findings] == (
+        [StaleReason.IMAGE_NOT_VALIDATED] if stale else []
+    )
+    if stale:
+        assert findings[0].details == {"post_format": post_format.value}
+
+
+_POLICY = ManifestPolicy(policy_bundle_id=UUID(int=3), version=2)
+
+
+def _client_report(**changes: object) -> ManifestValidationReport:
+    report = ManifestValidationReport(
+        report_id=uuid4(),
+        content_sha256="c" * 64,
+        state=ExecutionState.SUCCEEDED,
+        outcome=Outcome.PASS,
+        ready_for_approval=True,
+        policy_bundle_id=_POLICY.policy_bundle_id,
+        policy_bundle_version=_POLICY.version,
+        study_snapshot_version=1,
+        validation_run_ids=[uuid4(), uuid4()],
+    )
+    return report.model_copy(update=changes)
+
+
+@pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
+@pytest.mark.parametrize(
+    ("asset", "report", "stale"),
+    [
+        pytest.param(_ASSET, _client_report(), False, id="image-checked-in-report"),
+        pytest.param(_ASSET, None, True, id="no-report"),
+        pytest.param(
+            _ASSET,
+            _client_report(state=ExecutionState.RUNNING, outcome=None, ready_for_approval=False),
+            True,
+            id="image-check-still-running",
+        ),
+        pytest.param(
+            _ASSET,
+            _client_report(outcome=Outcome.NEEDS_REVIEW, ready_for_approval=False),
+            True,
+            id="report-not-cleared",
+        ),
+        pytest.param(_ASSET, _client_report(policy_bundle_version=1), True, id="older-policy"),
+        pytest.param(None, _client_report(), True, id="no-image"),
+    ],
+)
+def test_a_client_post_counts_its_image_checked_only_through_a_clearing_report(
+    post_format: PostFormat,
+    asset: ManifestAsset | None,
+    report: ManifestValidationReport | None,
+    stale: bool,
+) -> None:
+    # A client post (NRC-40) has no stored image run of its own: its image is checked in the
+    # validation report the approval names, so only a report that clears the gate counts.
+    state = _state([])
+    placement = state.manifest.placement.model_copy(update={"post_format": post_format})
+    manifest = state.manifest.model_copy(
+        update={
+            "manifest_schema": CLIENT_MANIFEST_SCHEMA,
+            "placement": placement,
+            "asset": asset,
+            "policy": _POLICY,
+            "validation_runs": [],
+            "validation_report": report,
+        }
+    )
+    state = replace(state, manifest=manifest)
+
+    findings = stale_findings(manifest, NOW + DAY, state, NOW)
+
+    assert [finding.reason for finding in findings] == (
+        [StaleReason.IMAGE_NOT_VALIDATED] if stale else []
+    )
+
+
+def test_a_generated_post_is_not_cleared_by_a_report() -> None:
+    # Only a client manifest reads the report; a generated image still needs its own image run.
+    state = _state([])
+    manifest = state.manifest.model_copy(
+        update={"policy": _POLICY, "validation_runs": [], "validation_report": _client_report()}
+    )
+    state = replace(state, manifest=manifest)
+
+    findings = stale_findings(manifest, NOW + DAY, state, NOW)
+
+    assert [finding.reason for finding in findings] == [StaleReason.IMAGE_NOT_VALIDATED]

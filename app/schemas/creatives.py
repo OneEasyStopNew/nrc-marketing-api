@@ -14,7 +14,7 @@ from app.models.enums import (
     ImageAdjustment,
     Language,
     PostFormat,
-    format_spec,
+    brief_spec,
 )
 from app.schemas.common import (
     ApiModel,
@@ -53,7 +53,7 @@ class CreativeCreate(RequestModel):
 
     @model_validator(mode="after")
     def _format_matches_channel(self) -> Self:
-        if format_spec(self.channel, self.post_format) is None:
+        if brief_spec(self.channel, self.post_format) is None:
             raise ValueError(
                 f"post_format {self.post_format.value!r} is not offered on {self.channel.value!r}"
             )
@@ -107,7 +107,13 @@ class _BriefFields(ApiModel):
 class CreativeRead(_BriefFields):
     id: UUID
     study_id: UUID
-    version: int = Field(description='Send as If-Match: "<version>" when editing.')
+    version: int = Field(
+        description="The version shown: the current one, or the creative_version asked for."
+    )
+    current_version: int = Field(
+        description='The newest version. Send as If-Match: "<current_version>" when editing; '
+        "it equals version unless an older version was asked for."
+    )
     original_prompt: str = Field(description="The first prompt, kept unchanged across versions.")
     current_prompt: str
     caption: str | None
@@ -119,7 +125,7 @@ class CreativeRead(_BriefFields):
     study_snapshot_version: int
     asset_id: UUID | None = Field(
         default=None,
-        description="Newest image of the current version: generated, or an upload attached with "
+        description="Newest image of the version shown: generated, or an upload attached with "
         "POST /creatives/{id}/media (the Instagram-ready copy). Null until one is stored and "
         "again after an edit creates a new version.",
     )
@@ -129,12 +135,12 @@ class CreativeRead(_BriefFields):
     validation_runs: list[ValidationRunSummary] = Field(
         default_factory=list,
         description="The newest stored run of each check (brief, text, image, image_text) of the "
-        "current version, in that order; a check that has not run, or is still queued, is left "
+        "version shown, in that order; a check that has not run, or is still queued, is left "
         "out. Same is_current as GET /validations/{validation_run_id}.",
     )
     brief_issues: list[BriefIssue] = Field(
         default_factory=list,
-        description="What the current version still needs before it can be approved. Saving "
+        description="What the version shown still needs before it can be approved. Saving "
         "works regardless; empty when the brief is complete.",
     )
 

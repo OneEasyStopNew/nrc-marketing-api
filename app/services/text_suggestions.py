@@ -71,6 +71,10 @@ from app.services.providers.text_judge import (
     SuggestField,
     TextJudge,
 )
+from app.services.providers.validation_cost import (
+    ValidationBudgetReachedError,
+    ValidationCostLimitError,
+)
 from app.services.text_sets import FieldRuns, StoredSuggestions
 from app.services.validations import Judged
 
@@ -342,9 +346,10 @@ async def _inputs(db: AsyncSession, job: Job) -> tuple[validations.Target, Polic
     version = validations.pinned_policy_version(job)
     if version is None:
         raise ValidationJobError("The job has no readable policy version.")
+    creative_id, creative_version = validations.creative_of(job)
     try:
         target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
+            db, (Creative.tenant_id == job.tenant_id,), creative_id, creative_version
         )
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
@@ -578,6 +583,10 @@ async def _retry_or_give_up(
 ) -> _Outcome | float | None:
     # As for the field runs (validation_jobs._review): a transient error waits and tries again
     # within the job's attempts; otherwise the suggestions are UNAVAILABLE.
+    if isinstance(error, ValidationCostLimitError):
+        return _unavailable(SuggestionFailure.VALIDATION_COST_LIMIT, judged)
+    if isinstance(error, ValidationBudgetReachedError):
+        return _unavailable(SuggestionFailure.VALIDATION_DAILY_BUDGET_REACHED, judged)
     attempts = job.attempt_count + 1
     if error.retryable and attempts < job.max_attempts:
         if not await transition(

@@ -1,12 +1,13 @@
 # Running a published Page post as a Meta ad (NRC-52): requests and responses.
 # Money is an integer in the ad account currency's basic unit (cents for USD), as Meta takes it.
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, model_validator
 
 from app.core.config import AdsMode
 from app.models.ad_runs import (
@@ -17,7 +18,7 @@ from app.models.ad_runs import (
     BudgetType,
     PauseReason,
 )
-from app.schemas.common import ApiModel, RequestModel
+from app.schemas.common import ApiModel, DestinationUrl, RequestModel
 
 MAX_BUDGET = 100_000_000
 SiteKey = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
@@ -27,13 +28,29 @@ IrbNumber = Annotated[
 ]
 
 
+def _blank_to_none(value: object) -> object:
+    # NRC-65: a cleared IRB field in the form arrives as "" or spaces; store it as no IRB number.
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+OptionalIrbNumber = Annotated[IrbNumber | None, BeforeValidator(_blank_to_none)]
+
+
 class AdAudienceInput(RequestModel):
     """Who sees the ad: a radius around a study site and an age range (NRC-53 checks these)."""
 
     site_key: SiteKey = Field(description="A site preset key, e.g. doral.")
     radius_miles: int = Field(ge=1, le=50, description="Radius around the site, in miles.")
     age_min: int = Field(ge=18, le=65)
-    age_max: int = Field(ge=18, le=65, description="65 means 65 and over.")
+    age_max: int = Field(
+        ge=18,
+        le=65,
+        description="Meta reads 65 as 65 and over, so an ad never sends it: 65 is refused for "
+        "every study (409 AD_NOT_ALLOWED, rule AGE_OUTSIDE_STUDY). The highest age is 64, or the "
+        "study's top age when that is lower.",
+    )
 
     @model_validator(mode="after")
     def _ages_in_order(self) -> Self:
@@ -53,8 +70,8 @@ class AdRunCreate(RequestModel):
     end_at: AwareDatetime
     campaign_code: CampaignCode | None = Field(
         default=None,
-        description="NRC-63: code added to clicks on the post's apply link (url_tags). Only for "
-        "a post that carries an allow-listed apply link.",
+        description="NRC-63: code added to clicks on the apply link (url_tags). Leave it out and "
+        "the module makes one for a run with an apply link. Refused for a run without one.",
     )
 
     @model_validator(mode="after")
@@ -73,18 +90,29 @@ class AdStopCreate(RequestModel):
 
 
 class StudyAdSettingsWrite(RequestModel):
-    irb_number: IrbNumber = Field(description="The study's IRB number as on its approval letter.")
+    irb_number: OptionalIrbNumber = Field(
+        default=None,
+        description="NRC-65: optional. The study's IRB number as on its approval letter; leave "
+        "it out (or send null or blank) when the study has none. Ads never wait for it.",
+    )
     monthly_spend_cap: int = Field(
         ge=100, le=MAX_BUDGET, description="Most the study may spend on ads per calendar month."
     )
     currency: str = Field(pattern=r"^[A-Z]{3}$", description="Must be the ad account's currency.")
+    apply_url: DestinationUrl | None = Field(
+        default=None,
+        description="NRC-63: the study's page on NRC's Apply to Study site (https, host in "
+        "ADS_APPLY_HOSTS). The study's ads send people there with their campaign code. Leave it "
+        "out and the study's ads run without a link (engagement).",
+    )
 
 
 class StudyAdSettingsRead(ApiModel):
     study_id: UUID
-    irb_number: str
+    irb_number: str | None = Field(description="Null when the study has no IRB number.")
     monthly_spend_cap: int
     currency: str
+    apply_url: str | None
     version: int
     updated_by: str
     updated_at: datetime
@@ -115,6 +143,12 @@ class PendingBudgetRead(ApiModel):
     requested_at: datetime
 
 
+class AdOperatorAction(StrEnum):
+    # A person has to act: Meta refused a stop, so pause the campaign in Meta Ads Manager,
+    # then press Pause again here to record it.
+    PAUSE_IN_ADS_MANAGER = "PAUSE_IN_ADS_MANAGER"
+
+
 class AdRunRead(ApiModel):
     ad_run_id: UUID
     publication_id: UUID
@@ -124,14 +158,25 @@ class AdRunRead(ApiModel):
     state: AdRunState
     state_code: str | None = Field(
         description="Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, "
-        "ACTIVATION_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED."
+        "ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. "
+        "UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be "
+        "spending and the worker keeps retrying until Meta confirms (then PAUSED). UNKNOWN with "
+        "PAUSE_REFUSED: Meta refused the stop for good; the ad may still be spending, "
+        "state_message has Meta's reason and operator_action says what to do."
     )
-    state_message: str | None
+    state_message: str | None = Field(description="Shown as is to the user.")
     pause_reason: PauseReason | None
     pending_operation: AdOperation | None = Field(
         description="A change sent to Meta whose outcome is not known yet."
     )
     pending_step: AdStep | None
+    may_be_spending: bool = Field(
+        description="True while the ad may be delivering: ACTIVE, or UNKNOWN after an "
+        "activation or a stop Meta has not confirmed or has refused."
+    )
+    operator_action: AdOperatorAction | None = Field(
+        description="Set when the worker will not fix it alone and a person has to act."
+    )
     version: int = Field(description='Send it as If-Match: "<version>".')
     objective: str
     optimization_goal: str
@@ -141,8 +186,13 @@ class AdRunRead(ApiModel):
     currency: str
     start_at: datetime
     end_at: datetime
-    apply_url: str | None = Field(description="The post's own apply link (NRC-63), if any.")
-    campaign_code: str | None
+    apply_url: str | None = Field(
+        description="NRC-63: where the ad sends people (the post's own apply link, else the "
+        "study's apply page). Null: the run promotes the post for engagement, without a link."
+    )
+    campaign_code: str | None = Field(
+        description="Added to every click on apply_url as ADS_CAMPAIGN_CODE_PARAM (nrc_cc)."
+    )
     pending_budget: PendingBudgetRead | None
     meta: MetaIdsRead
     simulated: bool = Field(description="True: sent to the labelled simulator, not to Meta.")
@@ -153,6 +203,30 @@ class AdRunRead(ApiModel):
     paused_by: str | None
     paused_at: datetime | None
     updated_at: datetime
+
+
+class AdRunResultsRead(ApiModel):
+    """NRC-63: what one ad brought in, from NRC-54's synced Meta figures for its ad id."""
+
+    ad_run_id: UUID
+    publication_id: UUID
+    apply_url: str | None
+    campaign_code: str | None
+    currency: str
+    spend: Decimal = Field(description="In the ad account currency, e.g. 12.34.")
+    impressions: int
+    clicks: int = Field(description="Clicks as Meta reports them for the ad (NRC-54 sync).")
+    days_synced: int = Field(description="Days with figures; 0 before the first sync.")
+    first_day: date | None
+    last_day: date | None
+    last_synced_at: datetime | None = Field(
+        description="When Meta's figures for this ad were last read. Null: not synced yet."
+    )
+    leads: None = Field(
+        default=None,
+        description="Leads per campaign code come from NRC's apply form (NRC-54); null until "
+        "the form passes the code through.",
+    )
 
 
 class AdRunPage(ApiModel):

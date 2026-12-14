@@ -280,6 +280,77 @@ def test_offsets_are_code_points() -> None:
     assert (span.start, span.end) == (2, 12)
 
 
+# api#109: validation and the paid-copy check match on the same canonical text. Built from code
+# points: written out, they are invisible in a diff and ruff flags them (RUF001).
+ZERO_WIDTH_SPACE = chr(0x200B)
+NBSP = chr(0x00A0)
+FULLWIDTH_DOLLAR = chr(0xFF04)
+FULLWIDTH_FIVE = chr(0xFF15)
+SMALL_DOLLAR = chr(0xFE69)
+ARABIC_INDIC_FIVE = chr(0x0665)
+ARABIC_INDIC_ZERO = chr(0x0660)
+
+
+@pytest.mark.parametrize(
+    "excerpt",
+    [
+        f"get pa{ZERO_WIDTH_SPACE}id",
+        f"{FULLWIDTH_DOLLAR}{FULLWIDTH_FIVE}00",
+        f"{SMALL_DOLLAR}500",
+        f"${ARABIC_INDIC_FIVE}{ARABIC_INDIC_ZERO}{ARABIC_INDIC_ZERO}",
+        f"$\n{FULLWIDTH_FIVE}00",
+        f"earn{NBSP}paid",
+    ],
+    ids=[
+        "zero-width in get paid",
+        "full-width sign and digit",
+        "small dollar sign",
+        "arabic-indic digits",
+        "line break and full-width digit",
+        "no-break space",
+    ],
+)
+def test_payment_wording_is_found_through_hidden_characters_and_reported_on_the_original(
+    excerpt: str,
+) -> None:
+    prefix = "\N{SLIGHTLY SMILING FACE} Join today and "
+    text = f"{prefix}{excerpt}. {DISCLOSURE}"
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    payment = [finding for finding in evaluation.findings if finding.rule_id == "REC-06"]
+    assert len(payment) == 1
+    span = payment[0].text_span
+    assert span is not None
+    # The offsets and the excerpt are the author's own text, so the editor highlights it.
+    assert (span.start, span.end) == (len(prefix), len(prefix) + len(excerpt))
+    assert text[span.start : span.end] == excerpt
+    assert payment[0].offending_excerpt == excerpt
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "Participants may be reimbursed for travel and parking.",
+        "Travel reimbursement is available.",
+        f"Participants may be reimbursed for{NBSP}parking{ZERO_WIDTH_SPACE}.",
+    ],
+)
+def test_neutral_reimbursement_wording_is_not_payment_emphasis(wording: str) -> None:
+    evaluation = rules.evaluate_text(TEXT, f"{wording} {DISCLOSURE}", _policy(), FACTS)
+
+    assert "REC-06" not in _excerpts(evaluation)
+
+
+def test_a_phrase_rule_is_found_through_a_hidden_character() -> None:
+    # The same canonical comparison serves every phrase rule, not only the payment one.
+    text = f"It is guaran{ZERO_WIDTH_SPACE}teed. {DISCLOSURE}"
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert _excerpts(evaluation).get("REC-04") == [f"guaran{ZERO_WIDTH_SPACE}teed"]
+
+
 def test_unknown_rule_is_unable_to_assess_and_needs_review() -> None:
     extra = {
         **DEMO_POLICY_RULES[0],
@@ -390,6 +461,34 @@ def test_graph_phrases_match_whole_words_only(text: str, hit: bool) -> None:
     evaluation = rules.evaluate_graph_rules(text, [rule], FACTS)
 
     assert bool(evaluation.findings) is hit
+
+
+@pytest.mark.parametrize(
+    ("text", "phrase", "hit"),
+    [
+        ("Garantia total", "garantía", True),  # typed without the accent
+        ("GARANTÍA total", "garantia", True),  # phrase without the accent, text with it
+        ("curación hoy", "curacion", True),
+        ("Con ñoño", "nono", False),  # ñ stays distinct
+        ("Un año", "ano", False),
+        ("garantias", "garantia", False),  # inside a longer word
+        ("Sin garantiaa", "garantía", False),
+        ("garantía hoy", "garantía", True),  # decomposed input
+    ],
+)
+def test_graph_phrases_fold_accents_but_keep_enye(text: str, phrase: str, hit: bool) -> None:
+    evaluation = rules.evaluate_graph_rules(text, [_graph_rule(phrases=(phrase,))], FACTS)
+
+    assert bool(evaluation.findings) is hit
+
+
+def test_accent_folded_hit_reports_the_original_text() -> None:
+    text = "🙂 Sin GARANTÍA alguna."
+    evaluation = rules.evaluate_graph_rules(text, [_graph_rule(phrases=("garantia",))], FACTS)
+
+    (finding,) = evaluation.findings
+    assert finding.text_span is not None
+    assert text[finding.text_span.start : finding.text_span.end] == "GARANTÍA"
 
 
 @pytest.mark.parametrize(
@@ -695,3 +794,109 @@ def test_a_rule_may_list_every_kind_but_not_more() -> None:
     assert PolicyRule.model_validate(rule).applies_to == every
     with pytest.raises(ValueError, match=f"at most {len(every)} items"):
         PolicyRule.model_validate({**rule, "applies_to": [*every, every[0]]})
+
+
+# Texts read together (evaluate_*_across, NRC-40 cross-media): only what no text shows alone.
+
+
+def _parts(caption: str, image: str) -> list[rules.TextPart]:
+    return [rules.TextPart("the caption", caption), rules.TextPart("the image", image)]
+
+
+def test_a_phrase_split_between_image_and_caption_fails_without_a_span() -> None:
+    rule = _graph_rule("REC-05", check_type=CheckType.DETERMINISTIC, phrases=("free treatment",))
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Treatment and parking for every visit.", "Ask about it\nFREE"), [rule], FACTS
+    )
+
+    assert evaluation.outcome is Outcome.FAIL
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "FREE Treatment"
+    assert finding.text_span is None
+    assert finding.explanation.endswith("Split across the image and the caption.")
+
+
+def test_a_phrase_inside_one_text_is_left_to_that_texts_own_check() -> None:
+    rule = _graph_rule("REC-04", check_type=CheckType.DETERMINISTIC, phrases=("guaranteed",))
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Results guaranteed.", "Join our research study"), [rule], FACTS
+    )
+
+    assert _result_of(evaluation, "REC-04") is RuleResultValue.PASS
+    assert evaluation.findings == []
+
+
+def test_different_age_ranges_in_caption_and_image_contradict_each_other() -> None:
+    facts = _graph_rule("REC-08", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    # Each range alone is inside the approved 18 to 75 (a review), together they contradict.
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Adults aged 18 to 65 may join.", "Ages 30-75"), [facts], FACTS
+    )
+
+    assert _result_of(evaluation, "REC-08") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert "the caption (18 to 65)" in finding.explanation
+    assert "the image (30 to 75)" in finding.explanation
+    assert finding.suggested_correction == "aged 18 to 75"
+    assert finding.needs_human_decision is False
+
+
+def test_the_same_age_range_in_both_texts_is_no_contradiction() -> None:
+    facts = _graph_rule("REC-08", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Adults aged 18 to 75 may join.", "Ages 18-75"), [facts], FACTS
+    )
+
+    assert evaluation.outcome is Outcome.PASS
+
+
+def test_presence_rules_are_not_judged_across_texts() -> None:
+    # The disclosure and a required wording: whether one text covers another is not decided here.
+    disclosure = _graph_rule("REC-07", check_type=CheckType.DETERMINISTIC, gate=Gate.COMPLETENESS)
+    wording = _graph_rule("R-2", check_type=CheckType.DETERMINISTIC, wording=DISCLOSURE)
+    phrases = _graph_rule("R-3", check_type=CheckType.DETERMINISTIC, phrases=("cure",))
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("This is a research study.", "Taking part is voluntary."),
+        [disclosure, wording, phrases],
+        FACTS,
+    )
+    legacy = rules.evaluate_text_across(
+        _parts("This is a research study.", "Join us"),
+        rules.applicable_rules(_policy(), TEXT),
+        FACTS,
+    )
+
+    assert [r.rule_id for r in evaluation.rule_results] == ["R-3"]
+    assert "REC-07" not in {r.rule_id for r in legacy.rule_results}
+
+
+def test_a_semantic_rule_without_a_split_hit_needs_a_review_of_meaning() -> None:
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("A clean caption.", "A clean image."), [_graph_rule(phrases=("cure",))], FACTS
+    )
+
+    assert _result_of(evaluation) is RuleResultValue.UNABLE_TO_ASSESS
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    (gap,) = evaluation.coverage_gaps
+    assert gap.reason == rules.NEEDS_MEANING_ACROSS
+
+
+def test_no_selected_rules_across_texts_needs_review() -> None:
+    evaluation = rules.evaluate_graph_rules_across(_parts("A caption.", "An image."), [], FACTS)
+
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    assert rules.NO_RULES_SELECTED_GAP in evaluation.coverage_gaps
+
+
+def test_the_legacy_checks_catch_a_split_promise_too() -> None:
+    evaluation = rules.evaluate_text_across(
+        _parts("treatment for adults.", "Get free"), rules.applicable_rules(_policy(), TEXT), FACTS
+    )
+
+    assert _result_of(evaluation, "REC-05") is RuleResultValue.FAIL
+    assert rules.PHRASE_AND_FACT_GAP in evaluation.coverage_gaps

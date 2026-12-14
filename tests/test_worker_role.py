@@ -193,6 +193,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 ) -> None:
     expected = {
         "creative_versions": {"SELECT"},
+        # The image check of a validation-only version reads its client version (NRC-40).
+        "client_creative_versions": {"SELECT"},
         "jobs": {"SELECT", "UPDATE"},
         "credit_reservations": {"SELECT", "UPDATE"},
         "outbox_events": {"SELECT", "INSERT", "UPDATE"},
@@ -205,6 +207,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # One-click text validation: the worker reads the set and stores its suggestions once.
         "text_validation_sets": {"SELECT"},
         "text_suggestions": {"SELECT", "INSERT"},
+        # NRC-26 cost caps: what each paid validation call cost, insert-only (SELECT for the
+        # ORM's RETURNING).
+        "validation_spend": {"SELECT", "INSERT"},
         # The media worker (NRC-3) moves uploads through inspection; the API creates them.
         "media_uploads": {"SELECT", "UPDATE"},
         # The policy worker (NRC-4) reads the graph, writes clauses, embeddings and builds, and
@@ -219,9 +224,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "policy_node_embeddings": {"SELECT", "INSERT"},
         "policy_index_builds": {"SELECT", "INSERT", "UPDATE"},
         "policy_audit_events": {"INSERT"},
-        # The operator script (NRC-6) appends the audit rows; nothing may change them. The API
-        # role only reads them (tests/test_job_operations.py).
-        "job_operator_actions": {"SELECT", "INSERT"},
+        # No job_operator_actions: operator actions go through the API (NRC-6), so a worker login
+        # can neither read nor record one (tests/test_job_operator_api.py).
         # The dispatch gate (NRC-31) re-checks access right before sending and records the
         # outcome; it writes history but cannot read it back.
         "channel_accounts": {"SELECT"},
@@ -243,6 +247,11 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.
         "approvals": {"SELECT"},
         "approval_invalidations": {"SELECT", "INSERT"},
+        # NRC-40: the guard re-reads a client post, its media and its report before each send;
+        # its lock on client_creatives is a column grant on updated_at, not listed here.
+        "client_creatives": {"SELECT"},
+        "client_creative_media": {"SELECT"},
+        "validation_reports": {"SELECT"},
         # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
         # changes those rows through this role.
         "storage_cleanup_audit": {"INSERT"},
@@ -250,6 +259,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # columns, a column grant not listed here), and saves where each folder's scan stopped.
         "storage_cleanup_intents": {"SELECT", "INSERT"},
         "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
+        # The video validation job (NRC-9) reuses a finished media stage for the same bytes; rows
+        # are never changed.
+        "video_stage_results": {"SELECT", "INSERT"},
         # The ad spend sync (NRC-54) reads the bound ad account (to decrypt its token), keeps its
         # own sync row, upserts campaigns and ads, and replaces the synced days' figures (deleted
         # and inserted again, never updated).
@@ -274,6 +286,12 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "usage_balance_records": {"SELECT", "INSERT"},
         "billing_alerts": {"SELECT", "INSERT"},
         "tenant_allocations": {"SELECT"},
+        # Post insights (NRC-45): the collector upserts each post's collection row and its
+        # metric snapshots; nothing deletes them.
+        "post_insight_collections": {"SELECT", "INSERT", "UPDATE"},
+        "post_insight_metrics": {"SELECT", "INSERT", "UPDATE"},
+        # The same sync (NRC-70) opens, refreshes and resolves Meta policy alerts.
+        "policy_alerts": {"SELECT", "INSERT", "UPDATE"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }

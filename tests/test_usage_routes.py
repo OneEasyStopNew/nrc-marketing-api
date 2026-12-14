@@ -16,6 +16,8 @@ from app.models import BillingAlert, Membership, MembershipStudy
 from app.models.enums import BillingAlertKind
 from app.models.jobs import SpendState
 from app.services import allocations
+from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
+from app.services.spend import usd_micros
 from tests.conftest import (
     AuthHeaders,
     Sessions,
@@ -309,6 +311,18 @@ async def test_generations_admitted_but_not_priced_yet_count_against_the_allocat
     assert response.status_code == second, response.text
     if second == 429:
         assert response.json()["details"] == {"reason": "ALLOCATION_EXHAUSTED"}
+
+
+@pytest.mark.parametrize("model", sorted(PINNED_VIDEO_MODELS))
+def test_a_clips_highest_price_for_the_allocation_is_the_per_clip_cap(model: str) -> None:
+    # A clip is never counted at the per-image cap: its model is not in the image table. The
+    # worker fails a clip priced above the cap (COST_ABOVE_LIMIT), so nothing costs more.
+    settings = get_settings()
+    assert settings.video_max_cost_usd_per_clip != settings.generation_max_cost_usd_per_image
+
+    worst = allocations.worst_case_usd_micros(settings, model)
+
+    assert worst == usd_micros(settings.video_max_cost_usd_per_clip)
 
 
 async def test_only_an_administrator_sets_the_allocation(

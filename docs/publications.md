@@ -5,13 +5,14 @@ time, and sees the confirmed outcome. Builds on NRC-13 (connected accounts, encr
 tokens), NRC-31 (social sets, the publish gate, the capability registry) and NRC-6 (the durable
 job/outbox worker). Instagram runs on the same records and worker:
 [instagram-publishing.md](instagram-publishing.md) (NRC-15). Frontend samples:
-`contracts/examples/publications.json` and `instagram_publications.json`.
+`contracts/examples/publications.json` and `instagram_publications.json`. One post to several
+accounts with one approval: [publication-batches.md](publication-batches.md) (NRC-68).
 
 ## API (role `publisher`, capability `publication:manage`)
 
 | Call | What it does |
 |---|---|
-| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`, `multi_image`, `story`), `asset_id` (single media) or `asset_ids` (`multi_image`, in order), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
+| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`, `multi_image`, `story`; left out, the approved post format's: `image` for `feed_image`, `story` for `story_image`), `asset_id` (single media) or `asset_ids` (`multi_image`, in order), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
 | `GET /publications`, `GET /publications/{id}` | Newest first, filters `state`, `creative_id`, `channel_account_id`. Readers see only their studies and accounts their groups can see (others are 404). Reading never calls Meta. |
 | `POST /publications/search` | The Publications page: filters, sort, page, tab counts and calendar days, in the UI's shape. Read only, no `Idempotency-Key`. See `docs/publications-search.md`. |
 | `POST /publications/{id}/reschedule` | `If-Match` version. QUEUED or SCHEDULED only. |
@@ -20,12 +21,19 @@ job/outbox worker). Instagram runs on the same records and worker:
 | `POST /publications/{id}/reconcile` | UNKNOWN: `lookup`, `confirmed_published` (+ post id, verified with Meta), `confirmed_not_published`. See the runbook. |
 | `GET /publishing-controls`, `POST .../pause`, `POST .../resume` | Tenant emergency pause. |
 
-At scheduling the API runs, in order: visibility of the account, the approval guard (NRC-12) for
+At scheduling the API runs, in order: visibility of the account, that `content_type` fits the
+version's post format (`CONTENT_TYPE_MISMATCH`, below), the approval guard (NRC-12) for
 this account, visibility of the creative, the time (refused: unknown zone, a time skipped or repeated by a DST change, under
 `PUBLICATION_MIN_LEAD_SECONDS` or over `PUBLICATION_MAX_SCHEDULE_DAYS`), the content checks
 (current version, study recruiting, brief PASS against the active policy, caption for text, media
 type and media authorization), and NRC-31's `evaluate`, whose `DispatchAuthorization` is stored.
 One live publication per version and account (`PUBLICATION_EXISTS`).
+
+Validation-only posts (NRC-40): send `creative_kind: client_creative` with the client creative
+id and an approval of it. The content checks then use the version's passing report instead of
+the brief and caption runs (`VALIDATION_NOT_CURRENT` otherwise). Lists, search and the worker
+show `creative_kind`. Instagram refuses client uploads (`MEDIA_NOT_INSTAGRAM_READY`) until they
+can be converted.
 
 ## States
 
@@ -101,7 +109,7 @@ person to retry instead of posting late.
 
 | Content | Calls |
 |---|---|
-| text | `POST /{page}/feed` (`message`) |
+| text | `POST /{page}/feed` (`message` = the version's caption; no photo call) |
 | image | `POST /{page}/photos` (`url` = 15-minute signed S3 URL, `caption`); JPEG/PNG, 10 MB |
 | short video | Page Reel: `POST /{page}/video_reels` start, `rupload.facebook.com` hosted `file_url`, finish `video_state=PUBLISHED`, then `GET /{video}?fields=status`; MP4, 3-90 s, 9:16; 30 API reels per Page per 24 h |
 | confirm | `GET /{post}?fields=id,permalink_url,is_published` |
@@ -149,6 +157,7 @@ version (NRC-2), and the link the post carries (none: posting a link is not buil
 | stale (it committed its invalidations first) | `APPROVAL_NOT_FRESH`, `details.stale_reasons` |
 | approved for another account, audience, site or link | `APPROVAL_PLACEMENT_MISMATCH`, `details.fields` |
 | approval or publication names no account | `APPROVAL_PLACEMENT_MISSING` |
+| `content_type` is not the approved post format's placement | `CONTENT_TYPE_NOT_APPROVED`, `details.post_format`, `details.approved_content_types` |
 | cleared, but for another version, manifest hash or media | `APPROVAL_MISMATCH` |
 
 At scheduling these are a 409 `PUBLICATION_NOT_ALLOWED` with `details.reason`; in the worker the
@@ -156,14 +165,37 @@ publication is BLOCKED with that `state_code` and nothing is sent. A clearance c
 approved media in order (`asset_ids`): a `feed_image` approval covers the image post, not a
 caption-only text post of the same version.
 
+`content_type` must fit the version's `post_format`: `text` goes with the `text` post format
+only (Facebook), and a `text` version goes out only as `text`. Anything else is
+`CONTENT_TYPE_MISMATCH` (`details.content_type`, `details.post_format`), checked before the
+guard at scheduling (when `content_type` is sent) and again in the worker. A `text` approval
+publishes as `text` only, and `content_type` left out is `text` for it.
+
+**Feed or Story (NRC-32).** The approved manifest's `placement.post_format` decides it, never
+the live version: a `story_image` approval publishes as `story` only, a `feed_image` approval as
+a feed post (`image`; `multi_image` and `short_video` also need the approved media to match,
+so in practice `image`) and never as `story`. Checked at create and retry, and by the
+worker right before the call that can make the post visible, so a mismatched publication
+scheduled before this check existed is BLOCKED there with nothing sent. Retrying it is refused
+too: cancel it and schedule it again in the approved format. To find any still waiting:
+
+```sql
+SELECT p.id, p.state, p.content_type, a.manifest -> 'placement' ->> 'post_format' AS approved
+FROM publications p JOIN approvals a ON a.id = p.approval_id
+WHERE p.state IN ('QUEUED', 'SCHEDULED', 'BLOCKED')
+  AND (p.content_type = 'story') <> (a.manifest -> 'placement' ->> 'post_format' = 'story_image');
+```
+
 Consequences to know for the demo:
-- Published creatives are `feed_image` (Facebook or Instagram), so an approval always includes
-  its image and the publication must be an `image` post of that image. The approval is for one
+- An image creative (`feed_image`, `story_image`) is approved with its image and published as an
+  `image` (or `story`) post of that image. A Facebook `text` creative is approved without an image
+  (brief and caption runs only; no caption is `CAPTION_MISSING`) and published as a `text` post
+  with no `asset_id`. The approval is for one
   account on the version's channel: a Facebook approval never covers Instagram and the other way
-  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`). A `text` post of an approved creative is
-  refused (`APPROVAL_MISMATCH`) until a text post format exists (NRC-32).
+  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`).
 - A version with a `destination_url` is refused (`APPROVAL_PLACEMENT_MISMATCH`, `fields:
-  ["destination_url"]`) because the post would go out without the approved link. Leave the link
+  ["destination_url"]`) because the post would go out without the approved link. This holds for
+  text posts too: the feed call sends `message` only, no `link`. Leave the link
   empty for demo creatives, or build link posting.
 - Approving an image needs its stored image validation (NRC-8, `IMAGE_NOT_VALIDATED` otherwise).
 

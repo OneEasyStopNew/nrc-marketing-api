@@ -1,0 +1,76 @@
+{{- if .Values.postInsights.enabled }}
+{{- $job := .Values.postInsights }}
+{{- $selector := include "nrc.selector" (dict "root" . "component" "post-insights") }}
+{{- if not .Values.secrets.postInsights }}
+{{- fail "secrets.postInsights is required when postInsights.enabled: the worker database Secret and the Meta Secret (META_APP_SECRET, TOKEN_ENCRYPTION_KEY)" }}
+{{- end }}
+# Post insights (NRC-45): one pass of `python -m app.workers.post_insights` per schedule, as
+# marketing_worker. The job reads the engagement of every due Facebook and Instagram post once and
+# exits; with POST_INSIGHTS_ENABLED unset or false it exits 0 at once without calling Meta. Runs
+# never overlap (snapshots are idempotent per post, metric and day, but two runs would share
+# Meta's rate limits). A failed run is not retried in place: a post's failure is recorded on it
+# with a backoff, and the next run picks it up when it is due again.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "nrc.postInsightsName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: post-insights
+spec:
+  schedule: {{ $job.schedule | quote }}
+  timeZone: {{ $job.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $job.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $job.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $job.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: post-insights
+    spec:
+      backoffLimit: {{ $job.backoffLimit }}
+      activeDeadlineSeconds: {{ $job.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "nrc.labels" . | nindent 12 }}
+            {{- $selector | nindent 12 }}
+          annotations:
+            checksum/env: {{ toYaml .Values.env | sha256sum }}
+        spec:
+          restartPolicy: Never
+          # The connector worker's account unless set: same database role and Meta Secret.
+          serviceAccountName: {{ $job.serviceAccount.name | default .Values.worker.serviceAccount.name }}
+          automountServiceAccountToken: false
+          # On SIGTERM (also at activeDeadlineSeconds) the job finishes the post it is reading
+          # and stops; values.yaml sizes this.
+          terminationGracePeriodSeconds: {{ $job.terminationGracePeriodSeconds }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with $job.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $job.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: post-insights
+              image: {{ include "nrc.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "app.workers.post_insights"]
+              envFrom:
+                {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.postInsights) | nindent 16 }}
+              resources:
+                {{- toYaml $job.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+{{- end }}

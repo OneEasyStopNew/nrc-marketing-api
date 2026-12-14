@@ -12,7 +12,7 @@ everything that would be published, and any later change makes it stale. Fronten
 2. `POST /approvals` (reviewers only, `Idempotency-Key`). Body: `creative_id`,
    `creative_version`, `channel_account_id` (the same account), `manifest_sha256`, `decision`
    (`APPROVE`, `REJECT`, `REQUEST_CHANGES`), `reason`, `adjudications`, `expected_sequence`
-   (= `latest_sequence`).
+   (= `latest_sequence`), and on APPROVE the optional `post_for_ad` and `irb` (see below).
 3. `GET /creatives/{id}/approvals`. History, newest first, and the effective state.
 
 The server rebuilds the manifest itself, under a lock on the creative row and a shared lock on
@@ -23,13 +23,57 @@ what the server has now.
 |---|---|
 | 404 | creative or version not visible to the caller (other tenant, guessed id), or a channel account the reviewer can't use (unknown, other tenant, not in their groups, not connected, other channel) |
 | 403 `FORBIDDEN` | role without `approval:decide` (creator, admin, policy admin, publisher) |
-| 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image |
+| 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image (not in one-person mode, below) |
 | 409 `APPROVAL_MANIFEST_MISMATCH` | the hash differs from the manifest built now (also: loaded for another account) |
 | 409 `DECISION_CONFLICT` | `expected_sequence` is not the latest decision; `details.current_sequence` |
 | 409 `APPROVAL_NOT_ALLOWED` | blockers (`PLACEMENT_MISSING` when APPROVE names no account), or adjudications missing or not allowed |
+| 409 `AD_DETAILS_CONFLICT` | the same decision is already recorded with other post-for-ad or IRB details (see below) |
+| 422 `VALIDATION_FAILED` | bad body, including the post-for-ad rules below |
 
 The same approver sending the same decision on the same manifest again gets the recorded one back
 (`Idempotent-Replayed: true`), so a double click records one decision.
+
+## One-person mode (NRC-65)
+
+A tenant run by one person (NRC: Edwin, decided 7 Dec) can have one-person mode turned on by an
+operator (`scripts/set_one_person_mode.py`; the API cannot change it). Then a login holding every
+role (`acts_alone: true` in `GET /context` and per membership in `GET /me`) may approve a version
+they wrote or generated. A login with fewer roles is still refused with
+`SELF_APPROVAL_NOT_ALLOWED`, and tenants without the mode keep the rule above. The decision's
+`permission_policy` records it: `separation_required: false`, `one_person_mode: true` and
+`self_approved: true`. Both new keys are `false` on decisions recorded before NRC-65.
+
+## Post for ad and IRB approval
+
+On APPROVE the screen asks "Post for ad?". If yes, the reviewer may fill an IRB approval
+block. Both are stored on the approval row, next to `approver_sub` and `creative_version`, so they
+belong to that reviewer and that exact version.
+
+- Request: `post_for_ad` (optional, default `false`) and `irb` (optional): `reference`, `board_name`,
+  `approval_date` (`YYYY-MM-DD`), `note`, each optional. Today's web sends neither and keeps
+  working.
+- Response: every decision (`POST /approvals`, `GET /creatives/{id}/approvals`) has `post_for_ad` and
+  `irb` (null when no detail was given). The review queue (`POST /approvals/search`) has
+  `post_for_ad` of the latest decision.
+- Text is trimmed; a blank field is stored as null. The reference is free text, no format check.
+  Limits: reference and board name 200 characters on one line, note 2000.
+- Refused with 422 `VALIDATION_FAILED`: `irb` without `post_for_ad: true`; `post_for_ad: true` (or `irb`)
+  on REJECT or REQUEST_CHANGES; an invalid date (only `YYYY-MM-DD`, a real calendar day); an
+  `approval_date` after the review date (`loc: body.irb.approval_date`, type
+  `irb_date_in_future`). The review date is the UTC date at which the decision is recorded (the
+  request time), so an IRB approval dated today is fine.
+- It never blocks an approval and is outside the policy bundle and the manifest: the manifest,
+  blockers, adjudications and `manifest_sha256` are the same with or without it. Publishing
+  ignores it.
+- Replay: the same decision on the same manifest with the same post-for-ad answer and IRB details
+  (after trimming) is replayed as above. With other details, including leaving them out, it is
+  409 `AD_DETAILS_CONFLICT` (`details.approval_id`, `details.recorded`): decisions are never
+  changed, and new details are never dropped silently. The same `Idempotency-Key` with another
+  body is 409 `IDEMPOTENCY_KEY_REUSED`, as for any field.
+- A new version makes the old approval stale as usual. Its IRB details stay on the old row; the
+  new version's approval has only what its reviewer sends.
+- Database: two checks on `approvals`: only an APPROVE can be `post_for_ad`, and IRB columns are null
+  unless `post_for_ad`. Migration `b5d2e8a4c6f1`; earlier approvals read as `post_for_ad: false`.
 
 ## States
 
@@ -63,6 +107,12 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 | `validation_runs` | per required kind, the newest succeeded run that is current (active policy, input_hash of the content now), else the newest succeeded one: id, outcome, input_hash, policy version |
 | `media_authorizations` | upload id, identifiable person, authorization ref, channels, expiry (empty: see below) |
 
+Validation-only posts (NRC-40) use `approval-manifest-client-v1`: `prompt` and the snapshot id
+are null, `validation_runs` is empty, and `validation_report` holds the passing report (id,
+content hash, state, outcome, policy and snapshot versions, run ids). The report replaces the
+per-run rules; see `validation-only.md`. v1 manifests hash exactly as before (the field is
+left out when null).
+
 ## Gate rules
 
 - The version is the current one; the study is recruiting and has no newer snapshot than the one
@@ -71,7 +121,8 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   `recruitment_phase`): an end date that has passed (the end instant counts as passed) or a start
   date still ahead blocks with `STUDY_CLOSED` even while the stored status says `recruiting`. A
   bound the source did not give does not limit the window (open-ended or unknown).
-- Brief always, caption when there is one, image for `feed_image` (Facebook or Instagram): each
+- Brief always, caption when there is one, image for `feed_image` and `story_image` (Facebook or
+  Instagram; Story images since NRC-32): each
   needs a stored succeeded run of this version against the active policy version, with
   `input_hash` equal to the text now
   (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256` and the same asset id
@@ -79,6 +130,9 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   of the asset, do not count, and an image without a stored version is never cleared. No run:
   `VALIDATION_MISSING` / `IMAGE_NOT_VALIDATED`. Wrong policy or hash: `VALIDATION_STALE` /
   `IMAGE_NOT_VALIDATED`. No image: `IMAGE_MISSING`.
+- A Facebook `text` post (NRC-14) has no image: brief and caption runs only. Its caption is the
+  whole post, so a `text` version without one is blocked with `CAPTION_MISSING` and never waits
+  in the review queue (it shows there as "Facebook · Text post" once it has one).
 - Outcome `FAIL`, or any mandatory rule `FAIL`: `VALIDATION_FAILED`. Never adjudicable.
 - Mandatory `UNABLE_TO_ASSESS`: `RULE_UNABLE_TO_ASSESS`. Never adjudicable (missing evidence).
 - `NEEDS_REVIEW` rules and failed optional rules must each be adjudicated: `validation_run_id`,
@@ -115,6 +169,7 @@ Approvals are never updated. Staleness is computed on every read and recorded in
 | Edit (new version: text, caption, later channel/format/language) | `CONTENT_CHANGED` | the edit, in its own transaction |
 | New image for the version | `ASSET_CHANGED` | reconcile, dispatch guard |
 | New validation run for the version | `VALIDATION_CHANGED` | reconcile, dispatch guard |
+| Image format approved without an image check (a Story approved before NRC-32; a client post whose approved report does not clear the gate, since its image is checked in that report) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
 | Policy activated or retracted | `POLICY_CHANGED` | reconcile, dispatch guard |
 | New study snapshot | `STUDY_CHANGED` | reconcile, dispatch guard |
 | Study closed, or its approved recruitment end date passed (`details.recruitment`: `closed`, `past`, `future`) | `STUDY_CLOSED` | reconcile, dispatch guard (its clock after the locks) |

@@ -5,7 +5,16 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import (
+    ColumnElement,
+    Subquery,
+    UnaryExpression,
+    and_,
+    case,
+    func,
+    select,
+    tuple_,
+)
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -13,7 +22,16 @@ from sqlalchemy.orm import aliased
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError
 from app.models import Study, StudySnapshot
-from app.models.enums import FORMAT_SPECS, BriefField, CallToAction, Language, RecruitmentPhase
+from app.models.enums import (
+    FORMAT_SPECS,
+    TEXT_FORMAT_SPECS,
+    BriefField,
+    CallToAction,
+    Language,
+    RecruitmentPhase,
+    RecruitmentStatus,
+    StudyWording,
+)
 from app.schemas.common import (
     MAX_AUDIENCE_CHARS,
     MAX_CAPTION_CHARS,
@@ -30,10 +48,13 @@ from app.schemas.studies import (
     StudyAvailability,
     StudyPage,
     StudyRead,
+    StudySearchPage,
+    StudySearchQuery,
     StudySnapshotPage,
     TextLimits,
 )
 from app.schemas.tenancy import PostFormatOption, StudyFacts, StudySnapshotRead
+from app.services.list_search import day_range, order, page_number, text_match
 
 STUDY_NOT_FOUND = "Study not found."
 
@@ -81,6 +102,57 @@ async def list_studies(
     items = [_study_read(study, latest, now) for study, latest in rows[:limit]]
     next_cursor = items[-1].study_id if len(rows) > limit else None
     return StudyPage(items=items, next_cursor=next_cursor)
+
+
+async def search_studies(
+    db: AsyncSession, ctx: TenantContext, query: StudySearchQuery, now: datetime
+) -> StudySearchPage:
+    """One numbered page of the studies the caller may use, filtered and sorted. Read-only.
+
+    Two statements: the total, then the page. Availability is read at `now` in SQL, with the
+    same rules as recruitment_phase, so the filter and each item's availability agree.
+    """
+    snapshot = _latest_snapshot(ctx)
+    listing = (
+        select(
+            Study.id.label("study_id"),
+            Study.title,
+            Study.external_ref,
+            snapshot.approved_at,
+            _availability_at(snapshot, now).label("availability"),
+        )
+        .outerjoin(snapshot, snapshot.study_id == Study.id)
+        .where(Study.tenant_id == ctx.tenant_id, Study.id.in_(ctx.study_ids))
+        .subquery("study_listing")
+    )
+    conditions: list[ColumnElement[bool]] = []
+    if query.availability:
+        values = [value.value for value in query.availability]
+        conditions.append(listing.c.availability.in_(values))
+    conditions += day_range(listing.c.approved_at, query.approved_from, query.approved_to)
+    if query.q is not None:
+        conditions.append(text_match(query.q, (listing.c.title, listing.c.external_ref)))
+
+    total = int(await db.scalar(select(func.count()).select_from(listing).where(*conditions)) or 0)
+    page = page_number(query.page, total, query.page_size)
+    # The page's studies with their latest snapshot, in the listing's order.
+    rows = (
+        await db.execute(
+            select(Study, snapshot)
+            .join(listing, listing.c.study_id == Study.id)
+            .outerjoin(snapshot, snapshot.study_id == Study.id)
+            .where(Study.tenant_id == ctx.tenant_id, *conditions)
+            .order_by(*_study_order(query, listing))
+            .offset((page - 1) * query.page_size)
+            .limit(query.page_size)
+        )
+    ).all()
+    return StudySearchPage(
+        items=[_study_read(study, latest, now) for study, latest in rows],
+        total=total,
+        page=page,
+        page_size=query.page_size,
+    )
 
 
 async def get_study(db: AsyncSession, ctx: TenantContext, study_id: UUID) -> StudyRead:
@@ -134,10 +206,12 @@ def platform_capabilities() -> PlatformCapabilities:
 
 
 def post_format_options() -> list[PostFormatOption]:
-    return [
+    # Image formats first, then text ones (NRC-14), each in its spec order.
+    images = [
         PostFormatOption(
             channel=spec.channel,
             post_format=post_format,
+            has_image=True,
             aspect_ratio=spec.aspect_ratio,
             width_px=spec.width_px,
             height_px=spec.height_px,
@@ -147,6 +221,21 @@ def post_format_options() -> list[PostFormatOption]:
         )
         for (_, post_format), spec in FORMAT_SPECS.items()
     ]
+    texts = [
+        PostFormatOption(
+            channel=spec.channel,
+            post_format=post_format,
+            has_image=False,
+            aspect_ratio=None,
+            width_px=None,
+            height_px=None,
+            link_fields=[field for field in BriefField if field in spec.link_fields],
+            refused_fields=[field for field in BriefField if field in spec.refused_fields],
+            mime_type=None,
+        )
+        for (_, post_format), spec in TEXT_FORMAT_SPECS.items()
+    ]
+    return images + texts
 
 
 def snapshot_read(snapshot: StudySnapshot, ref: str | None) -> StudySnapshotRead:
@@ -169,6 +258,48 @@ def snapshot_read(snapshot: StudySnapshot, ref: str | None) -> StudySnapshotRead
     )
 
 
+def _latest_snapshot(ctx: TenantContext) -> type[StudySnapshot]:
+    # Each study's latest approved snapshot in this tenant, as an aliased entity.
+    latest = (
+        select(StudySnapshot)
+        .where(StudySnapshot.tenant_id == ctx.tenant_id)
+        .ext(distinct_on(StudySnapshot.study_id))
+        .order_by(StudySnapshot.study_id, StudySnapshot.version.desc())
+        .subquery("latest_snapshot")
+    )
+    return aliased(StudySnapshot, latest)
+
+
+def _availability_at(snapshot: type[StudySnapshot], at: datetime) -> ColumnElement[str]:
+    # recruitment_phase in SQL: an explicit close wins, then the half-open approved window; a
+    # missing bound does not limit it. Mapped through _AVAILABILITY to the API values.
+    return case(
+        (snapshot.id.is_(None), StudyAvailability.NO_APPROVED_SNAPSHOT.value),
+        (
+            snapshot.recruitment_status == RecruitmentStatus.CLOSED,
+            _AVAILABILITY[RecruitmentPhase.CLOSED].value,
+        ),
+        (
+            and_(snapshot.recruitment_starts_at.is_not(None), snapshot.recruitment_starts_at > at),
+            _AVAILABILITY[RecruitmentPhase.FUTURE].value,
+        ),
+        (
+            and_(snapshot.recruitment_ends_at.is_not(None), snapshot.recruitment_ends_at <= at),
+            _AVAILABILITY[RecruitmentPhase.PAST].value,
+        ),
+        else_=_AVAILABILITY[RecruitmentPhase.ACTIVE].value,
+    )
+
+
+def _study_order(query: StudySearchQuery, listing: Subquery) -> list[UnaryExpression[object]]:
+    # Ties by id, so a study never shows on two pages. No approved date sorts last either way.
+    if query.sort == "title":
+        return order(listing.c.title, query.direction, listing.c.study_id)
+    approved = listing.c.approved_at
+    key = approved.asc() if query.direction == "asc" else approved.desc()
+    return [key.nulls_last(), listing.c.study_id.asc()]
+
+
 async def _visible_study(db: AsyncSession, ctx: TenantContext, study_id: UUID) -> Study:
     # Another tenant's study and one the member has no grant for look the same: not found.
     if study_id not in ctx.study_ids:
@@ -189,11 +320,16 @@ def _study_read(study: Study, latest: StudySnapshot | None, at: datetime) -> Stu
             external_ref=study.external_ref,
             availability=StudyAvailability.NO_APPROVED_SNAPSHOT,
             latest_snapshot=None,
+            internal_draft=True,
+            missing_wording=list(StudyWording),
         )
+    missing = latest.missing_wording()
     return StudyRead(
         study_id=study.id,
         title=study.title,
         external_ref=study.external_ref,
         availability=_AVAILABILITY[latest.recruitment_phase(at)],
         latest_snapshot=snapshot_read(latest, study.external_ref),
+        internal_draft=bool(missing),
+        missing_wording=missing,
     )

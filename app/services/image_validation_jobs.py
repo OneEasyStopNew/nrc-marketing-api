@@ -1,7 +1,8 @@
 """The worker's half of image validation (NRC-8): one image validation job, start to end.
 
 POST /validations queued the job with everything pinned (creative version, study snapshot,
-policy bundle version, the asset's id, hash and S3 version, the OCR engine). Here the worker:
+policy bundle version, the asset's id, hash and S3 version, the OCR engine); a validation-only
+report (NRC-40) queues the same job for a client creative version's upload. Here the worker:
 
 1. reads exactly the pinned stored version and checks its sha256 against the pin (a mismatch is
    a durable failure, never a result for another image), and its header against the pixel cap;
@@ -12,7 +13,9 @@ policy bundle version, the asset's id, hash and S3 version, the OCR engine). Her
 4. asks the vision judge about every semantic rule the code left open (the imagery rules, which only
    it judges, and the text rules, a second opinion on the picture), the stricter answer winning;
    its findings carry the model's box as an estimate (region_source model_estimate);
-5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction.
+5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction,
+   with the text OCR read (result.ocr: validation-only cross-media checks read it with the
+   caption).
 
 No transaction is open while storage or a provider is called: the job commits after it moves to
 RUNNING and with every lease renewal, and stores its result in one short transaction at the end.
@@ -33,7 +36,7 @@ import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Final, Literal, Protocol
@@ -44,19 +47,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
-from app.models import Asset, Creative, Job, MediaUpload
+from app.models import Asset, Job, MediaUpload
 from app.models.enums import (
     ExecutionState,
-    Gate,
     JudgeFailure,
     ModelCheckFailure,
-    Outcome,
     RegionSource,
     ValidationInputKind,
 )
 from app.schemas.policies import PolicyBundleRead
-from app.schemas.validations import CoverageGap, Finding, GateResult, RuleResultValue
-from app.services import image_judging, judging, policies, rules, validation_jobs, validations
+from app.schemas.validations import CoverageGap, Finding, IrbFlag, RuleResultValue
+from app.services import (
+    image_judging,
+    irb_judging,
+    judging,
+    policies,
+    rules,
+    validation_jobs,
+    validations,
+)
 from app.services.jobs import transition
 from app.services.media import ImageInfo, MediaRejectedError, inspect_header
 from app.services.policy_context import PolicyContextProvider, StoredManifest
@@ -129,6 +138,7 @@ class AssetReader(Protocol):
 class _JobContext:
     # What every step of one job needs, so no path can leave one out (the media hold, the pin).
     job: Job
+    owner: validations.Owner
     target: validations.Target
     policy: PolicyBundleRead
     pin: validations.AssetPin
@@ -173,6 +183,23 @@ class _Vision:
     failure: JudgeFailure | ModelCheckFailure | None
     simulated: bool
     judged: validations.Judged | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Checked:
+    # What the checks learned that goes into the stored run; the defaults are a run stored
+    # before any check ran (nothing read, no context, no model).
+    stored: StoredManifest | None = None
+    context_gaps: list[CoverageGap] = field(default_factory=list)
+    judged: validations.Judged = field(default_factory=validations.Judged)
+    vision: validations.Judged | None = None
+    # The engine that read the image; the pinned one when none did.
+    engine: str | None = None
+    # The IRB flag of the text read, with the model's suggestions; None on a path that read no
+    # text (the flag is then the study's every-post setting alone).
+    irb_flag: IrbFlag | None = None
+    # The text read, kept for validation-only cross-media checks (NRC-40); None when not read.
+    ocr: validations.StoredOcr | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,10 +308,9 @@ async def _prepare(
 ) -> tuple[_JobContext, Asset]:
     """The pinned creative version, policy version and asset row, checked against the pin, and the
     state of the asset's usage authorization. Database reads only; the transaction ends here."""
+    owner = validations.owner_of(job)
     try:
-        target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
-        )
+        target = await validations.load_owner_target(db, job.tenant_id, owner)
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
         raise ValidationJobError(
@@ -314,6 +340,7 @@ async def _prepare(
     # The authorization state at this moment is part of the reuse hash, like the image itself.
     return _JobContext(
         job=job,
+        owner=owner,
         target=target,
         policy=policy,
         pin=replace(pin, authorization=None if authorization is None else authorization.key),
@@ -447,16 +474,32 @@ async def _check(
         )
     evaluation = _with_regions(evaluation, read, reporting)
     evaluation = _with_ocr_gaps(evaluation, read, ctx.settings.ocr_min_word_confidence)
-    return await _store(
-        db,
-        ctx,
-        evaluation,
+    # Before the store: the model call renews the lease, which commits.
+    irb_flag = await irb_judging.with_suggestions(
+        await validations.irb_flag_of(
+            db, job.tenant_id, ctx.policy, IMAGE, text, ctx.target, ctx.now
+        ),
+        tools.text_judge,
+        ctx.settings,
+        IMAGE,
+        text,
+        in_time=not ctx.expired(),
+        before_call=lambda: tools.heartbeat(db),
+    )
+    checked = _Checked(
         stored=stored,
         context_gaps=context_gaps,
         judged=text_judged,
         vision=vision_judged,
         engine=read.engine_version,
+        irb_flag=irb_flag,
+        ocr=validations.StoredOcr(
+            text=text,
+            low_confidence_words=read.low_confidence_words(ctx.settings.ocr_min_word_confidence),
+            is_simulated=read.is_simulated,
+        ),
     )
+    return await _store(db, ctx, evaluation, checked)
 
 
 async def _review(
@@ -615,27 +658,6 @@ def _with_ocr_gaps(
     return replace(held, coverage_gaps=[*held.coverage_gaps, *gaps])
 
 
-def _with_media_hold(evaluation: rules.Evaluation, hold: str | None) -> rules.Evaluation:
-    # The media gate and the run are NEEDS_REVIEW at most (FAIL stands), with a coverage gap that
-    # says why. A gate the rules didn't produce is added, so readiness always sees it.
-    if hold is None:
-        return evaluation
-    gates = [
-        gate.model_copy(update={"outcome": rules.strictest([gate.outcome, Outcome.NEEDS_REVIEW])})
-        if gate.gate is Gate.MEDIA
-        else gate
-        for gate in evaluation.gates
-    ]
-    if not any(gate.gate is Gate.MEDIA for gate in gates):
-        gates.append(GateResult(gate=Gate.MEDIA, outcome=Outcome.NEEDS_REVIEW))
-    return replace(
-        evaluation,
-        outcome=rules.strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
-        gates=gates,
-        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
-    )
-
-
 def _unread(policy: PolicyBundleRead, reason: str) -> rules.Evaluation:
     # The text was not read: no rule is checked, so none can pass.
     applicable = rules.applicable_rules(policy, IMAGE)
@@ -648,16 +670,11 @@ async def _store(
     db: AsyncSession,
     ctx: _JobContext,
     evaluation: rules.Evaluation,
-    *,
-    stored: StoredManifest | None = None,
-    context_gaps: list[CoverageGap] | None = None,
-    judged: validations.Judged | None = None,
-    vision: validations.Judged | None = None,
-    engine: str | None = None,
+    checked: _Checked = _Checked(),  # noqa: B008  frozen, so one shared default is safe
 ) -> float | None:
     # The media gate needs a person when the image's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
-    evaluation = _with_media_hold(evaluation, ctx.hold)
+    evaluation = rules.with_media_hold(evaluation, ctx.hold)
     job = ctx.job
     # Moved first, in the same transaction as the insert. The row is locked since this
     # transaction began, so this fails only if the job was moved meanwhile; then no run is stored.
@@ -670,19 +687,20 @@ async def _store(
         validations.new_run(
             run_id=job.id,
             tenant_id=job.tenant_id,
-            creative_id=job.creative_id,
-            creative_version=job.creative_version,
+            creative_id=ctx.owner.creative_id,
+            creative_version=ctx.owner.version,
+            client=ctx.owner.client,
             kind=IMAGE,
             text="",
             target=ctx.target,
             policy=ctx.policy,
             evaluation=evaluation,
             evaluated_at=ctx.now,
-            context=stored,
-            context_gaps=context_gaps or [],
+            context=checked.stored,
+            context_gaps=checked.context_gaps,
             created_by=job.created_by,
-            judged=judged or validations.Judged(),
-            vision=vision,
+            judged=checked.judged,
+            vision=checked.vision,
             reuse_key=validations.reuse_key(
                 IMAGE,
                 "",
@@ -694,7 +712,15 @@ async def _store(
             ),
             asset=ctx.pin,
             # The engine that read the image; the pinned one when none did.
-            ocr_engine_version=engine or job.ocr_engine_version,
+            ocr_engine_version=checked.engine or job.ocr_engine_version,
+            # Every store path carries the flag: with no text read, the study's every-post
+            # setting still applies.
+            irb_flag=checked.irb_flag
+            if checked.irb_flag is not None
+            else await validations.irb_flag_of(
+                db, job.tenant_id, ctx.policy, IMAGE, "", ctx.target, ctx.now
+            ),
+            ocr=checked.ocr,
         )
     )
     logger.info(
