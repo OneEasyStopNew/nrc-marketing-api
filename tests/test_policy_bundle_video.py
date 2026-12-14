@@ -5,6 +5,7 @@ No database: these read the bundle files and the importer's graph mapping. The s
 """
 
 import copy
+import json
 from typing import Any
 
 import pytest
@@ -29,7 +30,6 @@ VIDEO_RULES = frozenset(
         *(f"FED-0{n}" for n in range(2, 10)),
         "FACT-01",
         "FACT-02",
-        "CTRL-01",
         "IMG-01",
         "CHV-01",
         "CHV-02",
@@ -37,6 +37,8 @@ VIDEO_RULES = frozenset(
         "IRB-01",
     }
 )
+# Removed from v1.2.0 by Firoz on 14 Dec: not checked until a judged check has the contact facts.
+REMOVED_RULE = "CTRL-01"
 
 
 def rule_of(document: dict[str, Any], rule_id: str) -> dict[str, Any]:
@@ -59,12 +61,20 @@ def test_v1_2_adds_video_to_the_decided_rules_and_changes_nothing_else() -> None
     assert V1_2["bundle"]["bundle_version"] == "1.2.0"
     assert V1_2["bundle"]["supersedes"] == "1.1.0"
     assert V1_2["bundle"]["bundle_id"] == V1_1["bundle"]["bundle_id"]
-    assert [r["rule_id"] for r in V1_2["rules"]] == [r["rule_id"] for r in V1_1["rules"]]
+    assert [r["rule_id"] for r in V1_2["rules"]] == [
+        r["rule_id"] for r in V1_1["rules"] if r["rule_id"] != REMOVED_RULE
+    ]
     assert {r["rule_id"] for r in V1_2["rules"] if "video" in r["check"].get("inputs", [])} == (
         VIDEO_RULES
     )
     for old in V1_1["rules"]:
+        if old["rule_id"] == REMOVED_RULE:
+            continue
         new = copy.deepcopy(rule_of(V1_2, old["rule_id"]))
+        if old["rule_id"] == "FED-01":
+            # Only its implemented_by link to the removed rule goes.
+            assert new["relations"]["implemented_by"] == []
+            new["relations"]["implemented_by"] = old["relations"]["implemented_by"]
         if old["rule_id"] in VIDEO_RULES:
             assert new["check"]["inputs"] == [*old["check"]["inputs"], "video"]
             assert new["rule_version"] == old["rule_version"] + 1
@@ -87,10 +97,41 @@ def test_v1_2_records_the_decision_and_the_change() -> None:
     ]
     assert "D-20" in V1_2["changelog_1_2"][0]["change"]
     assert "deferred" not in V1_2["evaluation_contract"]["input_tokens"]
-    # Nothing else in the document moved: only the bundle header, the decision, the changelog,
-    # the input tokens and the rules differ from v1.1.0.
+    # Nothing else in the document moved: only the bundle header, the decisions, the changelog,
+    # the input tokens, the rules and what referred to the removed rule differ from v1.1.0.
     changed = {key for key in V1_2 if V1_2[key] != V1_1.get(key)}
-    assert changed == {"bundle", "rules", "decisions", "changelog_1_2", "evaluation_contract"}
+    assert changed == {
+        "bundle",
+        "rules",
+        "decisions",
+        "changelog_1_2",
+        "evaluation_contract",
+        "retired_rules",
+        "language_artifacts",
+    }
+
+
+def test_ctrl_01_is_gone_from_v1_2_and_nothing_but_history_names_it() -> None:
+    assert REMOVED_RULE in {r["rule_id"] for r in V1_1["rules"]}
+    assert REMOVED_RULE not in {r["rule_id"] for r in V1_2["rules"]}
+    graph = to_graph(verify_document(V1_2))
+    assert REMOVED_RULE not in {n.node_key for n in graph.nodes}
+    assert REMOVED_RULE not in {n.node_key.split("-I")[0] for n in graph.nodes}
+    assert REMOVED_RULE not in {r.rule_id for r in graph.rules}
+    # What is left in the text is the record of the earlier decision (D-08), D-20 and the change.
+    scrubbed = copy.deepcopy(V1_2)
+    scrubbed.pop("changelog_1_2")
+    scrubbed["decisions"] = [
+        d for d in scrubbed["decisions"] if d["decision_id"] not in {"D-08", "D-20"}
+    ]
+    assert REMOVED_RULE not in json.dumps(scrubbed, ensure_ascii=False)
+    decision = next(d for d in V1_2["decisions"] if d["decision_id"] == "D-20")
+    assert "CTRL-01 removed by Firoz, 14 Dec: not checked" in decision["decision"]
+    assert any(REMOVED_RULE in item["change"] for item in V1_2["changelog_1_2"])
+    # The Spanish fixture written for it is gone; the others no longer expect it.
+    cases = V1_2["language_artifacts"]["fixtures"]["cases"]
+    assert "ES-10" not in {c["fixture_id"] for c in cases}
+    assert all(REMOVED_RULE not in c["expected"] for c in cases)
 
 
 def test_the_real_v1_2_bundle_maps_video_onto_exactly_the_decided_rule_nodes() -> None:
@@ -108,12 +149,7 @@ def test_the_real_v1_2_bundle_maps_video_onto_exactly_the_decided_rule_nodes() -
     ]
     assert kinds["FACT-02"] == [ValidationInputKind.TEXT, ValidationInputKind.VIDEO]
     assert kinds["IMG-01"] == [ValidationInputKind.IMAGE, ValidationInputKind.VIDEO]
-    assert kinds["CTRL-01"] == [
-        ValidationInputKind.TEXT,
-        ValidationInputKind.IMAGE_TEXT,
-        ValidationInputKind.IMAGE,
-        ValidationInputKind.VIDEO,
-    ]
+    assert REMOVED_RULE not in kinds
     assert kinds["IRB-01"] == [
         ValidationInputKind.BRIEF,
         ValidationInputKind.TEXT,
