@@ -19,7 +19,10 @@
       "status": "AWAITING_SELECTION",
       "error_code": null,
       "expires_at": "2026-12-04T09:40:00Z",
-      "permissions": ["ads_management", "ads_read"],
+      "permissions": [
+        "ads_management",
+        "ads_read"
+      ],
       "missing_permissions": [],
       "ad_accounts": [
         {
@@ -48,8 +51,12 @@
       "status": "FAILED",
       "error_code": "no_ad_accounts",
       "expires_at": "2026-12-04T09:30:00Z",
-      "permissions": ["ads_read"],
-      "missing_permissions": ["ads_management"],
+      "permissions": [
+        "ads_read"
+      ],
+      "missing_permissions": [
+        "ads_management"
+      ],
       "ad_accounts": []
     }
   },
@@ -74,7 +81,10 @@
       "social_set_id": "0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b",
       "state": "TEST_ONLY",
       "state_reason": "The Meta app is in development mode: only ad accounts of people with a role on the app can be used.",
-      "permissions": ["ads_management", "ads_read"],
+      "permissions": [
+        "ads_management",
+        "ads_read"
+      ],
       "missing_permissions": [],
       "connected_by": "cognito-sub-admin-1",
       "connected_at": "2026-12-04T09:31:12Z",
@@ -86,6 +96,16 @@
         "manage_ads": true,
         "can_deliver": true,
         "reasons": []
+      },
+      "payment": {
+        "state": "OK",
+        "message": null,
+        "spend_cap": null,
+        "amount_spent": 0,
+        "remaining_before_cap": null,
+        "cap_used_pct": null,
+        "near_cap": false,
+        "billing_url": "https://business.facebook.com/billing_hub/payment_settings/?asset_id=2235656277295249"
       }
     }
   },
@@ -110,8 +130,12 @@
       "social_set_id": "0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b",
       "state": "PERMISSION_MISSING",
       "state_reason": "Meta did not grant: ads_management. Connect the ad account again and allow them.",
-      "permissions": ["ads_read"],
-      "missing_permissions": ["ads_management"],
+      "permissions": [
+        "ads_read"
+      ],
+      "missing_permissions": [
+        "ads_management"
+      ],
       "connected_by": "cognito-sub-admin-1",
       "connected_at": "2026-12-04T09:31:12Z",
       "expires_at": "2027-02-02T09:31:12Z",
@@ -121,7 +145,20 @@
         "read_ads": false,
         "manage_ads": false,
         "can_deliver": false,
-        "reasons": ["The ad account is PERMISSION_MISSING.", "Meta did not grant ads_management."]
+        "reasons": [
+          "The ad account is PERMISSION_MISSING.",
+          "Meta did not grant ads_management."
+        ]
+      },
+      "payment": {
+        "state": "OK",
+        "message": null,
+        "spend_cap": null,
+        "amount_spent": 0,
+        "remaining_before_cap": null,
+        "cap_used_pct": null,
+        "near_cap": false,
+        "billing_url": "https://business.facebook.com/billing_hub/payment_settings/?asset_id=2235656277295249"
       }
     }
   },
@@ -147,7 +184,10 @@
         "social_set_id": "0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b",
         "state": "TEST_ONLY",
         "state_reason": "The Meta app is in development mode: only ad accounts of people with a role on the app can be used.",
-        "permissions": ["ads_management", "ads_read"],
+        "permissions": [
+          "ads_management",
+          "ads_read"
+        ],
         "missing_permissions": [],
         "connected_by": "cognito-sub-admin-1",
         "connected_at": "2026-12-04T09:31:12Z",
@@ -159,6 +199,16 @@
           "manage_ads": true,
           "can_deliver": true,
           "reasons": []
+        },
+        "payment": {
+          "state": "OK",
+          "message": null,
+          "spend_cap": null,
+          "amount_spent": 0,
+          "remaining_before_cap": null,
+          "cap_used_pct": null,
+          "near_cap": false,
+          "billing_url": "https://business.facebook.com/billing_hub/payment_settings/?asset_id=2235656277295249"
         }
       },
       "checked": true,
@@ -167,7 +217,9 @@
           "ad_id": "120000000000001",
           "name": "Sleep study recruitment - draft A",
           "effective_status": "DISAPPROVED",
-          "reasons": ["Personal Health: Ads must not imply knowledge of a person's health condition."]
+          "reasons": [
+            "Personal Health: Ads must not imply knowledge of a person's health condition."
+          ]
         }
       ]
     }

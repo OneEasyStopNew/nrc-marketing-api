@@ -45,6 +45,35 @@ class ValidationJobError(AppError):
     code = "VALIDATION_JOB_INVALID"
 
 
+class VideoStageError(ValidationJobError):
+    # Worker-only: a video stage checkpoint is unusable (a malformed key, a summary that is not
+    # JSON or is over the size cap, an output key that is a URL). A fault in the stage's code, so
+    # never retried: the job fails at once with this code.
+    code = "VIDEO_STAGE_INVALID"
+
+
+class VideoFrameError(ValidationJobError):
+    # Worker-only: no usable frames can be taken from a stored video (the tool refused a clip that
+    # passed the upload checks, it made none, or a frame is over the providers' size limit).
+    # Retrying gives the same result, so the job fails at once with this code.
+    code = "VIDEO_FRAME_INVALID"
+
+
+class VideoProviderConfigError(ValidationJobError):
+    # Worker-only: OCR, transcription or the video model refused the worker's access or setup (a
+    # missing permission, a model that is not enabled). Retrying gives the same answer and no
+    # run would be evidence, so the job fails at once for an operator to fix.
+    code = "VIDEO_PROVIDER_CONFIG"
+
+
+class VideoCostAboveLimitError(ValidationJobError):
+    # Worker-only: the estimated cost per video minute is above VIDEO_MAX_COST_USD_PER_MINUTE. The
+    # estimate is made before any paid call, so nothing was billed; the same video gives the same
+    # estimate, so the job fails at once and is never retried.
+    code = "VIDEO_COST_ABOVE_LIMIT"
+    default_message = "Checking this video would cost more than the limit per video minute."
+
+
 class AuthenticationError(AppError):
     code = "UNAUTHENTICATED"
     default_message = "Authentication is required."
@@ -310,6 +339,13 @@ class PublicationExistsError(ConflictError):
     default_message = "This version already has a publication for that account."
 
 
+class PublicationBatchNotAllowedError(ConflictError):
+    # NRC-68: one or more accounts of a batch failed their checks, so nothing was created.
+    # details.accounts lists every failing account (PublicationBatchRefusal).
+    code = "PUBLICATION_BATCH_NOT_ALLOWED"
+    default_message = "Some accounts cannot take this post. Nothing was created."
+
+
 class PublicationStateError(ConflictError):
     # details.state, and details.residual_risk when the post may already be live.
     code = "PUBLICATION_STATE_CONFLICT"
@@ -388,6 +424,13 @@ class UploadNotAcceptedError(AppError):
     default_message = "This file cannot be uploaded."
 
 
+class UnsupportedMediaError(AppError):
+    # A stored file that no longer passes today's limits (e.g. the clip limit was lowered after it
+    # was uploaded). details.reason is an UploadReasonCode (app/models/enums.py).
+    code = "UNSUPPORTED_MEDIA"
+    default_message = "This file can no longer be used for this check."
+
+
 class UnknownTimeZoneError(AppError):
     # An analytics time_zone that is not an IANA zone name the database knows. details.field
     # names the query parameter.
@@ -426,6 +469,15 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class ValidationBudgetError(AppError):
+    # NRC-26: the tenant's validation spend in the last 24 hours plus the new jobs' worst case
+    # would pass VALIDATION_DAILY_BUDGET_USD_PER_TENANT. Spend leaves the window 24 hours after
+    # it was recorded, so a retry within a day succeeds.
+    code = "VALIDATION_DAILY_BUDGET_REACHED"
+    default_message = "The daily validation budget is used up. Try again tomorrow."
+    retryable = True
+
+
 class AdSpendSyncTooSoonError(AppError):
     # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
     # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.
@@ -456,12 +508,28 @@ class DependencyUnavailableError(AppError):
     retryable = True
 
 
+class VideoToolUnavailableError(DependencyUnavailableError):
+    # The video tool (ffmpeg) could not start or ran past its timeout and was killed. The clip is
+    # inside every upload limit, so a slow or busy pod is the likelier cause: retryable, within
+    # the job's attempts and deadline.
+    code = "VIDEO_TOOL_UNAVAILABLE"
+    default_message = "The video tool is not available right now."
+
+
 class PolicySourceStorageUnavailableError(DependencyUnavailableError):
     # POLICY_SOURCE_BUCKET is not set: policy uploads never fall back to the media bucket. An
     # operator fixes it; waiting does not help.
     code = "POLICY_STORAGE_UNAVAILABLE"
     default_message = "Policy file storage is not available."
     retryable = False
+
+
+class InvalidSignedRequestError(AppError):
+    # A Meta or Threads callback whose signed_request is missing, malformed, expired, not
+    # HMAC-SHA256 or signed with another secret. One message for every case: the answer must
+    # not help anyone forge one.
+    code = "INVALID_SIGNED_REQUEST"
+    default_message = "The signed request is not valid."
 
 
 class FeatureNotAvailableError(AppError):
@@ -472,7 +540,8 @@ class FeatureNotAvailableError(AppError):
 class AdNotAllowedError(ConflictError):
     # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
     # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, SPEND_CAP_MISSING,
-    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest of details is its evidence.
+    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED, AD_COPY_NOT_ALLOWED); the audience and copy
+    # reasons are AdRefusalReason and add details.rule and details.evidence.
     code = "AD_NOT_ALLOWED"
     default_message = "This ad cannot be run."
 

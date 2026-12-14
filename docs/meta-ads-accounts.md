@@ -47,8 +47,8 @@ The NRC-13 states, decided by `app/services/meta_ads.py::derive_state`:
 | DISCONNECTED | unbound in Marketing |
 
 Capabilities: `read_ads` (usable and `ads_read`), `manage_ads` (usable and `ads_management`),
-`can_deliver` (`manage_ads` and Meta reports `account_status` 1 ACTIVE), with `reasons` for each
-false.
+`can_deliver` (`manage_ads`, Meta reports `account_status` 1 ACTIVE, and the account spending
+limit in Meta is not used up as of the last check), with `reasons` for each false.
 
 ## Health check
 
@@ -97,3 +97,24 @@ current). Checked 4 Dec 2026:
   `/{business}/owned_ad_accounts` and `client_ad_accounts`, the ad `effective_status` filter and
   `ad_review_feedback` shape (`{"global": {"<policy>": "<text>"}}`). The code reads them
   leniently (unknown fields ignored, review feedback kept only as text). Check them on staging.
+
+## Payment state (NRC-62)
+
+Every ad account read carries `payment`, worked out from Meta's `account_status` and
+`disable_reason` as of the last check. The module never adds or moves money; `billing_url` opens
+Meta's billing settings for the account.
+
+| `payment.state` | Meta says | What happens |
+|---|---|---|
+| `OK` | `ACTIVE` | Ads can be turned on |
+| `PAYMENT_FAILED` | `UNSETTLED`, `PENDING_SETTLEMENT`, `IN_GRACE_PERIOD`, or `DISABLED` for `RISK_PAYMENT` | Activate and resume refused (`AD_ACCOUNT_NOT_READY`, `details.payment_state`, `details.billing_url`) |
+| `UNDER_REVIEW` | `PENDING_RISK_REVIEW` | Same |
+| `DISABLED` | `DISABLED` for another reason | Same |
+| `CLOSED` | `PENDING_CLOSURE`, `CLOSED` | Same |
+
+Creating a paused ad, pausing and stop-all stay allowed in every state, so stopping spend never
+waits on a fix. `spend_cap`, `remaining_before_cap`, `cap_used_pct` and `near_cap` (80% or more)
+show spend against the account spending limit set in Meta; at 100% Meta pauses every campaign of
+the account, so activate is refused then too, even on an ACTIVE account (`AD_ACCOUNT_NOT_READY`,
+`details.payment_state` `OK`, `details.spend_cap_reached` true). A `spend_cap` of 0 is Meta's
+"no limit".

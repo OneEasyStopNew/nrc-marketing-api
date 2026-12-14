@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-31 sample responses: social sets, access groups, grants, limits, history, publish checks and channel capabilities. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Covers an empty group, partial permissions (view on one set, publish on another), an app-review-pending account, a test-only account and a stale capability version.",
+  "_note": "NRC-31 sample responses: social sets, access groups, grants, limits, history, publish checks and channel capabilities. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Covers an empty group, partial permissions (view on one set, publish on another), an app-review-pending account, a test-only account and a stale capability version. Go-live (9 Dec): connection_state and publishing_available on every account read; channel_accounts_go_live (Facebook and Instagram ready, a Threads test account waiting_for_platform_approval), an X account waiting for platform approval, the publish check refused while waiting, and per-channel status in the registry.",
   "social_sets_for_a_publisher": {
     "request": "GET /v1/marketing/social-sets  (publisher: view on Brand North, publish on Brand South)",
     "status": 200,
@@ -107,7 +107,9 @@
       "network": "facebook",
       "account_state": "TEST_ONLY",
       "availability": "test_only",
+      "connection_state": "test_only",
       "can_publish": true,
+      "publishing_available": true,
       "granted_scopes": [
         "pages_manage_posts",
         "pages_read_engagement",
@@ -281,7 +283,9 @@
       "network": "facebook",
       "account_state": "PENDING_APP_REVIEW",
       "availability": "app_review_pending",
+      "connection_state": "waiting_for_platform_approval",
       "can_publish": false,
+      "publishing_available": false,
       "granted_scopes": [
         "pages_manage_posts",
         "pages_read_engagement",
@@ -453,7 +457,9 @@
       "network": "facebook",
       "account_state": "CONNECTED",
       "availability": "available",
+      "connection_state": "ready",
       "can_publish": true,
+      "publishing_available": true,
       "granted_scopes": [
         "pages_manage_posts",
         "pages_read_engagement",
@@ -885,7 +891,825 @@
             "https://developers.facebook.com/docs/threads/overview",
             "https://developers.facebook.com/docs/threads/get-started/long-lived-tokens",
             "https://developers.facebook.com/docs/threads/insights"
+          ],
+          "status": "not_built",
+          "publishing_available": false,
+          "status_reason": "This app does not send posts to this channel yet.",
+          "publishable_content_types": []
+        }
+      ]
+    }
+  },
+  "channel_accounts_go_live": {
+    "request": "GET /v1/marketing/channel-accounts  (NRC-31 go-live: Facebook and Instagram ready, a Threads test account waiting while THREADS_APP_MODE=in_review)",
+    "status": 200,
+    "schema": "ChannelAccountPage",
+    "body": {
+      "items": [
+        {
+          "id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+          "channel": "facebook",
+          "provider_account_id": "104857600123456",
+          "name": "Synthetic Research Clinic",
+          "handle": null,
+          "state": "CONNECTED",
+          "state_reason": null,
+          "can_publish": true,
+          "connection_state": "ready",
+          "publishing_available": true,
+          "permissions": [
+            "pages_manage_posts",
+            "pages_read_engagement",
+            "pages_show_list"
+          ],
+          "missing_permissions": [],
+          "connected_by": "11111111-2222-3333-4444-555555555555",
+          "connected_at": "2026-12-09T09:30:00Z",
+          "expires_at": null,
+          "last_checked_at": "2026-12-09T09:30:00Z",
+          "disconnected_at": null,
+          "capabilities": {
+            "version": "meta-v26.0-2026-12-02",
+            "text_only": true,
+            "requires_media": false,
+            "image": true,
+            "video": true,
+            "formats": [
+              "feed_image"
+            ],
+            "image_mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_image_bytes": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null,
+            "caption_max_chars": null,
+            "schedule": true,
+            "delete": false
+          }
+        },
+        {
+          "id": "e5b3c9d2-6f7a-4b8c-8d9e-3f4a5b6c7d82",
+          "channel": "instagram",
+          "provider_account_id": "17841400123456789",
+          "name": "Synthetic Clinic",
+          "handle": "synthetic.clinic",
+          "state": "CONNECTED",
+          "state_reason": null,
+          "can_publish": true,
+          "connection_state": "ready",
+          "publishing_available": true,
+          "permissions": [
+            "instagram_basic",
+            "instagram_content_publish",
+            "pages_read_engagement"
+          ],
+          "missing_permissions": [],
+          "connected_by": "11111111-2222-3333-4444-555555555555",
+          "connected_at": "2026-12-09T09:30:00Z",
+          "expires_at": null,
+          "last_checked_at": "2026-12-09T09:30:00Z",
+          "disconnected_at": null,
+          "capabilities": {
+            "version": "instagram-v26.0-2026-12-03",
+            "text_only": false,
+            "requires_media": true,
+            "image": true,
+            "video": true,
+            "formats": [
+              "feed_image"
+            ],
+            "image_mime_types": [
+              "image/jpeg"
+            ],
+            "max_image_bytes": 8388608,
+            "min_aspect_ratio": "4:5",
+            "max_aspect_ratio": "1.91:1",
+            "caption_max_chars": 2200,
+            "schedule": false,
+            "delete": false
+          }
+        },
+        {
+          "id": "f6c4d0e3-7a8b-4c9d-9e0f-4a5b6c7d8e93",
+          "channel": "threads",
+          "provider_account_id": "25811400123456789",
+          "name": "Synthetic Clinic Threads",
+          "handle": "synthetic.clinic",
+          "state": "PENDING_APP_REVIEW",
+          "state_reason": "App Review for threads_content_publish is pending; publishing is blocked until Meta approves it.",
+          "can_publish": false,
+          "connection_state": "waiting_for_platform_approval",
+          "publishing_available": false,
+          "permissions": [
+            "threads_basic",
+            "threads_content_publish"
+          ],
+          "missing_permissions": [],
+          "connected_by": "11111111-2222-3333-4444-555555555555",
+          "connected_at": "2026-12-09T09:30:00Z",
+          "expires_at": null,
+          "last_checked_at": "2026-12-09T09:30:00Z",
+          "disconnected_at": null,
+          "capabilities": {
+            "version": "threads-v1.0-2026-12-01-nrc34",
+            "text_only": true,
+            "requires_media": false,
+            "image": true,
+            "video": true,
+            "formats": [],
+            "image_mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_image_bytes": 8388608,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": "10:1",
+            "caption_max_chars": 500,
+            "schedule": false,
+            "delete": false
+          }
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "account_capabilities_x_waiting_for_platform_approval": {
+    "request": "GET /v1/marketing/channel-accounts/a7d5e1f4-8b9c-4d0e-8f1a-5b6c7d8e9fa4/capabilities  (an X account; X developer access not approved yet, connector NRC-71)",
+    "status": 200,
+    "schema": "AccountCapabilityRead",
+    "body": {
+      "account_id": "a7d5e1f4-8b9c-4d0e-8f1a-5b6c7d8e9fa4",
+      "network": "x",
+      "account_state": "CONNECTED",
+      "availability": "app_review_pending",
+      "connection_state": "waiting_for_platform_approval",
+      "can_publish": false,
+      "publishing_available": false,
+      "granted_scopes": [
+        "media.write",
+        "offline.access",
+        "tweet.read",
+        "tweet.write",
+        "users.read"
+      ],
+      "missing_permissions": [],
+      "capability_version": "x-api-v2-2026-12-10-nrc71",
+      "connected_under_version": "x-api-v2-2026-12-10-nrc71",
+      "capability_stale": false,
+      "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+      "publishable_content_types": [],
+      "record": {
+        "network": "x",
+        "display_name": "X account",
+        "version": "x-api-v2-2026-12-10-nrc71",
+        "api_version": "X API v2",
+        "verified_on": "2026-12-10",
+        "account_types": [
+          "x_user"
+        ],
+        "scopes": [
+          "tweet.read",
+          "tweet.write",
+          "users.read",
+          "media.write",
+          "offline.access"
+        ],
+        "pkce": "required",
+        "access_expiry": "OAuth 2.0 user access token lasts 2 h; offline.access issues a refresh token so the app renews it without asking the user again.",
+        "text_max_chars": 280,
+        "daily_post_cap": null,
+        "formats": [
+          {
+            "content_type": "text",
+            "support": "supported",
+            "enabled": true,
+            "note": "Up to 280 characters unless the account has X Premium; a link counts as 23 and CJK characters and emoji count as 2. Longer text is refused, never shortened.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "image",
+            "support": "supported",
+            "enabled": true,
+            "note": "Text plus one JPEG or PNG (NRC-71). X also takes GIF and WEBP, and an animated GIF up to 15 MB through the chunked upload; those are not built.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_bytes": 5242880,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "multi_image",
+            "support": "supported",
+            "enabled": false,
+            "note": "X allows up to 20 photos per post; not planned for NRC-71's first release.",
+            "max_items": 20,
+            "min_items": 2,
+            "mime_types": [
+              "image/jpeg",
+              "image/png",
+              "image/gif",
+              "image/webp"
+            ],
+            "max_bytes": 5242880,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "video",
+            "support": "supported",
+            "enabled": false,
+            "note": "0.5 s to 20 min for standard accounts (Premium: up to 6 h, 16 GB); H.264 High Profile, AAC, at most 1280x1024 and 60 fps.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "video/mp4"
+            ],
+            "max_bytes": 536870912,
+            "min_duration_seconds": null,
+            "max_duration_seconds": 1200,
+            "min_aspect_ratio": "1:3",
+            "max_aspect_ratio": "3:1"
+          },
+          {
+            "content_type": "short_video",
+            "support": "supported",
+            "enabled": false,
+            "note": "No separate type: publish a vertical video as VIDEO.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "story",
+            "support": "unsupported",
+            "enabled": false,
+            "note": null,
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "link",
+            "support": "supported",
+            "enabled": false,
+            "note": "Links go in the post text and are shortened with t.co (23 characters).",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          }
+        ],
+        "operations": {
+          "schedule": "unsupported",
+          "update": "unsupported",
+          "delete": "supported",
+          "analytics": "supported"
+        },
+        "restrictions": [
+          "Needs an X developer account and app (console.x.com) with OAuth 2.0 credentials; API use is billed pay-per-use. Until that is approved, no X account can be connected or published to.",
+          "POST /2/tweets: 100 requests per 15 min per user and 10,000 per 24 h per app. DELETE: 50 per 15 min per user.",
+          "Media is uploaded first (POST /2/media/upload) and attached by media_ids.",
+          "No native scheduling: the NRC-14 scheduler holds the post."
+        ],
+        "connector_ticket": "NRC-71",
+        "evidence": [
+          "https://docs.x.com/x-api/posts/create-post",
+          "https://docs.x.com/x-api/media/quickstart/best-practices",
+          "https://docs.x.com/resources/fundamentals/authentication/oauth-2-0/authorization-code",
+          "https://docs.x.com/x-api/fundamentals/rate-limits",
+          "https://docs.x.com/x-api/getting-started/getting-access"
+        ]
+      }
+    }
+  },
+  "publish_check_waiting_for_platform_approval": {
+    "request": "POST /v1/marketing/publish-checks  (account f6c4d0e3-7a8b-4c9d-9e0f-4a5b6c7d8e93, Threads in App Review)",
+    "status": 200,
+    "schema": "PublishCheckRead",
+    "body": {
+      "allowed": false,
+      "reason": "ACCOUNT_NOT_PUBLISHABLE",
+      "message": "The account cannot publish now; see availability.",
+      "details": {
+        "availability": "app_review_pending",
+        "state": "PENDING_APP_REVIEW",
+        "connection_state": "waiting_for_platform_approval"
+      },
+      "authorization": null
+    }
+  },
+  "channel_capabilities_publishing_available": {
+    "request": "GET /v1/marketing/channel-capabilities  (trimmed to Instagram: ready, Threads: not_built, X: waiting_for_platform_approval)",
+    "status": 200,
+    "schema": "CapabilityRegistryRead",
+    "body": {
+      "items": [
+        {
+          "network": "instagram",
+          "display_name": "Instagram professional account",
+          "version": "instagram-v26.0-2026-12-03",
+          "api_version": "Graph API v26.0 (Instagram API with Facebook Login)",
+          "verified_on": "2026-12-02",
+          "account_types": [
+            "instagram_business",
+            "instagram_creator"
+          ],
+          "scopes": [
+            "instagram_basic",
+            "instagram_content_publish",
+            "pages_read_engagement"
+          ],
+          "pkce": "not_documented",
+          "access_expiry": "Publishes with the linked Facebook Page's token (see facebook).",
+          "text_max_chars": 2200,
+          "daily_post_cap": 50,
+          "formats": [
+            {
+              "content_type": "text",
+              "support": "unsupported",
+              "enabled": false,
+              "note": "Every Instagram post needs media.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "image",
+              "support": "supported",
+              "enabled": true,
+              "note": "Feed image: container (image_url), status FINISHED, media_publish. Caption up to 2,200 characters, 30 hashtags, 20 @mentions. Built by NRC-15.",
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "image/jpeg"
+              ],
+              "max_bytes": 8388608,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": "4:5",
+              "max_aspect_ratio": "1.91:1"
+            },
+            {
+              "content_type": "multi_image",
+              "support": "supported",
+              "enabled": true,
+              "note": "Carousel of 2-10 items (Meta allows 20; this app sends at most 10): JPEG images and MP4/MOV videos in any mix, each within the image or video rule. Item containers (is_carousel_item), then a CAROUSEL container (children, caption), status FINISHED, quota (a carousel is one post), media_publish. Instagram crops every item to the first item's ratio, so items must share its width:height (within 1%; mixed framing is refused, CAROUSEL_MIXED_FRAMING). Captions go on the carousel only. Built by NRC-32.",
+              "max_items": 10,
+              "min_items": 2,
+              "mime_types": [
+                "image/jpeg",
+                "video/mp4",
+                "video/quicktime"
+              ],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "video",
+              "support": "supported",
+              "enabled": false,
+              "note": "Feed video is published as a Reel (share_to_feed). NRC-32.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [
+                "video/mp4",
+                "video/quicktime"
+              ],
+              "max_bytes": 314572800,
+              "min_duration_seconds": 3,
+              "max_duration_seconds": 900,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "short_video",
+              "support": "supported",
+              "enabled": true,
+              "note": "Reel: container (media_type REELS, video_url, share_to_feed), status FINISHED, media_publish. 9:16 recommended, 23-60 fps, H.264/HEVC, AAC; duration and codecs are checked by Instagram (container ERROR). Built by NRC-15.",
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "video/mp4",
+                "video/quicktime"
+              ],
+              "max_bytes": 314572800,
+              "min_duration_seconds": 3,
+              "max_duration_seconds": 900,
+              "min_aspect_ratio": "0.01:1",
+              "max_aspect_ratio": "10:1"
+            },
+            {
+              "content_type": "story",
+              "support": "supported",
+              "enabled": true,
+              "note": "Story: container (media_type STORIES, image_url or video_url), status FINISHED, media_publish. Image JPEG 8 MB (9:16 suggested); video MP4/MOV, 3-60 s, 100 MB, 0.1:1 to 10:1. The Stories API takes no caption, so none is sent. Stories disappear after 24 h. Built by NRC-32.",
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "image/jpeg",
+                "video/mp4",
+                "video/quicktime"
+              ],
+              "max_bytes": 104857600,
+              "min_duration_seconds": 3,
+              "max_duration_seconds": 60,
+              "min_aspect_ratio": "0.1:1",
+              "max_aspect_ratio": "10:1"
+            },
+            {
+              "content_type": "link",
+              "support": "unsupported",
+              "enabled": false,
+              "note": "No link parameter; links in captions are not clickable.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            }
+          ],
+          "operations": {
+            "schedule": "unsupported",
+            "update": "restricted",
+            "delete": "supported",
+            "analytics": "supported"
+          },
+          "restrictions": [
+            "Meta App Review and Advanced Access, as for Facebook Pages.",
+            "Account must be a professional (business or creator) account linked to a Page; the person needs the Page's MANAGE or CREATE_CONTENT task.",
+            "Cap: the content_publishing_limit reference shows 50 API-published posts per 24 h, the content publishing guide 100; the worker reads the account's quota before each publish.",
+            "Media must be reachable by Instagram at a public URL (a short-lived signed S3 URL); containers expire after 24 h; an account may create 400 containers per 24 h (each carousel item is one).",
+            "No native scheduling: the NRC-14 scheduler holds the post. Update covers only comment_enabled. Delete needs instagram_manage_contents (not requested; removing a live post is not built)."
+          ],
+          "connector_ticket": "NRC-15",
+          "evidence": [
+            "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+            "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+            "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media_publish",
+            "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-container",
+            "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit",
+            "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/error-codes",
+            "https://developers.facebook.com/docs/instagram-platform/reference/instagram-media",
+            "https://developers.facebook.com/blog/post/2025/12/03/instragram-api-updates/"
+          ],
+          "status": "ready",
+          "publishing_available": true,
+          "status_reason": null,
+          "publishable_content_types": [
+            "image",
+            "multi_image",
+            "short_video",
+            "story"
           ]
+        },
+        {
+          "network": "threads",
+          "display_name": "Threads profile",
+          "version": "threads-v1.0-2026-12-01-nrc34",
+          "api_version": "Threads API v1.0",
+          "verified_on": "2026-12-01",
+          "account_types": [
+            "threads_profile"
+          ],
+          "scopes": [
+            "threads_basic",
+            "threads_content_publish"
+          ],
+          "pkce": "not_documented",
+          "access_expiry": "Short-lived 1 h; long-lived 60 days, refreshed with th_refresh_token once at least 24 h old (each refresh restarts the 60 days). The permission grant lasts 90 days and a refresh extends it only for public profiles.",
+          "text_max_chars": 500,
+          "daily_post_cap": 250,
+          "formats": [
+            {
+              "content_type": "text",
+              "support": "supported",
+              "enabled": true,
+              "note": "Up to 500 characters; emoji count as their UTF-8 bytes.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "image",
+              "support": "supported",
+              "enabled": true,
+              "note": "Threads downloads image_url from a public URL; min width 320 (scaled up).",
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "image/jpeg",
+                "image/png"
+              ],
+              "max_bytes": 8388608,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": "10:1"
+            },
+            {
+              "content_type": "multi_image",
+              "support": "supported",
+              "enabled": true,
+              "note": "Carousel of images and/or videos; counts as one post.",
+              "max_items": 20,
+              "min_items": 2,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "video",
+              "support": "supported",
+              "enabled": true,
+              "note": "H.264/HEVC, 23-60 fps, max 1920 px wide; Threads downloads video_url while it processes the container.",
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "video/mp4",
+                "video/quicktime"
+              ],
+              "max_bytes": 1073741824,
+              "min_duration_seconds": null,
+              "max_duration_seconds": 300,
+              "min_aspect_ratio": "0.01:1",
+              "max_aspect_ratio": "10:1"
+            },
+            {
+              "content_type": "short_video",
+              "support": "supported",
+              "enabled": false,
+              "note": "No separate type: publish a vertical video as VIDEO.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": 300,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "story",
+              "support": "unsupported",
+              "enabled": false,
+              "note": null,
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "link",
+              "support": "supported",
+              "enabled": true,
+              "note": "link_attachment on text posts; at most 5 distinct links per post.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            }
+          ],
+          "operations": {
+            "schedule": "unsupported",
+            "update": "unsupported",
+            "delete": "supported",
+            "analytics": "supported"
+          },
+          "restrictions": [
+            "Without Advanced Access for threads_content_publish the app posts only for Threads testers.",
+            "Caps per 24 h: 250 posts, 1,000 replies, 100 deletions. Delete needs threads_delete; insights need threads_manage_insights (this app requests neither).",
+            "Container then publish: wait about 30 s, check status at most once a minute for 5 min; an unpublished container expires after 24 h.",
+            "The AI label (is_made_with_ai) goes on the post, never on a carousel item.",
+            "No native scheduling: the NRC-14 scheduler holds the post."
+          ],
+          "connector_ticket": "NRC-34",
+          "evidence": [
+            "https://developers.facebook.com/documentation/threads/posts",
+            "https://developers.facebook.com/documentation/threads/overview",
+            "https://developers.facebook.com/documentation/threads/troubleshooting",
+            "https://developers.facebook.com/documentation/threads/reference/publishing",
+            "https://developers.facebook.com/documentation/threads/get-started/get-access-tokens-and-permissions",
+            "https://developers.facebook.com/documentation/threads/get-started/long-lived-tokens",
+            "https://developers.facebook.com/documentation/threads/reference/debug",
+            "https://developers.facebook.com/docs/threads/insights"
+          ],
+          "status": "not_built",
+          "publishing_available": false,
+          "status_reason": "This app does not send posts to this channel yet.",
+          "publishable_content_types": []
+        },
+        {
+          "network": "x",
+          "display_name": "X account",
+          "version": "x-api-v2-2026-12-10-nrc71",
+          "api_version": "X API v2",
+          "verified_on": "2026-12-10",
+          "account_types": [
+            "x_user"
+          ],
+          "scopes": [
+            "tweet.read",
+            "tweet.write",
+            "users.read",
+            "media.write",
+            "offline.access"
+          ],
+          "pkce": "required",
+          "access_expiry": "OAuth 2.0 user access token lasts 2 h; offline.access issues a refresh token so the app renews it without asking the user again.",
+          "text_max_chars": 280,
+          "daily_post_cap": null,
+          "formats": [
+            {
+              "content_type": "text",
+              "support": "supported",
+              "enabled": true,
+              "note": "Up to 280 characters unless the account has X Premium; a link counts as 23 and CJK characters and emoji count as 2. Longer text is refused, never shortened.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "image",
+              "support": "supported",
+              "enabled": true,
+              "note": "Text plus one JPEG or PNG (NRC-71). X also takes GIF and WEBP, and an animated GIF up to 15 MB through the chunked upload; those are not built.",
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "image/jpeg",
+                "image/png"
+              ],
+              "max_bytes": 5242880,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "multi_image",
+              "support": "supported",
+              "enabled": false,
+              "note": "X allows up to 20 photos per post; not planned for NRC-71's first release.",
+              "max_items": 20,
+              "min_items": 2,
+              "mime_types": [
+                "image/jpeg",
+                "image/png",
+                "image/gif",
+                "image/webp"
+              ],
+              "max_bytes": 5242880,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "video",
+              "support": "supported",
+              "enabled": false,
+              "note": "0.5 s to 20 min for standard accounts (Premium: up to 6 h, 16 GB); H.264 High Profile, AAC, at most 1280x1024 and 60 fps.",
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "video/mp4"
+              ],
+              "max_bytes": 536870912,
+              "min_duration_seconds": null,
+              "max_duration_seconds": 1200,
+              "min_aspect_ratio": "1:3",
+              "max_aspect_ratio": "3:1"
+            },
+            {
+              "content_type": "short_video",
+              "support": "supported",
+              "enabled": false,
+              "note": "No separate type: publish a vertical video as VIDEO.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "story",
+              "support": "unsupported",
+              "enabled": false,
+              "note": null,
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "link",
+              "support": "supported",
+              "enabled": false,
+              "note": "Links go in the post text and are shortened with t.co (23 characters).",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            }
+          ],
+          "operations": {
+            "schedule": "unsupported",
+            "update": "unsupported",
+            "delete": "supported",
+            "analytics": "supported"
+          },
+          "restrictions": [
+            "Needs an X developer account and app (console.x.com) with OAuth 2.0 credentials; API use is billed pay-per-use. Until that is approved, no X account can be connected or published to.",
+            "POST /2/tweets: 100 requests per 15 min per user and 10,000 per 24 h per app. DELETE: 50 per 15 min per user.",
+            "Media is uploaded first (POST /2/media/upload) and attached by media_ids.",
+            "No native scheduling: the NRC-14 scheduler holds the post."
+          ],
+          "connector_ticket": "NRC-71",
+          "evidence": [
+            "https://docs.x.com/x-api/posts/create-post",
+            "https://docs.x.com/x-api/media/quickstart/best-practices",
+            "https://docs.x.com/resources/fundamentals/authentication/oauth-2-0/authorization-code",
+            "https://docs.x.com/x-api/fundamentals/rate-limits",
+            "https://docs.x.com/x-api/getting-started/getting-access"
+          ],
+          "status": "waiting_for_platform_approval",
+          "publishing_available": false,
+          "status_reason": "Waiting for platform access: the X connector (NRC-71) is built, but NRC's X app has no X API access and OAuth 2.0 credentials yet.",
+          "publishable_content_types": []
         }
       ]
     }
