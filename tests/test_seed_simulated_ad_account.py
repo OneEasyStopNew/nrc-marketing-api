@@ -33,7 +33,10 @@ from tests.publication_world import KEY, FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import API, Api, seed_social_world
 
 SITE = AdSitePreset(
-    label="[SYNTHETIC] Doral site", latitude=Decimal("25.819500"), longitude=Decimal("-80.355300")
+    # The label must equal a site of the study's facts (SYNTHETIC_FACTS["sites"]).
+    label="Synthetic Staging Site",
+    latitude=Decimal("25.819500"),
+    longitude=Decimal("-80.355300"),
 )
 
 
