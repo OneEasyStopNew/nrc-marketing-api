@@ -61,6 +61,8 @@ CONTENT_TYPES_BY_FORMAT: Final[Mapping[PostFormat, frozenset[ContentType]]] = Ma
             {ContentType.IMAGE, ContentType.MULTI_IMAGE, ContentType.SHORT_VIDEO}
         ),
         PostFormat.STORY_IMAGE: frozenset({ContentType.STORY}),
+        # A Reel approval covers its Reel only (NRC-9).
+        PostFormat.SHORT_VIDEO: frozenset({ContentType.SHORT_VIDEO}),
         PostFormat.TEXT: frozenset({ContentType.TEXT}),
     }
 )
@@ -70,6 +72,7 @@ DEFAULT_CONTENT_TYPE: Final[Mapping[PostFormat, ContentType]] = MappingProxyType
     {
         PostFormat.FEED_IMAGE: ContentType.IMAGE,
         PostFormat.STORY_IMAGE: ContentType.STORY,
+        PostFormat.SHORT_VIDEO: ContentType.SHORT_VIDEO,
         PostFormat.TEXT: ContentType.TEXT,
     }
 )

@@ -64,7 +64,10 @@ class ManifestContent(ApiModel):
     )
     caption: str | None
     language: Language
-    script: str | None = Field(description="No scripts yet (video formats); always null in v1.")
+    script: str | None = Field(
+        description="The version's video script (video formats, NRC-9); null for images and for "
+        "a video without one."
+    )
 
 
 class ManifestAccount(ApiModel):
@@ -128,6 +131,12 @@ class ManifestAsset(ApiModel):
     size_bytes: int
     width_px: int
     height_px: int
+    # Left out (not null) for images, so an image manifest and its hash stay as they were.
+    duration_ms: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Videos only (NRC-9): the inspected duration in milliseconds.",
+    )
 
 
 class ManifestStudy(ApiModel):
@@ -198,7 +207,8 @@ class ApprovalManifest(ApiModel):
     content: ManifestContent
     placement: ManifestPlacement
     asset: ManifestAsset | None = Field(
-        description="The version's image; null when none yet. With assets, the first of them."
+        description="The version's image, or for a video format its uploaded video "
+        "(video_asset_id); null when none yet. With assets, the first of them."
     )
     assets: list[ManifestAsset] | None = Field(
         default=None,
@@ -212,8 +222,10 @@ class ApprovalManifest(ApiModel):
     study: ManifestStudy
     policy: ManifestPolicy | None = Field(description="The active policy; null when none.")
     validation_runs: list[ManifestValidationRun] = Field(
-        description="Latest stored run per required input kind (brief, caption text, image). "
-        "With assets, one image run per image, in the images' order, each naming its asset_id."
+        description="Latest stored run per required input kind (brief, caption text, and the "
+        "image, or the video for a video format: the video run is the reference to the NRC-9 "
+        "validation that cleared asset). With assets, one image run per image, in the images' "
+        "order, each naming its asset_id."
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
         description="Usage authorizations of uploaded media in the version: the upload behind "
@@ -253,6 +265,10 @@ class BlockerCode(StrEnum):
     CAPTION_MISSING = "CAPTION_MISSING"
     # No stored image validation for this exact image under the active policy.
     IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
+    # A video format (NRC-9) whose version names no uploaded video.
+    VIDEO_MISSING = "VIDEO_MISSING"
+    # No stored video validation for this exact video under the active policy.
+    VIDEO_NOT_VALIDATED = "VIDEO_NOT_VALIDATED"
     MEDIA_AUTHORIZATION_MISSING = "MEDIA_AUTHORIZATION_MISSING"
     MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
     MEDIA_CHANNEL_NOT_PERMITTED = "MEDIA_CHANNEL_NOT_PERMITTED"
