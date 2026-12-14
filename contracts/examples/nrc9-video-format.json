@@ -148,6 +148,7 @@
       "approvable": true,
       "blockers": [],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
@@ -226,6 +227,7 @@
         }
       ],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
@@ -321,6 +323,7 @@
         }
       ],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
@@ -423,6 +426,7 @@
         }
       ],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
