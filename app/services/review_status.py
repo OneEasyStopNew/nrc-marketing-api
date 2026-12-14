@@ -8,8 +8,9 @@ statements here read the same tables the gate reads and follow its rules as clos
 Per creative version, "checks" are the newest succeeded run of each input kind with an outcome,
 preferring one against the active policy, as the gate picks them. A version is ready for review
 when no validation job of it is still open, its required kinds (brief; caption text when it has
-a caption; image for an image format) each have a run against the active policy, none FAILED,
-and its study is recruiting with the snapshot the version was written against.
+a caption; image for an image format, video for a video format) each have a run against the
+active policy, none FAILED, and its study is recruiting with the snapshot the version was written
+against.
 """
 
 from dataclasses import dataclass
@@ -47,6 +48,7 @@ from app.models import (
 )
 from app.models.enums import (
     TEXT_POST_FORMATS,
+    VIDEO_POST_FORMATS,
     ApprovalDecision,
     ExecutionState,
     Outcome,
@@ -57,7 +59,7 @@ from app.schemas.policies import PolicySummary
 from app.schemas.workspace_search import ApprovalCheck, DraftValidation, ReviewStatus
 from app.services.approval_gate import IMAGE_POST_FORMATS
 from app.services.creatives import visible_to
-from app.services.validations import IMAGE_JOB_KIND, INPUT_BY_JOB_KIND
+from app.services.validations import IMAGE_JOB_KIND, INPUT_BY_JOB_KIND, VIDEO_JOB_KIND
 
 # A validation job in one of these states has not stored its run yet.
 OPEN_JOB_STATES: Final = (
@@ -66,7 +68,7 @@ OPEN_JOB_STATES: Final = (
     ExecutionState.WAITING_PROVIDER,
     ExecutionState.CANCEL_REQUESTED,
 )
-VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, IMAGE_JOB_KIND)
+VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, IMAGE_JOB_KIND, VIDEO_JOB_KIND)
 # Outcome strictness, so the strictest of a version's runs is a max().
 _PASS, _NEEDS_REVIEW, _FAIL = 1, 2, 3
 
@@ -170,6 +172,7 @@ def version_checks(latest: CTE) -> CTE:
             func.bool_or(kind == ValidationInputKind.BRIEF).label("has_brief"),
             func.bool_or(kind == ValidationInputKind.TEXT).label("has_text"),
             func.bool_or(kind == ValidationInputKind.IMAGE).label("has_image"),
+            func.bool_or(kind == ValidationInputKind.VIDEO).label("has_video"),
             cast(func.sum(latest.c.findings), Integer).label("open_findings"),
             func.coalesce(
                 func.min(latest.c.run_id).filter(kind == ValidationInputKind.BRIEF),
@@ -240,6 +243,7 @@ def ready_for_review(
                 CreativeVersion.caption.is_not(None),
             ),
             or_(CreativeVersion.post_format.not_in(IMAGE_POST_FORMATS), checks.c.has_image),
+            or_(CreativeVersion.post_format.not_in(VIDEO_POST_FORMATS), checks.c.has_video),
             studies.c.recruiting,
             studies.c.snapshot_id == CreativeVersion.study_snapshot_id,
         ),
@@ -325,6 +329,16 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
         .limit(1)
         .scalar_subquery()
     )
+    # A video version's file is its chosen upload (NRC-9); it never has an image of its own.
+    chosen_video = (
+        select(cast(CreativeVersion.video_asset_id, String))
+        .where(
+            CreativeVersion.tenant_id == tenant_id,
+            CreativeVersion.creative_id == ranked.c.creative_id,
+            CreativeVersion.version == ranked.c.creative_version,
+        )
+        .scalar_subquery()
+    )
     fresh = func.coalesce(
         and_(
             ranked.c.decision == ApprovalDecision.APPROVE,
@@ -338,7 +352,7 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
                 ApprovalInvalidation.tenant_id == tenant_id,
                 ApprovalInvalidation.approval_id == ranked.c.id,
             ),
-            ranked.c.asset_id.is_not_distinct_from(newest_image),
+            ranked.c.asset_id.is_not_distinct_from(func.coalesce(chosen_video, newest_image)),
             # Only the kinds the approval recorded: the gate leaves the others out of the
             # manifest (image_text), so a run of one of those says nothing about the approval.
             ~exists().where(
