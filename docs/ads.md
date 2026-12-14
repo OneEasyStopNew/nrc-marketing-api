@@ -236,13 +236,8 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 - **Access**: Standard (now "Limited") access is enough for our own ad accounts; Advanced needs App
   Review (NRC-51).
 - **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
-<<<<<<< HEAD
   each study's IRB number and cap. Staging's `ADS_APPLY_HOSTS` is `www.nrcinc.com`, where NRC's
   study and apply pages live.
-- **Pending elsewhere:** link posts (NRC-63 and the web), audiences (NRC-53), spend reporting
-  (NRC-54).
-=======
-  each study's IRB number and cap.
 - **Pending elsewhere:** link posts (NRC-63 and the web), spend reporting (NRC-54).
 - **Needs NRC (NRC-53):** coordinates for the four site presets, with labels equal to the study's
   site names; confirmation that health recruitment ads run with no special ad category; and
@@ -251,7 +246,6 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
   `targeting.age_min/age_max`, `geo_locations.custom_locations[0]` (latitude, longitude, radius,
   unit), `targeting_automation.advantage_audience == 0`, no `interests`, and the campaign's
   `special_ad_categories == []`; confirm the sandbox accepts a 1-mile and a 15-mile radius.
->>>>>>> origin/main
 
 ## Rollback
 
