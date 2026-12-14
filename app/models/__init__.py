@@ -53,7 +53,14 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
-from app.models.usage import ProviderBalanceEntry
+from app.models.usage import (
+    BillingAlert,
+    ProviderBalanceEntry,
+    ProviderUsageBucket,
+    TenantAllocation,
+    UsageBalanceRecord,
+    UsageReconciliationRun,
+)
 from app.models.validation_only import (
     ClientCreative,
     ClientCreativeMedia,
@@ -87,6 +94,7 @@ __all__ = [
     "ApprovalInvalidation",
     "Asset",
     "AssetArchiveEvent",
+    "BillingAlert",
     "ChannelAccount",
     "ClientCreative",
     "ClientCreativeMedia",
@@ -125,6 +133,7 @@ __all__ = [
     "PostInsightMetric",
     "ProviderBalanceEntry",
     "ProviderSpend",
+    "ProviderUsageBucket",
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
@@ -144,13 +153,16 @@ __all__ = [
     "StudySnapshot",
     "Tenant",
     "TenantAdControl",
+    "TenantAllocation",
     "TenantPublishingPause",
     "TextSuggestion",
     "TextValidationSet",
     "ThreadsConnectSession",
     "TikTokAccountProfile",
     "TikTokConnectSession",
+    "UsageBalanceRecord",
     "UsageEvent",
+    "UsageReconciliationRun",
     "ValidationReport",
     "ValidationRun",
     "ValidationSpend",
