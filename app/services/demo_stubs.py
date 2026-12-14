@@ -288,12 +288,20 @@ class DemoStubs:
         return self._asset_view(record)
 
     async def list_media(
-        self, db: AsyncSession, ctx: TenantContext, *, before: datetime | None, limit: int
+        self,
+        db: AsyncSession,
+        ctx: TenantContext,
+        *,
+        before: datetime | None,
+        limit: int,
+        creative_id: UUID | None = None,
+        creative_version: int | None = None,
     ) -> MediaPage:
         """Finished generated images in the caller's studies, newest first.
 
         Pass the returned next_cursor as `before` to page back. Studies the caller cannot use
-        hide their images, the same as GET /assets/{asset_id}.
+        hide their images, the same as GET /assets/{asset_id}. creative_id and creative_version
+        filter like the real list, so another tenant's creative gives an empty page.
         """
         visible = sorted(
             (
@@ -303,6 +311,8 @@ class DemoStubs:
                 and record.study_id in ctx.study_ids
                 and self._is_done(record.started, self._timings.generation_seconds)
                 and (before is None or record.asset.created_at < before)
+                and (creative_id is None or record.creative_id == creative_id)
+                and (creative_version is None or record.creative_version == creative_version)
             ),
             key=lambda record: record.asset.created_at,
             reverse=True,
