@@ -3414,7 +3414,7 @@ def test_no_language_note_when_no_language_was_detected() -> None:
 # ---- the real IPB bundle (v1.1.0) -------------------------------------------------------------
 # The importer does not map "video" yet (NRC-4); until it does, the rules a video run should
 # select get the kind here, on the nodes of the imported graph. Nothing else is changed.
-BUNDLE_VIDEO_RULES = ("FACT-02", "IMG-01", "FED-07", "FED-08", "FED-09")
+BUNDLE_VIDEO_RULES = ("FACT-01", "FACT-02", "IMG-01", "FED-07", "FED-08", "FED-09")
 
 
 def _bundle_graph(video_rules: tuple[str, ...] = BUNDLE_VIDEO_RULES) -> PolicyGraphImport:
@@ -3560,6 +3560,26 @@ async def test_a_disclosure_shortfall_against_demo_values_goes_to_a_person(
     )
 
     assert (done["outcome"], _results(done)["FACT-02"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+
+
+@real_bundle
+async def test_an_age_range_on_screen_that_the_snapshot_does_not_approve_fails_the_facts_rule(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # FACT-01 is the bundle's id for what REC-08 checks in the test graph: the code reads the
+    # video's text against the snapshot's 18 to 75, whatever the model says.
+    wrong = ELIGIBILITY.replace("18 to 75", "18 to 80")
+    rig.ocr.lines = lambda ms: (wrong, DISCLOSURE)
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert (done["outcome"], _results(done)["FACT-01"]) == ("FAIL", "FAIL")
+    assert "18 to 75" in _finding(done, "FACT-01")["explanation"]
 
 
 @real_bundle

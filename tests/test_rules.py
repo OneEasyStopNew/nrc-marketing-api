@@ -1008,3 +1008,167 @@ def test_the_legacy_checks_catch_a_split_promise_too() -> None:
 
     assert _result_of(evaluation, "REC-05") is RuleResultValue.FAIL
     assert rules.PHRASE_AND_FACT_GAP in evaluation.coverage_gaps
+
+
+# ---- the bundle's own rule ids: FACT-02 (required wording) and FACT-01 (ages and payment) -------
+
+REQUIRED = FACTS.required_disclosures
+
+
+def _wording_rule(rule_id: str = rules.BUNDLE_DISCLOSURE_RULE_ID) -> rules.GraphRule:
+    return _graph_rule(rule_id, check_type=CheckType.DETERMINISTIC, gate=Gate.COMPLETENESS)
+
+
+def _with_wordings(*texts: str) -> StudyFacts:
+    return FACTS.model_copy(update={"required_disclosures": list(texts)})
+
+
+def test_the_bundles_disclosure_rule_passes_when_the_wording_is_there_up_to_whitespace() -> None:
+    text = "Join us.\nThis is a research study.   Taking part\nis voluntary. Ask the team."
+
+    evaluation = rules.evaluate_graph_rules(text, [_wording_rule()], FACTS)
+
+    assert (_result_of(evaluation, "FACT-02"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+def test_the_bundles_disclosure_rule_fails_without_the_wording_and_offers_it_back() -> None:
+    evaluation = rules.evaluate_graph_rules("Join our study.", [_wording_rule()], FACTS)
+
+    assert (_result_of(evaluation, "FACT-02"), evaluation.outcome) == (
+        RuleResultValue.FAIL,
+        Outcome.FAIL,
+    )
+    (finding,) = evaluation.findings
+    assert finding.suggested_correction == REQUIRED[0]
+
+
+def test_the_bundles_disclosure_rule_is_verbatim_not_the_two_phrases_of_the_test_graph() -> None:
+    # "research study" and "voluntary" are both there, the wording is not.
+    text = "A research study you can leave at any time: taking part is voluntary."
+
+    evaluation = rules.evaluate_graph_rules(text, [_wording_rule()], FACTS)
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.FAIL
+
+
+def test_a_different_case_is_not_the_approved_wording() -> None:
+    evaluation = rules.evaluate_graph_rules(REQUIRED[0].upper(), [_wording_rule()], FACTS)
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.FAIL
+
+
+def test_two_required_wordings_are_each_looked_for_on_their_own() -> None:
+    first, second = "Wording one is here.", "Wording two is here."
+    facts = _with_wordings(first, second)
+    rule = _wording_rule()
+
+    both = rules.evaluate_graph_rules(f"{second} {first}", [rule], facts)
+    one = rules.evaluate_graph_rules(first, [rule], facts)
+
+    assert _result_of(both, "FACT-02") is RuleResultValue.PASS
+    assert _result_of(one, "FACT-02") is RuleResultValue.FAIL
+    (finding,) = one.findings
+    assert finding.suggested_correction == second
+
+
+def test_a_snapshot_with_no_required_wording_leaves_the_disclosure_rule_unassessed() -> None:
+    evaluation = rules.evaluate_graph_rules("Anything.", [_wording_rule()], _with_wordings())
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.UNABLE_TO_ASSESS
+    assert [gap.reason for gap in evaluation.coverage_gaps] == [rules.NO_REQUIRED_WORDING]
+
+
+def test_the_test_graphs_disclosure_rule_keeps_its_own_phrases() -> None:
+    rule = _wording_rule("REC-07")
+
+    ok = rules.evaluate_graph_rules("A research study. Voluntary.", [rule], FACTS)
+    bad = rules.evaluate_graph_rules("Join our study.", [rule], FACTS)
+
+    assert (_result_of(ok, "REC-07"), _result_of(bad, "REC-07")) == (
+        RuleResultValue.PASS,
+        RuleResultValue.FAIL,
+    )
+
+
+def test_the_disclosure_rule_a_later_check_decides_skips_the_wording_match() -> None:
+    # The video's disclosure check settles FACT-02 (timing, size, contrast); the text of the
+    # video is not a caption.
+    evaluation = rules.evaluate_graph_rules(
+        "Nothing of it here.",
+        [_wording_rule()],
+        FACTS,
+        checked_elsewhere=frozenset({rules.BUNDLE_DISCLOSURE_RULE_ID}),
+    )
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.PASS
+    assert evaluation.findings == []
+
+
+@pytest.mark.parametrize(
+    ("text", "result"),
+    [
+        ("Adults aged 18 to 75 may join.", RuleResultValue.PASS),
+        ("Adults aged 18 to 80 may join.", RuleResultValue.FAIL),
+        ("Adults aged 30 to 40 may join.", RuleResultValue.NEEDS_REVIEW),
+    ],
+)
+def test_the_bundles_facts_rule_checks_the_age_range_like_the_test_graphs(
+    text: str, result: RuleResultValue
+) -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    evaluation = rules.evaluate_graph_rules(text, [rule], FACTS)
+
+    assert _result_of(evaluation, "FACT-01") is result
+
+
+def test_the_bundles_facts_rule_fails_a_payment_the_snapshot_does_not_approve() -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+    unpaid = FACTS.model_copy(update={"compensation_statement": None})
+
+    evaluation = rules.evaluate_graph_rules("Get $150 for joining.", [rule], unpaid)
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "$150"
+
+
+def test_a_payment_the_snapshot_approves_is_no_finding() -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+    paid = FACTS.model_copy(update={"compensation_statement": "Up to $150 for travel."})
+
+    evaluation = rules.evaluate_graph_rules("Get $150 for joining.", [rule], paid)
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.PASS
+
+
+def test_the_bundles_facts_rule_reads_both_of_its_methods() -> None:
+    # deterministic+semantic: a code hit fails it without the model, a clean text asks the model.
+    rule = _graph_rule("FACT-01", check_type=CheckType.SEMANTIC, gate=Gate.STUDY_FACTS)
+
+    hit = rules.evaluate_graph_rules("Adults aged 18 to 80 may join.", [rule], FACTS)
+    clean = rules.evaluate_graph_rules("Adults aged 18 to 75 may join.", [rule], FACTS)
+
+    assert _result_of(hit, "FACT-01") is RuleResultValue.FAIL
+    assert _result_of(clean, "FACT-01") is RuleResultValue.UNABLE_TO_ASSESS
+
+
+def test_different_age_ranges_across_texts_contradict_under_the_bundles_facts_rule() -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Adults aged 18 to 65 may join.", "Ages 30-75"), [rule], FACTS
+    )
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.FAIL
+
+
+def test_the_bundles_disclosure_rule_is_left_out_of_the_across_check() -> None:
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Nothing.", "Nothing."), [_wording_rule()], FACTS
+    )
+
+    assert "FACT-02" not in {item.rule_id for item in evaluation.rule_results}

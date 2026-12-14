@@ -907,8 +907,9 @@ async def _check(
                 ctx.target.facts,
                 reviewed.review,
                 # The disclosure check runs whenever the study requires wording; it settles
-                # these rules and a shortfall makes them stricter (_assemble).
-                checked_elsewhere=rules.VIDEO_DISCLOSURE_RULE_IDS
+                # the bundle's disclosure rule (not a wording match in the video's text) and a
+                # shortfall makes it stricter (_assemble).
+                checked_elsewhere=frozenset({rules.BUNDLE_DISCLOSURE_RULE_ID})
                 if _required_wordings(ctx)
                 else frozenset(),
             ),

@@ -171,8 +171,8 @@ PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
 PAYMENT_CHECK: Final = PHRASE_CHECKS[5]
 # The test graph's disclosure rule; its text check is FACT_CHECKS below.
 DISCLOSURE_RULE_ID: Final = "REC-07"
-# The IPB bundle's (v1.1.0) disclosure rule. It has no text check here: the bundle asks for each
-# required wording verbatim, which is not the research-and-voluntary patterns REC-07 looks for.
+# The IPB bundle's disclosure rule (legacy id REC-07): each required wording of the study appears
+# verbatim in the caption (_required_wording), not the research-and-voluntary patterns REC-07 uses.
 BUNDLE_DISCLOSURE_RULE_ID: Final = "FACT-02"
 # The rules a video's disclosure timing and readability check is merged into (every one the run
 # selected). Missing from the run's rules, the check's result is a coverage gap, never dropped.
@@ -182,6 +182,13 @@ _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bvoluntary\b", _FLAGS),
 )
 _FACTS_RULE: Final = "REC-08"
+# The IPB bundle's rule for the study's ages and payment (it has no legacy id).
+BUNDLE_FACTS_RULE_ID: Final = "FACT-01"
+# Both ids run the age and payment check, and the one that compares ages across texts.
+_FACTS_RULE_IDS: Final = frozenset({_FACTS_RULE, BUNDLE_FACTS_RULE_ID})
+NO_REQUIRED_WORDING: Final = (
+    "The study snapshot records no required disclosure, so there is nothing to check the text for."
+)
 _AGE_DASH: Final = r"\s*(?:to|and|[-\u2013])\s*"
 _AGE_RANGES: Final = tuple(
     re.compile(pattern, _FLAGS)
@@ -288,6 +295,18 @@ def _disclosure(text: str, facts: StudyFacts) -> list[Hit]:
     ]
 
 
+def _required_wording(text: str, facts: StudyFacts) -> list[Hit]:
+    # Each required wording of the snapshot, verbatim up to whitespace (the bundle's FACT-02). The
+    # snapshot's records hold the approved text with its hash, and the wordings are those of its
+    # language, so one hit per wording that is missing, each with the wording as its correction.
+    flat = " ".join(text.split())
+    return [
+        Hit(f'Does not include the required disclosure "{wording}".', correction=wording)
+        for wording in facts.required_disclosures
+        if wording.strip() and " ".join(wording.split()) not in flat
+    ]
+
+
 def _age_ranges(text: str) -> list[re.Match[str]]:
     # One range per place in the text: "aged 18 to 80 years old" matches two wordings but states
     # one range. The first wording to reach the numbers wins.
@@ -351,7 +370,9 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
 # policy_rules when NRC-4's schema lands.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {
     DISCLOSURE_RULE_ID: _disclosure,
+    BUNDLE_DISCLOSURE_RULE_ID: _required_wording,
     _FACTS_RULE: _study_facts,
+    BUNDLE_FACTS_RULE_ID: _study_facts,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
 TEXT_CHECKS: Final[Mapping[str, _Check]] = {
@@ -391,7 +412,9 @@ def evaluate_graph_rules(
     unassessed: dict[str, str] = {}
     not_applicable: dict[str, str] = {}
     for rule in rules:
-        outcome = _check_graph_rule(rule, text, facts, review)
+        outcome = _check_graph_rule(
+            rule, text, facts, review, skip_fact_check=rule.rule_id in checked_elsewhere
+        )
         if outcome == NOT_CHECKED and rule.rule_id in checked_elsewhere:
             hits[rule.rule_id] = []
         elif isinstance(outcome, str):
@@ -427,9 +450,11 @@ class TextPart:
 ACROSS_SEPARATOR: Final = " "
 # What can be split across texts: phrases and study facts. The disclosure check asks whether
 # wording is present, which is judged per text (and by the disclosure component), not here.
-_ACROSS_FACT_CHECKS: Final[Mapping[str, _Check]] = {_FACTS_RULE: _study_facts}
+_ACROSS_FACT_CHECKS: Final[Mapping[str, _Check]] = dict.fromkeys(_FACTS_RULE_IDS, _study_facts)
 _ACROSS_TEXT_CHECKS: Final[Mapping[str, _Check]] = {
-    rule_id: check for rule_id, check in TEXT_CHECKS.items() if rule_id != DISCLOSURE_RULE_ID
+    rule_id: check
+    for rule_id, check in TEXT_CHECKS.items()
+    if rule_id not in VIDEO_DISCLOSURE_RULE_IDS
 }
 NEEDS_MEANING_ACROSS: Final = (
     "Needs a review of meaning across the caption and the media; the model check has not run."
@@ -478,7 +503,9 @@ def evaluate_text_across(
     """The legacy checks (no policy context) of texts read together, as in
     evaluate_graph_rules_across; a rule without a hard-coded check is UNABLE_TO_ASSESS. The
     disclosure rule is left out."""
-    checked = {rule_id: rule for rule_id, rule in rules.items() if rule_id != DISCLOSURE_RULE_ID}
+    checked = {
+        rule_id: rule for rule_id, rule in rules.items() if rule_id not in VIDEO_DISCLOSURE_RULE_IDS
+    }
     hits = {
         rule_id: _hits_across(parts, _ACROSS_TEXT_CHECKS[rule_id], facts, rule_id)
         for rule_id in checked
@@ -513,7 +540,7 @@ def _hits_across(
             if span is not None and span.start < end_of_first and span.end > start_of_second:
                 explanation = f"{hit.explanation} Split across {first.label} and {second.label}."
                 found.append(replace(hit, span=None, explanation=explanation))
-    if rule_id == _FACTS_RULE:
+    if rule_id in _FACTS_RULE_IDS:
         found.extend(_conflicting_ages(parts, facts))
     return found
 
@@ -582,15 +609,24 @@ def rules_for_model(text: str, rules: Sequence[GraphRule], facts: StudyFacts) ->
 
 
 def _check_graph_rule(
-    rule: GraphRule, text: str, facts: StudyFacts, review: ModelReview | None
+    rule: GraphRule,
+    text: str,
+    facts: StudyFacts,
+    review: ModelReview | None,
+    *,
+    skip_fact_check: bool = False,
 ) -> list[Hit] | str | _NotApplicable:
     # The rule's hits (empty means checked and clean), the reason it can't be assessed, or why
     # it does not apply.
     content = rule.content
     if content is None:
         return RULE_NOT_LOADED
+    if rule.rule_id == BUNDLE_DISCLOSURE_RULE_ID and not any(
+        wording.strip() for wording in facts.required_disclosures
+    ):
+        return NO_REQUIRED_WORDING
     hits = _phrase_hits(content, text)
-    fact_check = FACT_CHECKS.get(rule.rule_id)
+    fact_check = None if skip_fact_check else FACT_CHECKS.get(rule.rule_id)
     if fact_check is not None:
         hits.extend(fact_check(text, facts))
     if content.exact_wording and _normalise(content.exact_wording) not in _normalise(text):
