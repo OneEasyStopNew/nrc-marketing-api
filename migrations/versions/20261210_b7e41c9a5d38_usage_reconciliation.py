@@ -33,7 +33,7 @@ reads jobs through the owner's existing provider_in_flight policy; owner-only SE
 provider_balance_entries and billing_alerts (usage_tenants) serve the second.
 
 Revision ID: b7e41c9a5d38
-Revises: c9e4b7a1d3f6
+Revises: c0e63dc86327
 Create Date: 2026-12-10 19:00:00.000000
 """
 
@@ -44,7 +44,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b7e41c9a5d38"
-down_revision: str | None = "c9e4b7a1d3f6"
+down_revision: str | None = "c0e63dc86327"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
