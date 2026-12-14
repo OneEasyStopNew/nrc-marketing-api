@@ -213,6 +213,8 @@ async def test_an_admin_connects_a_threads_profile_without_exposing_tokens(
 
     row = await _account_row(connection, world.a.tenant_id, account["id"])
     assert row.capability_version == RECORD.version
+    # NRC-13: the uninstall and data deletion callbacks find the account by this.
+    assert row.provider_user_id == USER_ID
     assert row.token_encrypted is not None
     assert LONG_TOKEN not in row.token_encrypted
     context = f"channel-account:{world.a.tenant_id}:{row.id}"

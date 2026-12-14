@@ -29,7 +29,7 @@ left out.
 | `import_study_snapshot` | Approved study snapshots (NRC-2), e.g. NRC's studies (NRC-64). |
 | `import_policy_graph`, `import_policy_bundle`, `build_policy_index` | A rule bundle and its index (NRC-4, NRC-5). |
 | `seed_demo` | Synthetic demo tenant (never on production). |
-| `reconcile_approvals`, `list_unknown_jobs`, `job_operations` | Recovery runbooks (`stuck-jobs.md`, `durable-jobs.md`). |
+| `reconcile_approvals`, `list_unknown_jobs` | Recovery runbooks (`stuck-jobs.md`, `durable-jobs.md`). Replay and settle are API calls (`operator` role). |
 
 The pod has the database-owner settings only (no API ConfigMap). A script that needs the API's
 settings (Cognito, providers) is not for this command.

@@ -11,21 +11,30 @@ Checked against **X API v2** on 10 Dec 2026:
 [media upload](https://docs.x.com/x-api/media/quickstart/best-practices),
 [rate limits](https://docs.x.com/x-api/fundamentals/rate-limits).
 
-## Status: waiting for platform access
+## Status: waiting for platform access (test accounts on staging)
 
-NRC does not have an X developer app with API access yet. Until it does:
+NRC does not have its own X app with API access yet. `X_ACCESS_MODE` picks what happens:
 
-- With no X settings, `POST /integrations/x/connect` answers 501 and `GET /channel-capabilities`
-  shows X as `waiting_for_platform_approval`.
-- X stays in `WAITING_FOR_PLATFORM_APPROVAL` (`app/services/channel_capabilities/__init__.py`):
-  every X account shows `connection_state: waiting_for_platform_approval`, publish checks answer
-  `ACCOUNT_NOT_PUBLISHABLE`, and `POST /publications` refuses X with `CHANNEL_NOT_SUPPORTED`.
-- `X_ACCESS_MODE=waiting` (the default) stores connected accounts as `PENDING_APP_REVIEW` with the
-  reason "Waiting for platform access"; the publish target refuses them with
-  `reason: waiting_for_platform_access`.
+| Mode | Connected accounts | Publishing |
+|---|---|---|
+| `waiting` (default, production) | `PENDING_APP_REVIEW`, "Waiting for platform access" | refused |
+| `test_only` (staging) | ids in `X_TEST_USER_IDS`: `TEST_ONLY`; any other: `PENDING_APP_REVIEW` | test accounts only |
+| `live` | same as `waiting` | refused |
 
-When X access is granted: set the settings below, `X_ACCESS_MODE=test_only` for the test account
-(`live` later), and remove X from `WAITING_FOR_PLATFORM_APPROVAL`.
+- With no X settings, `POST /integrations/x/connect` answers 501.
+- `GET /channel-capabilities` shows X as `waiting_for_platform_approval` in every mode (the channel
+  is not generally available); in `test_only` the reason says only the test accounts publish.
+- A waiting X account shows `connection_state: waiting_for_platform_approval` and publish checks
+  answer `ACCOUNT_NOT_PUBLISHABLE`. A `TEST_ONLY` account clears the gate for text and one image.
+  The rule lives in one place, `_waiting()` in `app/services/channel_capabilities/__init__.py`,
+  so publish checks, `POST /publications` and the account reads all agree.
+- Right before a send the publish target checks the current settings again and refuses any account
+  that is not a listed test account in `test_only` with `reason: waiting_for_platform_access`, so
+  switching the mode back or removing an id stops sends straight away.
+- Accounts belong to their tenant as usual; a listed test account connected by tenant A is not
+  visible to or usable by tenant B.
+- `live` has no path yet on purpose: it needs NRC's own X app, the write permissions and release
+  evidence. Until then it behaves as `waiting`.
 
 ## Setup (owner: whoever holds NRC's X developer app)
 
@@ -33,6 +42,7 @@ When X access is granted: set the settings below, `X_ACCESS_MODE=test_only` for 
 - Callback URL: `https://<api host>/webhooks/x/oauth/callback`, per environment.
 - Scopes requested: `tweet.read tweet.write users.read media.write offline.access`.
 - Settings: `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_OAUTH_REDIRECT_URI`, `X_ACCESS_MODE`,
+  `X_TEST_USER_IDS` (numeric X user ids, comma separated),
   `X_CONNECT_TTL_SECONDS`, plus the shared `WEB_APP_URL` and `TOKEN_ENCRYPTION_KEY`. In staging the
   client id and secret come from Secrets Manager (secret name `nrc/stg/x`, keys `client_id` and
   `client_secret`); the deploy workflow does not read it yet. See `.env.example`.

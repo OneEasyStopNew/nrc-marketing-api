@@ -12,7 +12,24 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.models.enums import ExecutionState, ValidationInputKind
+# The post insights enums live with the models (their tables use them); re-exported here.
+from app.models.enums import (
+    CanonicalMetric as CanonicalMetric,
+)
+from app.models.enums import (
+    CollectionError as CollectionError,
+)
+from app.models.enums import (
+    ExecutionState,
+    ValidationInputKind,
+)
+from app.models.enums import (
+    InsightPostStatus as InsightPostStatus,
+)
+from app.models.enums import (
+    MetricUnavailableReason as MetricUnavailableReason,
+)
+from app.schemas.channel_capabilities import ContentType
 from app.schemas.common import ApiModel, RequestModel
 
 # The longest date range one request may aggregate (bounded queries).
@@ -206,6 +223,24 @@ class SpendByModel(ApiModel):
     reserved_usd: UsdAmount
 
 
+class CostPerUsableOutput(ApiModel):
+    """Ledger committed spend of the jobs in scope per generated image that is usable.
+
+    Usable = the asset's latest finished image validation run (NRC-8, any date) passed. Each
+    asset counts once however often it was checked, and a copied (reused) run is one more run of
+    that asset, not another output. The spend includes estimates where the provider stated no
+    cost, as ledger_committed_usd does; it is never confirmed billing (NRC-42).
+    """
+
+    status: Literal["available"] = "available"
+    currency: Literal["USD"] = "USD"
+    usable_outputs: int = Field(description="Generated assets whose latest image check passed.")
+    cost_usd: UsdAmount | None = Field(
+        description="ledger_committed_usd / usable_outputs, rounded half up to a micro-USD; "
+        "null when no output is usable."
+    )
+
+
 class GenerationSpend(ApiModel):
     """Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), as USD decimals.
 
@@ -236,7 +271,9 @@ class GenerationSpend(ApiModel):
     )
     by_model: list[SpendByModel]
     confirmed_billed: Unavailable
-    cost_per_usable_output: Unavailable
+    cost_per_usable_output: Annotated[
+        CostPerUsableOutput | Unavailable, Field(discriminator="status")
+    ]
 
 
 class GenerationAnalytics(ApiModel):
@@ -269,6 +306,19 @@ class OutcomeCounts(ApiModel):
 class InputKindOutcomes(OutcomeCounts):
     status: Literal["available"] = "available"
     input_kind: ValidationInputKind
+
+
+class ImageOutcomes(InputKindOutcomes):
+    """Image validation runs (NRC-8) in the window, and the assets they checked.
+
+    runs..needs_review count runs, like brief and text: a run copied from an equal earlier
+    result is a run of its own (reused_runs says how many). The asset figures count each
+    checked asset once, by its latest finished run in the window.
+    """
+
+    assets_checked: int = Field(description="Distinct assets with an image run in the window.")
+    assets_passed: int = Field(description="Assets whose latest finished image run passed.")
+    reused_runs: int = Field(description="Runs copied from an equal earlier result (no new check).")
 
 
 class RuleIssue(ApiModel):
@@ -314,7 +364,7 @@ class ValidationAnalytics(ApiModel):
     sources: list[SourceFreshness]
     totals: OutcomeCounts
     by_input_kind: list[InputKindOutcomes] = Field(description="brief and text.")
-    image: Annotated[InputKindOutcomes | Unavailable, Field(discriminator="status")]
+    image: Annotated[ImageOutcomes | Unavailable, Field(discriminator="status")]
     rule_issues: list[RuleIssue] = Field(description="At most 20, most failures first.")
     rules_with_issues: int = Field(description="All rules with an issue, beyond the 20 shown.")
     coverage: CoverageSummary
@@ -334,18 +384,6 @@ class AnalyticsNetwork(StrEnum):
     YOUTUBE = "youtube"
     PINTEREST = "pinterest"
     SNAPCHAT = "snapchat"
-
-
-class CanonicalMetric(StrEnum):
-    VIEWS = "views"
-    IMPRESSIONS = "impressions"
-    REACH = "reach"
-    REACTIONS = "reactions"
-    COMMENTS = "comments"
-    SHARES = "shares"
-    SAVES = "saves"
-    CLICKS = "clicks"
-    WATCH_TIME = "watch_time"
 
 
 class MetricSupport(StrEnum):
@@ -370,18 +408,142 @@ class ChannelCapability(ApiModel):
     api_version: str
     checked_on: date
     connector_ticket: str
-    collecting: bool = Field(description="False until the connector and its insights poll ship.")
+    collecting: bool = Field(
+        description="True when the post insights job collects this network (Facebook, Instagram)."
+    )
     metrics: list[MetricCapability]
     notes: list[str]
     docs: list[str]
 
 
+class ApprovalCounts(ApiModel):
+    """Reviewer decisions recorded inside the window, in your studies."""
+
+    status: Literal["available"] = "available"
+    approved: int = Field(description="APPROVE decisions.")
+    approved_creatives: int = Field(description="Creatives with at least one APPROVE decision.")
+    fresh: int = Field(
+        description="Approvals not expired at as_of and with no recorded invalidation (an edit, "
+        "a newer decision, a changed rule). Dispatch re-checks freshness in full before sending."
+    )
+    rejected: int
+    changes_requested: int
+
+
+class NetworkCount(ApiModel):
+    network: AnalyticsNetwork
+    published: int
+
+
+class PublicationCounts(ApiModel):
+    """Publications to your visible accounts, of creatives in your studies."""
+
+    status: Literal["available"] = "available"
+    published: int = Field(
+        description="Confirmed by the network (PUBLISHED), not simulated, published inside the "
+        "window. Scheduled, processing, unknown and simulated posts never count."
+    )
+    published_by_network: list[NetworkCount]
+    simulated: int = Field(description="Sent to the demo simulator inside the window; excluded.")
+    unknown: int = Field(description="Due inside the window; outcome unknown (may be live).")
+    in_progress: int = Field(description="Due inside the window; scheduled or still sending.")
+    failed: int = Field(description="Due inside the window; failed, blocked or cancelled.")
+
+
+class MetricUnit(StrEnum):
+    COUNT = "count"
+    MILLISECONDS = "milliseconds"
+
+
+class PostMetric(ApiModel):
+    metric: CanonicalMetric
+    unit: MetricUnit
+    status: Literal["available", "unavailable"]
+    value: int | None = Field(description="Meta's lifetime value; null when unavailable.")
+    reason: MetricUnavailableReason | None
+    provider_metric: str | None = Field(description="Meta's name for it, e.g. post_media_view.")
+    collected_at: datetime | None = Field(description="When this value was read from Meta.")
+
+
+class PostFreshness(ApiModel):
+    period: Literal["lifetime"] = "lifetime"
+    post_status: InsightPostStatus | None = Field(description="Null until the first collection.")
+    collected_at: datetime | None = Field(description="Last collection that stored figures.")
+    last_attempt_at: datetime | None
+    last_error: CollectionError | None
+    api_version: str | None = Field(description="Graph API version of the last collection.")
+    complete: bool = Field(description="The last collection had every collected metric.")
+
+
+class PostEngagement(ApiModel):
+    publication_id: UUID
+    creative_id: UUID
+    channel_account_id: UUID
+    account_name: str
+    network: AnalyticsNetwork
+    content_type: ContentType
+    published_at: datetime
+    published_day: date = Field(description="Local day of published_at in the window's zone.")
+    permalink_url: str | None
+    freshness: PostFreshness
+    metrics: list[PostMetric] = Field(description="Every canonical metric, in a fixed order.")
+
+
+class MetricTotal(ApiModel):
+    metric: CanonicalMetric
+    unit: MetricUnit
+    additive: bool = Field(
+        description="False for reach: people reached by two posts are not added up, so total "
+        "is null."
+    )
+    total: int | None = Field(description="Sum over posts_reporting; null when not additive.")
+    posts_reporting: int
+    posts_unavailable: int = Field(description="Posts in the group without this metric.")
+
+
+class AccountEngagement(ApiModel):
+    channel_account_id: UUID
+    account_name: str
+    network: AnalyticsNetwork
+    posts: int
+    metrics: list[MetricTotal]
+
+
+class NetworkEngagement(ApiModel):
+    network: AnalyticsNetwork
+    posts: int
+    metrics: list[MetricTotal]
+
+
+class DayEngagement(ApiModel):
+    day: date = Field(description="Local publish day in the window's time_zone.")
+    network: AnalyticsNetwork
+    posts: int
+    metrics: list[MetricTotal]
+
+
+class SocialEngagement(ApiModel):
+    """Lifetime engagement of confirmed posts published inside the window, as last collected.
+
+    Figures are per network: there is no total across networks (views and reach mean different
+    things on each). A metric Meta didn't give is unavailable with a reason, never 0.
+    """
+
+    status: Literal["available"] = "available"
+    networks_collected: list[AnalyticsNetwork]
+    posts_total: int = Field(description="Posts counted, also beyond the ones listed.")
+    posts: list[PostEngagement] = Field(description="At most 100, newest first.")
+    by_account: list[AccountEngagement]
+    by_network: list[NetworkEngagement]
+    by_day: list[DayEngagement] = Field(description="Days with posts only, per network.")
+
+
 class SocialAnalytics(ApiModel):
     window: AnalyticsWindow
     sources: list[SourceFreshness]
-    approvals: Unavailable
-    publications: Unavailable
-    engagement: Unavailable
+    approvals: Annotated[ApprovalCounts | Unavailable, Field(discriminator="status")]
+    publications: Annotated[PublicationCounts | Unavailable, Field(discriminator="status")]
+    engagement: Annotated[SocialEngagement | Unavailable, Field(discriminator="status")]
     per_post_usage: Unavailable
     cost_per_published_post: Unavailable
     channel_capabilities: list[ChannelCapability]
