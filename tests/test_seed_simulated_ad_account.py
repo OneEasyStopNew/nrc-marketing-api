@@ -20,7 +20,7 @@ from app.models import SocialSetAdAccount
 from app.models.ad_runs import AdStep
 from app.models.channel_accounts import AccountState
 from app.services import ad_runs
-from app.services.ad_audience import PresetAudiencePolicy
+from app.services.ad_audience import build_audience_policy
 from app.services.meta_ads import ad_account_token, capabilities
 from app.services.providers.meta_ads_api import SimulatedMetaAds
 from scripts.seed_simulated_ad_account import (
@@ -68,7 +68,7 @@ def app_overrides(
         api=simulator,
         cipher=TokenCipher(SecretStr(KEY)),
         settings=settings,
-        audience=PresetAudiencePolicy({"doral": SITE}),
+        audience=build_audience_policy(settings),
         guard=guard,
         clock=lambda: datetime.now(UTC),
     )
@@ -220,7 +220,7 @@ async def test_a_post_runs_as_a_simulated_ad_on_the_seeded_account_and_says_so(
         headers=auth("publisher-a", tenant, **{"Idempotency-Key": uuid4().hex}),
         json={
             "publication_id": str(publication["publication_id"]),
-            "audience": {"site_key": "doral", "radius_miles": 15, "age_min": 18, "age_max": 65},
+            "audience": {"site_key": "doral", "radius_miles": 15, "age_min": 18, "age_max": 64},
             "budget_type": "DAILY",
             "budget_amount": 2000,
             "start_at": start.isoformat(),
