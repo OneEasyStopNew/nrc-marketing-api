@@ -53,6 +53,7 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
+from app.models.usage import ProviderBalanceEntry
 from app.models.validation_only import (
     ClientCreative,
     ClientCreativeMedia,
@@ -120,6 +121,7 @@ __all__ = [
     "PolicySourceClause",
     "PostInsightCollection",
     "PostInsightMetric",
+    "ProviderBalanceEntry",
     "ProviderSpend",
     "Publication",
     "PublicationAccountBackoff",
