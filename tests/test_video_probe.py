@@ -27,6 +27,7 @@ from app.services.video_probe import (
     VideoDecodeTimeoutError,
     VideoProbeTimeoutError,
     VideoProbeUnavailableError,
+    check_audio_decodes,
     check_decodes,
     check_signature,
     inspect_video,
@@ -594,6 +595,82 @@ async def test_a_missing_decoder_is_unavailable_not_corrupt(tmp_path: Path) -> N
 
     with pytest.raises(VideoProbeUnavailableError, match="not available"):
         await check_decodes(clip, _settings(video_decode_binary="no-such-decoder"))
+
+
+# ---- The audio decode check (the video job runs it before it pays for a transcription)
+
+
+@needs_ffmpeg
+async def test_the_sound_of_an_intact_clip_decodes(clips: dict[str, Path]) -> None:
+    await check_audio_decodes(clips["ok"], _settings())
+
+
+@needs_ffmpeg
+async def test_damaged_sound_data_is_refused_as_corrupt(tmp_path: Path) -> None:
+    # A file of sound alone: damage in the middle of the data is damage in the sound.
+    good = tmp_path / "sound.m4a"
+    _ffmpeg(*_audio_input(), "-c:a", "aac", str(good))
+    data = bytearray(good.read_bytes())
+    middle = len(data) // 2
+    data[middle : middle + 1500] = b"\xab" * 1500
+    damaged = tmp_path / "damaged.m4a"
+    damaged.write_bytes(bytes(data))
+
+    with pytest.raises(MediaRejectedError, match="not a valid") as raised:
+        await check_audio_decodes(damaged, _settings())
+
+    assert raised.value.code == "VIDEO_CORRUPT"
+
+
+@needs_ffmpeg
+async def test_a_clip_without_sound_has_nothing_to_decode_and_is_refused(
+    clips: dict[str, Path],
+) -> None:
+    # The job only asks for a clip that has sound; a silent one is not "sound that decodes".
+    with pytest.raises(MediaRejectedError, match="not a valid"):
+        await check_audio_decodes(clips["silent"], _settings())
+
+
+async def test_a_missing_decoder_for_the_audio_check_is_unavailable_not_corrupt(
+    tmp_path: Path,
+) -> None:
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"\x00")
+
+    with pytest.raises(VideoProbeUnavailableError, match="not available"):
+        await check_audio_decodes(clip, _settings(video_decode_binary="no-such-decoder"))
+
+
+async def test_the_audio_check_decodes_only_the_first_audio_track_to_nowhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    async def fake(argv: list[str], **kwargs: Any) -> bytes:
+        seen["argv"] = argv
+        return b""
+
+    monkeypatch.setattr(video_probe, "run_limited", fake)
+    await check_audio_decodes(tmp_path / "a.mp4", _settings())
+
+    argv = seen["argv"]
+    assert argv[argv.index("-protocol_whitelist") + 1] == "file"
+    assert "-xerror" in argv
+    assert argv[argv.index("-map") + 1] == "0:a:0"
+    assert "-vn" in argv
+    assert argv[-3:] == ["-f", "null", "-"]
+
+
+async def test_the_audio_check_timing_out_is_unavailable_and_retryable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(argv: list[str], **kwargs: Any) -> bytes:
+        raise VideoProbeTimeoutError("timed out")
+
+    monkeypatch.setattr(video_probe, "run_limited", slow)
+
+    with pytest.raises(VideoDecodeTimeoutError, match="timed out"):
+        await check_audio_decodes(tmp_path / "a.mp4", _settings())
 
 
 async def test_the_decoder_is_local_only_bounded_and_stops_at_the_first_error(
