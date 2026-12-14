@@ -442,6 +442,7 @@ async def test_capabilities_list_formats_and_text_limits(
         ("instagram", "story_image", "image/jpeg"),
         ("facebook", "short_video", "video/mp4"),
         ("instagram", "short_video", "video/mp4"),
+        ("facebook", "text", None),
     ]
     assert body["text_limits"] == {
         "prompt_max_chars": 4000,

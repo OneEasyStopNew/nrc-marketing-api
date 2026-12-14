@@ -5,7 +5,7 @@ INSERT grants on creative_versions cover the new column; it still cannot UPDATE 
 Downgrade drops the column and every version's video script (see docs/migrations.md).
 
 Revision ID: 0ac5b617e07b
-Revises: e9b4d2a68c15
+Revises: c9e4b7a1d3f6
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0ac5b617e07b"
-down_revision: str | None = "e9b4d2a68c15"
+down_revision: str | None = "c9e4b7a1d3f6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

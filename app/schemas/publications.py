@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import Field, NaiveDatetime, StringConstraints, model_validator
 
 from app.models.channel_accounts import AccountChannel
+from app.models.enums import CreativeKind
 from app.models.publications import (
     GRAPH_ID_PATTERN,
     MAX_PUBLICATION_ITEMS,
@@ -102,7 +103,7 @@ class PublicationRequest(ScheduleInput):
         description="Must be a placement the approval covers: a story_image approval publishes "
         "as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, "
         "details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: "
-        "image for feed_image, story for story_image.",
+        "image for feed_image, story for story_image, text for text.",
     )
     asset_id: UUID | None = Field(
         default=None,
@@ -128,9 +129,8 @@ class PublicationRequest(ScheduleInput):
         if self.asset_ids is not None:
             raise ValueError("asset_ids goes with multi_image only")
         if kind is None:
-            # Derived from the approved post format at scheduling: image or story, one item.
-            if self.asset_id is None:
-                raise ValueError("a post without content_type needs asset_id")
+            # Derived from the approved post format at scheduling: image or story with asset_id,
+            # text without; the approval guard refuses media that differ from the approved ones.
             return self
         text_only = kind is PublicationContentType.TEXT
         if text_only and self.asset_id is not None:
@@ -149,6 +149,12 @@ class PublicationRequest(ScheduleInput):
 
 class PublicationCreate(PublicationRequest):
     channel_account_id: UUID
+    # A batch (NRC-68) is for generated creatives only, so only a single publication takes it.
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="client_creative: creative_id is a validation-only creative "
+        "(/client-creatives, NRC-40) approved with creative_kind client_creative.",
+    )
 
 
 class PublicationReschedule(ScheduleInput):
@@ -227,6 +233,9 @@ class PublicationSummary(ApiModel):
     batch_id: UUID | None = Field(
         description="NRC-68: the batch it was created in (POST /publication-batches); null for "
         "a publication created on its own."
+    )
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
     )
     creative_id: UUID
     creative_version: int

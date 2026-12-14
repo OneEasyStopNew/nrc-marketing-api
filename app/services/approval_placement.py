@@ -16,7 +16,7 @@ Where each field comes from:
   posts (none yet).
 - post_format: the version's, bound by the manifest. It decides which content types the
   approval may be published as (CONTENT_TYPES_BY_FORMAT, NRC-32): a Story approval covers a
-  Story only, and a feed approval never covers a Story.
+  Story only, a feed approval never covers a Story, and a text approval covers a text post only.
 
 NRC-68: an approval-manifest-v2 covers several accounts (placement.channel_accounts). A dispatch
 is then compared with the placement of its own account: that account's network and id, and the
@@ -53,15 +53,17 @@ REQUIRED_FIELDS: Final = frozenset({PlacementField.CHANNEL_ACCOUNT_ID})
 
 # The content types each approved post format may be published as. Feed formats cover feed
 # posts; the approved media (asset_ids) still has to match, so a feed_image approval in practice
-# covers its image post. A format missing here covers nothing (fail closed).
+# covers its image post. A text approval (NRC-14) covers a text post only, and only it does, as
+# check_post_format requires. A format missing here covers nothing (fail closed).
 CONTENT_TYPES_BY_FORMAT: Final[Mapping[PostFormat, frozenset[ContentType]]] = MappingProxyType(
     {
         PostFormat.FEED_IMAGE: frozenset(
-            {ContentType.TEXT, ContentType.IMAGE, ContentType.MULTI_IMAGE, ContentType.SHORT_VIDEO}
+            {ContentType.IMAGE, ContentType.MULTI_IMAGE, ContentType.SHORT_VIDEO}
         ),
         PostFormat.STORY_IMAGE: frozenset({ContentType.STORY}),
         # A Reel approval covers its Reel only (NRC-9).
         PostFormat.SHORT_VIDEO: frozenset({ContentType.SHORT_VIDEO}),
+        PostFormat.TEXT: frozenset({ContentType.TEXT}),
     }
 )
 # What a publication that names no content_type is published as.
@@ -70,6 +72,7 @@ DEFAULT_CONTENT_TYPE: Final[Mapping[PostFormat, ContentType]] = MappingProxyType
         PostFormat.FEED_IMAGE: ContentType.IMAGE,
         PostFormat.STORY_IMAGE: ContentType.STORY,
         PostFormat.SHORT_VIDEO: ContentType.SHORT_VIDEO,
+        PostFormat.TEXT: ContentType.TEXT,
     }
 )
 

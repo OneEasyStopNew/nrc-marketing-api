@@ -22,12 +22,24 @@ from app.models.enums import (
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
 
+ONE_PERSON_MODE_DESCRIPTION: Final = (
+    "The tenant lets one login holding every capability approve and activate its own work "
+    "(NRC-65). Off unless an operator turned it on."
+)
+ACTS_ALONE_DESCRIPTION: Final = (
+    "One-person mode is on and this login holds every capability: it may approve its own post, "
+    "activate or resume its own ads, approve its own budget change and approve and activate "
+    "its own rule bundle. False means a second person is needed as before."
+)
+
 
 class TenantMembershipRead(ApiModel):
     tenant_id: UUID
     tenant_name: str
     roles: list[Role]
     capabilities: list[Capability]
+    one_person_mode: bool = Field(description=ONE_PERSON_MODE_DESCRIPTION)
+    acts_alone: bool = Field(description=ACTS_ALONE_DESCRIPTION)
 
 
 class MeRead(ApiModel):
@@ -109,6 +121,9 @@ class StudyFacts(ApiModel):
     required_disclosure_records: list[ApprovedWording]
     compensation_statement: str | None = None
     contact_url: str | None = None
+    protocol_number: str | None = Field(
+        default=None, description="The sponsor's protocol number, as the source gives it."
+    )
     # IRB flag (NRC-67). A post that names the sponsor or one of irb_terms (the study's own
     # investigational product or laboratory) gets a "Needs IRB" flag; irb_review_every_post
     # flags every post of the study. The flag never blocks. Absent in older snapshots.
@@ -182,9 +197,13 @@ class StudySnapshotRead(ApiModel):
 class PostFormatOption(ApiModel):
     channel: Channel
     post_format: PostFormat
-    aspect_ratio: str
-    width_px: int
-    height_px: int
+    has_image: bool = Field(
+        description="False for a text post (the caption is the whole post, so the image fields "
+        "below are null) and for a video format (media_kind says video; no image is generated)."
+    )
+    aspect_ratio: str | None
+    width_px: int | None
+    height_px: int | None
     link_fields: list[BriefField] = Field(
         description="A post with a link fills all of these, or none. Not enforced on save; "
         "missing ones show in the creative's brief_issues."
@@ -193,21 +212,21 @@ class PostFormatOption(ApiModel):
         description="Brief fields this channel has no place for; saving one is refused "
         "(422, type not_on_channel). Instagram posts carry no link."
     )
-    mime_type: str = Field(
+    mime_type: str | None = Field(
         description="Image formats: the type generated images are stored as (image/png, or "
         "image/jpeg on Instagram, which takes JPEG only). Video formats: the type the uploaded "
-        "video must be (video/mp4)."
+        "video must be (video/mp4). Null for a text post."
     )
-    media_kind: MediaKind = Field(
+    media_kind: MediaKind | None = Field(
         description="image: the version's image is generated or attached. video: the version "
-        "takes an uploaded video and is never generated."
+        "takes an uploaded video and is never generated. Null for a text post."
     )
     min_duration_seconds: int | None = Field(
-        description="Video formats: the shortest video the channel takes. Null for images."
+        description="Video formats: the shortest video the channel takes. Null otherwise."
     )
     max_duration_seconds: int | None = Field(
         description="Video formats: the longest video the channel takes; uploads have their own "
-        "limit too (GET /assets/upload-limits). Null for images."
+        "limit too (GET /assets/upload-limits). Null otherwise."
     )
 
 
@@ -216,6 +235,8 @@ class ContextRead(ApiModel):
     tenant_name: str
     roles: list[Role]
     capabilities: list[Capability]
+    one_person_mode: bool = Field(description=ONE_PERSON_MODE_DESCRIPTION)
+    acts_alone: bool = Field(description=ACTS_ALONE_DESCRIPTION)
     studies: list[StudySnapshotRead]
     languages: list[Language]
     post_formats: list[PostFormatOption]

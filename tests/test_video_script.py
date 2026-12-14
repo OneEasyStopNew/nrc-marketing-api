@@ -21,7 +21,7 @@ API = "/v1/marketing"
 CREATIVES = f"{API}/creatives"
 SCRIPT = "Nurse: Do you have high blood pressure?\nOn screen: This is a research study."
 REVISION = "0ac5b617e07b"
-PREVIOUS_REVISION = "e9b4d2a68c15"
+PREVIOUS_REVISION = "c9e4b7a1d3f6"
 
 
 def _draft(world: World, **fields: Any) -> dict[str, Any]:

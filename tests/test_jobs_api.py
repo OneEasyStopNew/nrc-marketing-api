@@ -191,6 +191,69 @@ async def test_study_whose_approved_end_passed_is_not_eligible(
     assert _error(response)["details"] == {"reason": "STUDY_CLOSED"}
 
 
+async def _add_snapshot(
+    connection: AsyncConnection, snapshot_id: UUID, version: int, facts_patch: str
+) -> None:
+    # As the owner: the study's next snapshot, a copy of the seeded one with facts_patch merged.
+    await connection.execute(text("RESET ROLE"))
+    await connection.execute(
+        text(
+            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, title, title_source,"
+            " recruitment_status, language, facts, source_ref, approved_by, approved_at,"
+            " is_synthetic)"
+            " SELECT gen_random_uuid(), tenant_id, study_id, :version, title, 'source',"
+            " recruitment_status, language, facts || CAST(:patch AS jsonb),"
+            " source_ref, approved_by, approved_at, true"
+            " FROM study_snapshots WHERE id = :id"
+        ),
+        {"id": snapshot_id, "version": version, "patch": facts_patch},
+    )
+    await connection.execute(text("SET LOCAL ROLE marketing_app"))
+
+
+@pytest.mark.parametrize(
+    ("facts_patch", "missing"),
+    [
+        ('{"approved_claims": [], "approved_claim_records": []}', ["approved_claims"]),
+        (
+            '{"required_disclosures": [], "required_disclosure_records": []}',
+            ["required_disclosures"],
+        ),
+    ],
+)
+async def test_internal_draft_study_cannot_generate_until_its_wording_is_approved(
+    sessions: Sessions,
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    facts_patch: str,
+    missing: list[str],
+) -> None:
+    # NRC-72 option B: an imported study without approved claims or required disclosures is an
+    # internal draft. Its drafts can be written and validated, but never generate.
+    creative_id = await _creative(client, auth, world.a, sessions)
+    await _add_snapshot(connection, world.a.snapshot_id, 2, facts_patch)
+
+    refused = await _post_job(client, auth, world, creative_id)
+    eligibility = await client.get(
+        f"/v1/marketing/creatives/{creative_id}/generation-eligibility",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+    # Snapshot 3 brings the approved wording back (the seeded facts as they were).
+    await _add_snapshot(connection, world.a.snapshot_id, 3, "{}")
+    allowed = await _post_job(client, auth, world, creative_id)
+
+    assert refused.status_code == 409, refused.text
+    assert _error(refused)["code"] == "GENERATION_NOT_ELIGIBLE"
+    assert _error(refused)["details"] == {"reason": "STUDY_NOT_READY", "missing": missing}
+    assert (eligibility.json()["eligible"], eligibility.json()["reason"]) == (
+        False,
+        "STUDY_NOT_READY",
+    )
+    assert allowed.status_code == 202, allowed.text
+
+
 async def test_brief_that_failed_validation_is_not_eligible(
     sessions: Sessions,
     client: httpx.AsyncClient,

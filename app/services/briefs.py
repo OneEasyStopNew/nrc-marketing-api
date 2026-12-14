@@ -12,7 +12,15 @@ from types import MappingProxyType
 from typing import Final
 
 from app.core.errors import FieldValidationError
-from app.models.enums import BriefField, Channel, FormatSpec, MediaKind, PostFormat, format_spec
+from app.models.enums import (
+    BriefField,
+    Channel,
+    FormatSpec,
+    MediaKind,
+    PostFormat,
+    TextFormatSpec,
+    brief_spec,
+)
 from app.schemas.creatives import BriefIssue, BriefIssueCode
 from app.schemas.tenancy import StudyFacts
 
@@ -30,8 +38,8 @@ _MEDIA_FIELDS: Final = MappingProxyType(
 )
 
 
-def _spec(channel: Channel, post_format: PostFormat) -> FormatSpec:
-    spec = format_spec(channel, post_format)
+def _spec(channel: Channel, post_format: PostFormat) -> FormatSpec | TextFormatSpec:
+    spec = brief_spec(channel, post_format)
     if spec is None:
         # Stored versions passed CreativeCreate's check, so this is a data or code bug.
         raise ValueError(f"no format spec for {channel.value!r} {post_format.value!r}")
@@ -101,7 +109,11 @@ def check_format_fields(
     Raises:
         FieldValidationError: the first such field that is filled.
     """
-    media = _spec(channel, post_format).media_kind
+    spec = _spec(channel, post_format)
+    if isinstance(spec, TextFormatSpec):
+        # A text post has no media; its caption is the whole post.
+        return
+    media = spec.media_kind
     for name, kind in _MEDIA_FIELDS.items():
         if kind is not media and values.get(name) is not None:
             raise FieldValidationError(

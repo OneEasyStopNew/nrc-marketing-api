@@ -96,7 +96,12 @@ CAPABILITIES: Final = MappingProxyType(
             requires_media=False,
             image=True,
             video=True,
-            formats=[PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE, PostFormat.SHORT_VIDEO],
+            formats=[
+                PostFormat.FEED_IMAGE,
+                PostFormat.STORY_IMAGE,
+                PostFormat.SHORT_VIDEO,
+                PostFormat.TEXT,
+            ],
             image_mime_types=["image/jpeg", "image/png"],
             max_image_bytes=None,
             min_aspect_ratio=None,
