@@ -17,6 +17,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "nrc.apiName" -}}{{ .Values.api.name | default (printf "%s-api" .Release.Name) }}{{- end -}}
 {{- define "nrc.workerName" -}}{{ .Values.worker.name | default (printf "%s-worker" .Release.Name) }}{{- end -}}
 {{- define "nrc.adSpendSyncName" -}}{{ .Values.adSpendSync.name | default (printf "%s-ad-spend-sync" .Release.Name) }}{{- end -}}
+{{- define "nrc.postInsightsName" -}}{{ .Values.postInsights.name | default (printf "%s-post-insights" .Release.Name) }}{{- end -}}
 {{- define "nrc.uploadCleanupName" -}}{{ .Values.uploadCleanup.name | default (printf "%s-upload-cleanup" .Release.Name) }}{{- end -}}
 {{- define "nrc.mediaWorkerName" -}}{{ .Values.mediaWorker.name | default (printf "%s-media-worker" .Release.Name) }}{{- end -}}
 {{- define "nrc.policyWorkerName" -}}{{ .Values.policyWorker.name | default (printf "%s-policy-worker" .Release.Name) }}{{- end -}}
@@ -83,4 +84,17 @@ JWKS, Bedrock, Higgsfield and its output CDN) and the node's Pod Identity agent 
   ports:
     - {protocol: TCP, port: {{ .podIdentityAgent.port }}}
 {{- end }}
+{{- end -}}
+
+{{/* ADS_MODE=simulator keeps every ad object in one API process's memory, so create, activate
+and pause must reach the same pod: refuse more than one API replica or an HPA (Vishnu, #111). */}}
+{{- define "nrc.adsSimulatorGuard" -}}
+{{- if eq (toString (.Values.env.ADS_MODE | default "off")) "simulator" -}}
+{{- if .Values.api.hpa.enabled -}}
+{{- fail "ADS_MODE=simulator keeps ad objects in one API pod's memory: api.hpa.enabled must be false" -}}
+{{- end -}}
+{{- if ne (int .Values.api.replicas) 1 -}}
+{{- fail (printf "ADS_MODE=simulator keeps ad objects in one API pod's memory: api.replicas must be 1, not %v" .Values.api.replicas) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

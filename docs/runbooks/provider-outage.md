@@ -26,8 +26,8 @@ What to do:
 2. Long outage (more than the 15 min deadline): new jobs will fail `DEADLINE_EXCEEDED` with no
    charge, which is the intended behaviour; tell the frontend team that generation is down.
    To stop provider calls completely, use the generation pause in [cost-spike.md](cost-spike.md).
-3. After it recovers: `python -m scripts.list_unknown_jobs` and replay or settle each job
-   ([durable-jobs.md](durable-jobs.md)).
+3. After it recovers: `python -m scripts.list_unknown_jobs`, then replay or settle each job through
+   the API with the `operator` role ([durable-jobs.md](durable-jobs.md)).
 4. Key rejected (401): rotate `nrc/stg/higgsfield` in Secrets Manager (`HIGGSFIELD_API_KEY`,
    `<key-id>:<key-secret>`), then `kubectl -n nrc-marketing rollout restart deploy/connector-worker`;
    the key is read at startup only.
