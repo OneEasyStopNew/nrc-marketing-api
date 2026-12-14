@@ -375,8 +375,9 @@ async def test_csv_keeps_estimated_and_confirmed_spend_apart_and_nulls_empty(
     assert _cell(rows, "validation", "totals", "runs") == "0"
     for rate in ("pass_rate", "fail_rate", "needs_review_rate"):
         assert _cell(rows, "validation", "totals", rate) == ""
-    # Social figures wait on their connectors: unavailable with a reason, not zero.
-    assert _cell(rows, "social", "engagement", "status") == "unavailable"
+    # Per-post usage waits on NRC-42: unavailable with a reason, not zero. Engagement is live.
+    assert _cell(rows, "social", "per_post_usage", "status") == "unavailable"
+    assert _cell(rows, "social", "engagement", "status") == "available"
 
 
 async def test_spend_is_left_out_for_a_requester_without_spend_read(
