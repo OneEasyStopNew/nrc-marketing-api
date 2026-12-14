@@ -12,11 +12,8 @@ on that one column too (the others it writes were granted by the LinkedIn and Yo
 No new table or policy: RLS and the table grants cover the new column. A nullable column without
 a default is a catalog-only change.
 
-down_revision is this branch's head for development. It gets re-pointed to the end of the
-release chain before merge (docs/merge-order.md).
-
 Revision ID: b5c2e8f41a07
-Revises: 7d3e5a91c2b4
+Revises: 11a8e974180e
 Create Date: 2026-12-10 16:00:00.000000
 """
 
@@ -27,7 +24,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "b5c2e8f41a07"
-down_revision: str | None = "7d3e5a91c2b4"
+down_revision: str | None = "11a8e974180e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
