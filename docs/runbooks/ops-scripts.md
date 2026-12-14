@@ -24,6 +24,7 @@ left out.
 |---|---|
 | `ensure_db_roles` | The two login roles (the migration job runs it first). |
 | `grant_access` | Members, roles and studies of a tenant (README "Access"). |
+| `set_display_names` | The names members are shown by, roles untouched. |
 | `first_social_set` | A tenant's first social set, access group and grant, below. |
 | `set_social_limits` | A tenant's connected-account and set limits. |
 | `import_study_snapshot` | Approved study snapshots (NRC-2), e.g. NRC's studies (NRC-64). |
