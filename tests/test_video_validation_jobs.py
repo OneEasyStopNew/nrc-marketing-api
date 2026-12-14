@@ -31,6 +31,7 @@ from app.models.enums import (
     ExecutionState,
     Language,
     PolicyLanguage,
+    ValidationInputKind,
     VideoStage,
 )
 from app.schemas.tenancy import ApprovedWording
@@ -73,13 +74,19 @@ from app.services.video_probe import VideoDecodeTimeoutError, VideoProbeUnavaila
 from app.workers import connector
 from app.workers.common import WorkerConfigError
 from app.workers.connector import JobRunHandler, LeaseLostError, VideoValidationHandler, run_once
-from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
+from scripts.import_policy_bundle import BUNDLE_V1_1_PATH, load_document, to_graph, verify_document
+from scripts.import_policy_graph import (
+    PolicyGraphImport,
+    import_policy_graph,
+    load_synthetic_graph,
+)
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import (
     AuthHeaders,
     SeededTenant,
     Sessions,
     World,
+    owner_session,
     owner_sql,
     seed_uploaded_asset,
 )
@@ -725,7 +732,7 @@ async def test_a_clean_video_passes_and_the_run_records_everything_that_decided_
     # The model that really answered, its prompt, and the engine that read the frames.
     assert (run.judge_model_id, run.judge_prompt_version, run.judge_attempts) == (
         "video-model-a",
-        "video-judge-v3",
+        "video-judge-v4",
         1,
     )
     assert run.ocr_engine_version == "test-ocr"
@@ -3429,3 +3436,375 @@ def test_no_language_note_when_the_service_heard_no_words() -> None:
 
 def test_no_language_note_when_no_language_was_detected() -> None:
     assert _notes_for(frozenset(), words=HOLA, text="hola") == []
+
+
+# ---- the real IPB bundle (v1.1.0) -------------------------------------------------------------
+# The importer does not map "video" yet (NRC-4); until it does, the rules a video run should
+# select get the kind here, on the nodes of the imported graph. Nothing else is changed.
+BUNDLE_VIDEO_RULES = ("CTRL-01", "FACT-01", "FACT-02", "IMG-01", "FED-07", "FED-08", "FED-09")
+
+
+def _bundle_graph(video_rules: tuple[str, ...] = BUNDLE_VIDEO_RULES) -> PolicyGraphImport:
+    graph = to_graph(verify_document(load_document(BUNDLE_V1_1_PATH)))
+    # Activation approves what the importer proposes; the fixture's bundle is already active.
+    nodes = [
+        node.model_copy(
+            update={
+                "approved": True,
+                "input_kinds": [*node.input_kinds, ValidationInputKind.VIDEO]
+                if node.node_key in video_rules
+                else node.input_kinds,
+            }
+        )
+        for node in graph.nodes
+    ]
+    edges = [edge.model_copy(update={"approved": True}) for edge in graph.edges]
+    return graph.model_copy(update={"nodes": nodes, "edges": edges})
+
+
+@pytest.fixture
+async def bundle_world(
+    connection: AsyncConnection, world: World, bundle_video_rules: tuple[str, ...]
+) -> World:
+    # Tenant A's active bundle with the real graph instead of the JSONB demo rules.
+    tenant = world.a.tenant_id
+    await owner_sql(
+        connection,
+        tenant,
+        "UPDATE policy_bundles SET rules = CAST('[]' AS jsonb) WHERE id = :id",
+        {"id": world.a.policy_bundle_id},
+    )
+    assert world.a.policy_bundle_id is not None
+    async with owner_session(connection, tenant) as db:
+        await import_policy_graph(
+            db, tenant, world.a.policy_bundle_id, _bundle_graph(bundle_video_rules)
+        )
+    return world
+
+
+real_bundle = pytest.mark.parametrize("seed_graph", [False])
+
+
+# FACT-03 is a suggestion-job rule in the bundle's own words; the manifest selects it for a run
+# and the engine answers NOT_APPLICABLE, so no rule of the real bundle is left without a check.
+FINDING = {"findings": [{"start_ms": 2000, "end_ms": 3000, "where": "visual"}]}
+
+
+async def _bundle_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    **settings: Any,
+) -> dict[str, Any]:
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig, **settings)
+    done = await _read(client, auth, world, queued.run_id)
+    assert done["state"] == "SUCCEEDED", done
+    return done
+
+
+def _gap_rules(done: dict[str, Any]) -> set[str]:
+    return {gap["rule_id"] for gap in done["coverage_gaps"] if gap["rule_id"]}
+
+
+@real_bundle
+async def test_a_clean_video_settles_the_bundles_disclosure_rule_and_nothing_else_decides_it(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    results = _results(done)
+    assert {results[rule] for rule in ("FACT-02", "CTX-01", "FED-11")} == {"PASS"}
+    assert results["FACT-03"] == "NOT_APPLICABLE"
+    assert "UNABLE_TO_ASSESS" not in results.values()
+    assert done["coverage_gaps"] == []
+    assert done["outcome"] == "PASS"
+    assert done["video_coverage"]["disclosure"]["overall"] == "MET"
+    assert done["findings"] == []
+
+
+@real_bundle
+async def test_a_site_on_screen_the_snapshot_does_not_list_goes_to_a_person(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = lambda ms: (ELIGIBILITY, DISCLOSURE, "Visits at Mercy Hospital")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert (done["outcome"], _results(done)["FACT-01"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+    finding = _finding(done, "FACT-01")
+    assert finding["offending_excerpt"] == "Mercy Hospital"
+    assert finding["video"]["source"] == "OVERLAY"
+
+
+@real_bundle
+async def test_a_clean_video_passes_ctrl_01_and_the_study_contact_on_screen_is_no_mismatch(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    contact = "https://example.org/synthetic-staging-study"
+    rig.ocr.lines = lambda ms: (ELIGIBILITY, DISCLOSURE, f"Join at {contact}")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)["CTRL-01"] == "PASS"
+    assert "CTRL-01" not in _gap_rules(done)
+
+
+@real_bundle
+@pytest.mark.parametrize("found", ["https://evil.example/join", "help@clinic.example"])
+async def test_a_contact_on_screen_that_is_not_the_studys_fails_ctrl_01(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    found: str,
+) -> None:
+    rig.ocr.lines = lambda ms: (ELIGIBILITY, DISCLOSURE, f"Write to {found}")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert (done["outcome"], _results(done)["CTRL-01"]) == ("FAIL", "FAIL")
+    finding = _finding(done, "CTRL-01")
+    assert finding["offending_excerpt"] == found
+    assert finding["video"]["source"] == "OVERLAY"
+
+
+@real_bundle
+async def test_a_contact_only_the_voice_says_fails_ctrl_01_in_the_speech(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{DISCLOSURE} Email nurse@clinic.example")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)["CTRL-01"] == "FAIL"
+    assert _finding(done, "CTRL-01")["video"]["source"] == "AUDIO"
+
+
+@real_bundle
+async def test_a_snapshot_without_a_contact_leaves_ctx_01_unable_to_assess(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Only the snapshot changes: the study's contact_url is the approved contact.
+    await owner_sql(
+        connection,
+        bundle_world.a.tenant_id,
+        "UPDATE study_snapshots SET facts = facts - 'contact_url' WHERE study_id = :study",
+        {"study": bundle_world.a.study_id},
+    )
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert {_results(done)[rule] for rule in ("CTX-01", "CTRL-01")} == {"UNABLE_TO_ASSESS"}
+    assert _gap_rules(done) == {"CTX-01", "CTRL-01"}
+    assert "contact_url" in _finding(done, "CTX-01")["explanation"]
+    assert done["outcome"] == "NEEDS_REVIEW"
+
+
+@real_bundle
+async def test_a_post_language_the_policy_does_not_enable_fails_fed_11(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Only the setting changes (and the key of a stored result follows it, test_reuse_key).
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        policy_supported_languages=(PolicyLanguage.ES,),
+    )
+
+    assert (done["outcome"], _results(done)["FED-11"]) == ("FAIL", "FAIL")
+    assert "does not enable the language en" in _finding(done, "FED-11")["explanation"]
+
+
+@real_bundle
+async def test_a_disclosure_shown_too_briefly_fails_the_bundles_disclosure_rule(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = _briefly((1000, 1500, 2000))
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_rule_value_source="approved",
+    )
+
+    assert (done["outcome"], _results(done)["FACT-02"]) == ("FAIL", "FAIL")
+    finding = _finding(done, "FACT-02")
+    assert (finding["video"]["start_ms"], finding["video"]["source"]) == (1000, "OVERLAY")
+    assert finding["needs_human_decision"] is False
+
+
+@real_bundle
+async def test_a_disclosure_shortfall_against_demo_values_goes_to_a_person(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = _briefly((1000, 1500, 2000))
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_rule_value_source="demo",
+    )
+
+    assert (done["outcome"], _results(done)["FACT-02"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+
+
+@real_bundle
+async def test_an_age_range_on_screen_that_the_snapshot_does_not_approve_fails_the_facts_rule(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # FACT-01 is the bundle's id for what REC-08 checks in the test graph: the code reads the
+    # video's text against the snapshot's 18 to 75, whatever the model says.
+    wrong = ELIGIBILITY.replace("18 to 75", "18 to 80")
+    rig.ocr.lines = lambda ms: (wrong, DISCLOSURE)
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert (done["outcome"], _results(done)["FACT-01"]) == ("FAIL", "FAIL")
+    assert "18 to 75" in _finding(done, "FACT-01")["explanation"]
+
+
+@real_bundle
+@pytest.mark.parametrize("rule_id", ["IMG-01", "FED-08"])
+async def test_a_judged_violation_of_a_needs_review_rule_goes_to_a_person_and_does_not_fail(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    rule_id: str,
+) -> None:
+    rig.judge.fail = {rule_id: FINDING}
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)[rule_id] == "NEEDS_REVIEW"
+    assert done["outcome"] == "NEEDS_REVIEW"
+    assert _gates(done)["media" if rule_id == "IMG-01" else "policy"] == "NEEDS_REVIEW"
+    finding = _finding(done, rule_id)
+    assert finding["needs_human_decision"] is True
+    assert (finding["video"]["start_ms"], finding["video"]["end_ms"]) == (2000, 3000)
+
+
+@real_bundle
+async def test_a_judged_violation_of_an_advisory_rule_is_kept_and_blocks_nothing(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.judge.fail = {"FED-09": FINDING}
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)["FED-09"] == "PASS"
+    assert _finding(done, "FED-09")["needs_human_decision"] is True
+    # Advice only: the run is as clean as one without the violation.
+    assert done["coverage_gaps"] == []
+    assert done["outcome"] == "PASS"
+
+
+@pytest.fixture
+def bundle_video_rules() -> tuple[str, ...]:
+    return BUNDLE_VIDEO_RULES
+
+
+@real_bundle
+@pytest.mark.parametrize("bundle_video_rules", [("IMG-01", "FED-08")])
+async def test_a_bundle_without_a_video_disclosure_rule_shows_the_shortfall_as_a_gap(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = _briefly((1000, 1500, 2000))
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_rule_value_source="approved",
+    )
+
+    assert "FACT-02" not in _results(done)
+    assert any(
+        gap["rule_id"] is None and "selected no disclosure rule" in gap["reason"]
+        for gap in done["coverage_gaps"]
+    ), done["coverage_gaps"]
+    assert done["outcome"] != "PASS"

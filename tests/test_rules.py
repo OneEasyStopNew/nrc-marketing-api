@@ -10,10 +10,13 @@ from app.models.enums import (
     CheckType,
     Gate,
     JudgeFailure,
+    Language,
     ModelCheckFailure,
     Outcome,
+    PolicyLanguage,
     Severity,
     ValidationInputKind,
+    ViolationOutcome,
 )
 from app.schemas.policies import PolicyBundleRead, PolicyRule
 from app.schemas.tenancy import StudyFacts
@@ -401,6 +404,7 @@ def _graph_rule(
     phrases: tuple[str, ...] = (),
     wording: str | None = None,
     loaded: bool = True,
+    on_violation: ViolationOutcome = ViolationOutcome.FAIL,
 ) -> rules.GraphRule:
     content = rules.RuleContent(
         title="Test rule",
@@ -418,11 +422,117 @@ def _graph_rule(
         source=SourceReference(source_id="synthetic:test", clause=rule_id),
         check_type=check_type,
         content=content if loaded else None,
+        violation_outcome=on_violation,
     )
 
 
 def _result_of(evaluation: rules.Evaluation, rule_id: str = "R-1") -> RuleResultValue:
     return next(r.result for r in evaluation.rule_results if r.rule_id == rule_id)
+
+
+# ---- what a violation becomes (the bundle's on_violation) --------------------------------------
+
+
+def _violating(on_violation: ViolationOutcome, *, mandatory: bool = True) -> rules.Evaluation:
+    rule = _graph_rule(
+        check_type=CheckType.DETERMINISTIC,
+        mandatory=mandatory,
+        phrases=("guaranteed",),
+        on_violation=on_violation,
+    )
+    return rules.evaluate_graph_rules("Results guaranteed.", [rule], FACTS)
+
+
+def test_a_violation_of_a_fail_rule_fails_the_run() -> None:
+    evaluation = _violating(ViolationOutcome.FAIL)
+
+    assert _result_of(evaluation) is RuleResultValue.FAIL
+    assert evaluation.outcome is Outcome.FAIL
+    assert [gate.outcome for gate in evaluation.gates] == [Outcome.FAIL]
+
+
+def test_a_violation_of_a_needs_review_rule_goes_to_a_person_and_never_fails() -> None:
+    evaluation = _violating(ViolationOutcome.NEEDS_REVIEW)
+
+    assert _result_of(evaluation) is RuleResultValue.NEEDS_REVIEW
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    assert [gate.outcome for gate in evaluation.gates] == [Outcome.NEEDS_REVIEW]
+    (finding,) = evaluation.findings
+    assert finding.needs_human_decision is True
+    assert evaluation.coverage_gaps == []
+
+
+def test_a_violation_of_an_unable_to_assess_rule_blocks_the_run_and_keeps_the_finding() -> None:
+    evaluation = _violating(ViolationOutcome.UNABLE_TO_ASSESS)
+
+    assert _result_of(evaluation) is RuleResultValue.UNABLE_TO_ASSESS
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    [gap] = evaluation.coverage_gaps
+    assert (gap.rule_id, gap.reason) == ("R-1", rules.VIOLATION_UNASSESSABLE)
+    assert evaluation.rule_results[0].reason == rules.VIOLATION_UNASSESSABLE
+    (finding,) = evaluation.findings
+    assert finding.needs_human_decision is True
+
+
+def test_a_violation_of_an_advisory_rule_keeps_the_finding_and_blocks_nothing() -> None:
+    evaluation = _violating(ViolationOutcome.ADVISORY, mandatory=False)
+
+    assert _result_of(evaluation) is RuleResultValue.PASS
+    assert evaluation.outcome is Outcome.PASS
+    assert [gate.outcome for gate in evaluation.gates] == [Outcome.PASS]
+    (finding,) = evaluation.findings
+    assert (finding.rule_id, finding.needs_human_decision) == ("R-1", True)
+
+
+@pytest.mark.parametrize(
+    "on_violation", [ViolationOutcome.NEEDS_REVIEW, ViolationOutcome.UNABLE_TO_ASSESS]
+)
+def test_a_softer_setting_never_loosens_an_optional_rule(on_violation: ViolationOutcome) -> None:
+    # An optional rule's FAIL already needs a person; NEEDS_REVIEW or UNABLE_TO_ASSESS on an
+    # optional rule would otherwise leave the run passing.
+    evaluation = _violating(on_violation, mandatory=False)
+
+    assert _result_of(evaluation) is RuleResultValue.FAIL
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+
+
+def test_a_clean_text_passes_whatever_the_violation_setting() -> None:
+    rule = _graph_rule(
+        check_type=CheckType.DETERMINISTIC,
+        phrases=("guaranteed",),
+        on_violation=ViolationOutcome.NEEDS_REVIEW,
+    )
+
+    evaluation = rules.evaluate_graph_rules("Join our study.", [rule], FACTS)
+
+    assert (_result_of(evaluation), evaluation.outcome) == (RuleResultValue.PASS, Outcome.PASS)
+
+
+def test_the_missing_wording_of_a_needs_review_rule_goes_to_a_person() -> None:
+    rule = _graph_rule(
+        check_type=CheckType.DETERMINISTIC,
+        wording="Results not typical",
+        on_violation=ViolationOutcome.NEEDS_REVIEW,
+    )
+
+    evaluation = rules.evaluate_graph_rules("Join our study.", [rule], FACTS)
+
+    assert (_result_of(evaluation), evaluation.outcome) == (
+        RuleResultValue.NEEDS_REVIEW,
+        Outcome.NEEDS_REVIEW,
+    )
+
+
+def test_a_models_fail_of_a_needs_review_rule_goes_to_a_person() -> None:
+    rule = _graph_rule(on_violation=ViolationOutcome.NEEDS_REVIEW)
+    review = _review(_said(RuleResultValue.FAIL))
+
+    evaluation = rules.evaluate_graph_rules("Join our study.", [rule], FACTS, review)
+
+    assert (_result_of(evaluation), evaluation.outcome) == (
+        RuleResultValue.NEEDS_REVIEW,
+        Outcome.NEEDS_REVIEW,
+    )
 
 
 def test_no_selected_rules_needs_review_instead_of_passing() -> None:
@@ -900,3 +1010,510 @@ def test_the_legacy_checks_catch_a_split_promise_too() -> None:
 
     assert _result_of(evaluation, "REC-05") is RuleResultValue.FAIL
     assert rules.PHRASE_AND_FACT_GAP in evaluation.coverage_gaps
+
+
+# ---- the bundle's own rule ids: FACT-02 (required wording) and FACT-01 (ages and payment) -------
+
+REQUIRED = FACTS.required_disclosures
+
+
+def _wording_rule(rule_id: str = rules.BUNDLE_DISCLOSURE_RULE_ID) -> rules.GraphRule:
+    return _graph_rule(rule_id, check_type=CheckType.DETERMINISTIC, gate=Gate.COMPLETENESS)
+
+
+def _with_wordings(*texts: str) -> StudyFacts:
+    return FACTS.model_copy(update={"required_disclosures": list(texts)})
+
+
+def test_the_bundles_disclosure_rule_passes_when_the_wording_is_there_up_to_whitespace() -> None:
+    text = "Join us.\nThis is a research study.   Taking part\nis voluntary. Ask the team."
+
+    evaluation = rules.evaluate_graph_rules(text, [_wording_rule()], FACTS)
+
+    assert (_result_of(evaluation, "FACT-02"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+def test_the_bundles_disclosure_rule_fails_without_the_wording_and_offers_it_back() -> None:
+    evaluation = rules.evaluate_graph_rules("Join our study.", [_wording_rule()], FACTS)
+
+    assert (_result_of(evaluation, "FACT-02"), evaluation.outcome) == (
+        RuleResultValue.FAIL,
+        Outcome.FAIL,
+    )
+    (finding,) = evaluation.findings
+    assert finding.suggested_correction == REQUIRED[0]
+
+
+def test_the_bundles_disclosure_rule_is_verbatim_not_the_two_phrases_of_the_test_graph() -> None:
+    # "research study" and "voluntary" are both there, the wording is not.
+    text = "A research study you can leave at any time: taking part is voluntary."
+
+    evaluation = rules.evaluate_graph_rules(text, [_wording_rule()], FACTS)
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.FAIL
+
+
+def test_a_different_case_is_not_the_approved_wording() -> None:
+    evaluation = rules.evaluate_graph_rules(REQUIRED[0].upper(), [_wording_rule()], FACTS)
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.FAIL
+
+
+def test_two_required_wordings_are_each_looked_for_on_their_own() -> None:
+    first, second = "Wording one is here.", "Wording two is here."
+    facts = _with_wordings(first, second)
+    rule = _wording_rule()
+
+    both = rules.evaluate_graph_rules(f"{second} {first}", [rule], facts)
+    one = rules.evaluate_graph_rules(first, [rule], facts)
+
+    assert _result_of(both, "FACT-02") is RuleResultValue.PASS
+    assert _result_of(one, "FACT-02") is RuleResultValue.FAIL
+    (finding,) = one.findings
+    assert finding.suggested_correction == second
+
+
+def test_a_snapshot_with_no_required_wording_leaves_the_disclosure_rule_unassessed() -> None:
+    evaluation = rules.evaluate_graph_rules("Anything.", [_wording_rule()], _with_wordings())
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.UNABLE_TO_ASSESS
+    assert [gap.reason for gap in evaluation.coverage_gaps] == [rules.NO_REQUIRED_WORDING]
+
+
+def test_the_test_graphs_disclosure_rule_keeps_its_own_phrases() -> None:
+    rule = _wording_rule("REC-07")
+
+    ok = rules.evaluate_graph_rules("A research study. Voluntary.", [rule], FACTS)
+    bad = rules.evaluate_graph_rules("Join our study.", [rule], FACTS)
+
+    assert (_result_of(ok, "REC-07"), _result_of(bad, "REC-07")) == (
+        RuleResultValue.PASS,
+        RuleResultValue.FAIL,
+    )
+
+
+def test_the_disclosure_rule_a_later_check_decides_skips_the_wording_match() -> None:
+    # The video's disclosure check settles FACT-02 (timing, size, contrast); the text of the
+    # video is not a caption.
+    evaluation = rules.evaluate_graph_rules(
+        "Nothing of it here.",
+        [_wording_rule()],
+        FACTS,
+        checked_elsewhere=frozenset({rules.BUNDLE_DISCLOSURE_RULE_ID}),
+    )
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.PASS
+    assert evaluation.findings == []
+
+
+@pytest.mark.parametrize(
+    ("text", "result"),
+    [
+        ("Adults aged 18 to 75 may join.", RuleResultValue.PASS),
+        ("Adults aged 18 to 80 may join.", RuleResultValue.FAIL),
+        ("Adults aged 30 to 40 may join.", RuleResultValue.NEEDS_REVIEW),
+    ],
+)
+def test_the_bundles_facts_rule_checks_the_age_range_like_the_test_graphs(
+    text: str, result: RuleResultValue
+) -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    evaluation = rules.evaluate_graph_rules(text, [rule], FACTS)
+
+    assert _result_of(evaluation, "FACT-01") is result
+
+
+def test_the_bundles_facts_rule_fails_a_payment_the_snapshot_does_not_approve() -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+    unpaid = FACTS.model_copy(update={"compensation_statement": None})
+
+    evaluation = rules.evaluate_graph_rules("Get $150 for joining.", [rule], unpaid)
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "$150"
+
+
+def test_a_payment_the_snapshot_approves_is_no_finding() -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+    paid = FACTS.model_copy(update={"compensation_statement": "Up to $150 for travel."})
+
+    evaluation = rules.evaluate_graph_rules("Get $150 for joining.", [rule], paid)
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.PASS
+
+
+def test_the_bundles_facts_rule_reads_both_of_its_methods() -> None:
+    # deterministic+semantic: a code hit fails it without the model, a clean text asks the model.
+    rule = _graph_rule("FACT-01", check_type=CheckType.SEMANTIC, gate=Gate.STUDY_FACTS)
+
+    hit = rules.evaluate_graph_rules("Adults aged 18 to 80 may join.", [rule], FACTS)
+    clean = rules.evaluate_graph_rules("Adults aged 18 to 75 may join.", [rule], FACTS)
+
+    assert _result_of(hit, "FACT-01") is RuleResultValue.FAIL
+    assert _result_of(clean, "FACT-01") is RuleResultValue.UNABLE_TO_ASSESS
+
+
+def test_different_age_ranges_across_texts_contradict_under_the_bundles_facts_rule() -> None:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Adults aged 18 to 65 may join.", "Ages 30-75"), [rule], FACTS
+    )
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.FAIL
+
+
+def test_the_bundles_disclosure_rule_is_left_out_of_the_across_check() -> None:
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Nothing.", "Nothing."), [_wording_rule()], FACTS
+    )
+
+    assert "FACT-02" not in {item.rule_id for item in evaluation.rule_results}
+
+
+# ---- the bundle's snapshot rules: CTX-01 (snapshot complete) and FED-11 (post language) ---------
+
+ENABLED = frozenset({"en", "es"})
+POST_EN = rules.PostContext("en", ENABLED)
+
+
+def _snapshot_rule(
+    rule_id: str, on_violation: ViolationOutcome = ViolationOutcome.FAIL
+) -> rules.GraphRule:
+    return _graph_rule(
+        rule_id,
+        check_type=CheckType.DETERMINISTIC,
+        gate=Gate.STUDY_FACTS,
+        on_violation=on_violation,
+    )
+
+
+def _ctx(facts: StudyFacts) -> rules.Evaluation:
+    # The bundle sets CTX-01's on_violation to UNABLE_TO_ASSESS.
+    rule = _snapshot_rule("CTX-01", ViolationOutcome.UNABLE_TO_ASSESS)
+    return rules.evaluate_graph_rules("Any text.", [rule], facts, post=POST_EN)
+
+
+def test_a_complete_snapshot_passes_ctx_01_whatever_the_text_says() -> None:
+    evaluation = _ctx(FACTS)
+
+    assert (_result_of(evaluation, "CTX-01"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"condition": " "}, "the condition"),
+        ({"eligibility_summary": ""}, "the eligibility summary"),
+        ({"contact_url": None}, "an approved contact (contact_url)"),
+        (
+            {"required_disclosures": [], "required_disclosure_records": []},
+            "a required disclosure with its approval record",
+        ),
+    ],
+)
+def test_a_snapshot_missing_one_field_is_unable_to_assess_and_names_it(
+    changes: dict[str, object], named: str
+) -> None:
+    evaluation = _ctx(FACTS.model_copy(update=changes))
+
+    assert _result_of(evaluation, "CTX-01") is RuleResultValue.UNABLE_TO_ASSESS
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    (finding,) = evaluation.findings
+    assert named in finding.explanation
+
+
+def test_every_missing_field_is_named_not_only_the_first() -> None:
+    evaluation = _ctx(FACTS.model_copy(update={"condition": "", "contact_url": None}))
+
+    assert len(evaluation.findings) == 2
+
+
+def test_an_empty_compensation_statement_does_not_stop_ctx_01() -> None:
+    # Empty means the study pays nothing (Option A): the payment check reads it the same way.
+    assert FACTS.compensation_statement is None
+    assert _result_of(_ctx(FACTS), "CTX-01") is RuleResultValue.PASS
+
+
+def _fed_11(facts: StudyFacts, post: rules.PostContext | None) -> rules.Evaluation:
+    return rules.evaluate_graph_rules("Any text.", [_snapshot_rule("FED-11")], facts, post=post)
+
+
+def test_a_post_in_an_enabled_language_with_approved_disclosures_passes_fed_11() -> None:
+    evaluation = _fed_11(FACTS, POST_EN)
+
+    assert (_result_of(evaluation, "FED-11"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+def test_a_post_in_a_language_the_study_has_no_disclosure_for_fails_fed_11() -> None:
+    evaluation = _fed_11(FACTS, rules.PostContext("es", ENABLED))
+
+    assert (_result_of(evaluation, "FED-11"), evaluation.outcome) == (
+        RuleResultValue.FAIL,
+        Outcome.FAIL,
+    )
+    (finding,) = evaluation.findings
+    assert "no approved disclosure in es" in finding.explanation
+
+
+def test_a_language_the_policy_does_not_enable_fails_fed_11_for_that_reason() -> None:
+    evaluation = _fed_11(FACTS, rules.PostContext("en", frozenset({"es"})))
+
+    assert _result_of(evaluation, "FED-11") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert "does not enable the language en" in finding.explanation
+
+
+def test_both_reasons_are_reported_when_both_apply() -> None:
+    evaluation = _fed_11(FACTS, rules.PostContext("fr", ENABLED))
+
+    assert len(evaluation.findings) == 2
+
+
+def test_fed_11_without_disclosure_records_or_without_the_post_is_unable_to_assess() -> None:
+    bare = FACTS.model_copy(update={"required_disclosures": [], "required_disclosure_records": []})
+
+    no_records = _fed_11(bare, POST_EN)
+    no_post = _fed_11(FACTS, None)
+
+    assert _result_of(no_records, "FED-11") is RuleResultValue.UNABLE_TO_ASSESS
+    assert no_records.coverage_gaps[0].reason == rules.NO_DISCLOSURE_RECORDS
+    assert _result_of(no_post, "FED-11") is RuleResultValue.UNABLE_TO_ASSESS
+    assert no_post.coverage_gaps[0].reason == rules.NO_POST_LANGUAGE
+
+
+def test_the_post_context_comes_from_the_enums_of_the_post_and_the_setting() -> None:
+    post = rules.PostContext.of(Language.EN, (PolicyLanguage.EN, PolicyLanguage.ES))
+
+    assert post == rules.PostContext("en", frozenset({"en", "es"}))
+
+
+# ---- CTRL-01: the contacts in a text are exactly the study's contact_url ------------------------
+
+CONTACT = str(FACTS.contact_url)
+
+
+def _contacts(text: str, facts: StudyFacts = FACTS) -> rules.Evaluation:
+    return rules.evaluate_graph_rules(text, [_snapshot_rule("CTRL-01")], facts)
+
+
+def test_a_text_with_only_the_study_contact_passes_ctrl_01() -> None:
+    evaluation = _contacts(f"Join at {CONTACT}. Ask us anything.")
+
+    assert (_result_of(evaluation, "CTRL-01"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+def test_a_text_with_no_contact_passes_ctrl_01() -> None:
+    assert _result_of(_contacts("Join our research study."), "CTRL-01") is RuleResultValue.PASS
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        "https://evil.example/join",
+        "http://example.org/synthetic-staging-study",
+        f"{CONTACT}/",
+        f"{CONTACT}?utm=1",
+        CONTACT.upper(),
+        "www.example.org/synthetic-staging-study",
+        "evil.com",
+        "evil.org/join",
+        "help@example.org",
+    ],
+)
+def test_any_other_url_or_email_fails_ctrl_01_at_its_place(found: str) -> None:
+    text = f"Apply now, {found} today."
+
+    evaluation = _contacts(text)
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert finding.text_span is not None
+    assert text[finding.text_span.start : finding.text_span.end] == found
+    assert finding.suggested_correction == CONTACT
+
+
+def test_the_punctuation_after_a_contact_is_not_part_of_it() -> None:
+    evaluation = _contacts(f"Go to {CONTACT}, or {CONTACT}.")
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.PASS
+
+
+def test_an_email_is_one_contact_not_an_email_and_a_domain() -> None:
+    evaluation = _contacts("Write to nurse@clinic.com today.")
+
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "nurse@clinic.com"
+
+
+def test_two_wrong_contacts_are_two_findings() -> None:
+    evaluation = _contacts(f"{CONTACT} https://a.example and b@c.org")
+
+    assert [f.offending_excerpt for f in evaluation.findings] == ["https://a.example", "b@c.org"]
+
+
+@pytest.mark.parametrize("text", ["It is a study.Join us", "See e.g. the form", "Dr. Smith, M.D."])
+def test_ordinary_punctuation_is_no_domain(text: str) -> None:
+    assert _result_of(_contacts(text), "CTRL-01") is RuleResultValue.PASS
+
+
+def test_a_contact_hidden_with_look_alike_letters_is_found() -> None:
+    # A full-width e (U+FF45) in "evil.com" is read as the Latin letter (canonical text); the
+    # span is the original's.
+    text = "Visit \uff45vil.com now"
+
+    evaluation = _contacts(text)
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "\uff45vil.com"
+
+
+def test_a_snapshot_without_a_contact_url_leaves_ctrl_01_unable_to_assess() -> None:
+    evaluation = _contacts(
+        "Join at https://evil.example", FACTS.model_copy(update={"contact_url": None})
+    )
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.UNABLE_TO_ASSESS
+    assert [gap.reason for gap in evaluation.coverage_gaps] == [rules.NO_CONTACT_URL]
+
+
+def test_ctrl_01_has_a_check_so_it_is_never_not_checked() -> None:
+    evaluation = _contacts("Nothing here.")
+
+    assert rules.NOT_CHECKED not in [gap.reason for gap in evaluation.coverage_gaps]
+
+
+# ---- FACT-03 (not a validation-run rule) and the sites in FACT-01 -------------------------------
+
+
+def test_fact_03_is_not_applicable_to_a_run_instead_of_unable_to_assess() -> None:
+    rule = _snapshot_rule("FACT-03")
+
+    evaluation = rules.evaluate_graph_rules("Join our research study.", [rule], FACTS)
+
+    assert _result_of(evaluation, "FACT-03") is RuleResultValue.NOT_APPLICABLE
+    assert evaluation.rule_results[0].reason == rules.NOT_A_VALIDATION_RULE
+    assert (evaluation.outcome, evaluation.coverage_gaps) == (Outcome.PASS, [])
+
+
+def _sites(text: str, sites: list[str]) -> rules.Evaluation:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+    return rules.evaluate_graph_rules(text, [rule], FACTS.model_copy(update={"sites": sites}))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Join us in Austin, TX this fall.",
+        "Visit Synthetic Research Clinic for a visit.",
+        "Study visits take place at Synthetic Research Clinic, Austin, TX.",
+        "No place is named here.",
+        "In January we open. Join in Spanish or English.",
+    ],
+)
+def test_a_place_the_snapshots_sites_cover_or_no_place_is_no_finding(text: str) -> None:
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.PASS
+
+
+@pytest.mark.parametrize(
+    "named",
+    ["Dallas, TX", "Mercy Hospital", "Northside Medical Center", "Rice University"],
+)
+def test_a_site_the_study_does_not_recruit_at_goes_to_a_person_at_its_place(named: str) -> None:
+    text = f"Come to {named} today."
+
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.NEEDS_REVIEW
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == named
+    assert finding.needs_human_decision is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ask Dr. Jane Smith, MD about the study.",
+        "Ask Dr Jane Smith, MD about the study.",
+        "Led by Prof. Ana Lee, DO at the clinic.",
+        "Our nurse Mary Jones, RN will call.",
+    ],
+)
+def test_a_person_with_a_credential_is_not_a_place(text: str) -> None:
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.PASS
+
+
+def test_an_accented_city_is_found_like_any_other() -> None:
+    evaluation = _sites("Unase en San José, CA hoy.", ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.NEEDS_REVIEW
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "San José, CA"
+
+
+def test_a_required_wording_with_decomposed_accents_is_found() -> None:
+    wording = "Participación voluntaria."
+    text = "Estudio. Participación voluntaria."
+
+    evaluation = rules.evaluate_graph_rules(text, [_wording_rule()], _with_wordings(wording))
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.PASS
+
+
+def test_an_email_inside_the_study_link_is_part_of_it() -> None:
+    evaluation = _contacts(f"Go to {CONTACT}?ref=nurse@clinic.com now")
+
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == f"{CONTACT}?ref=nurse@clinic.com"
+
+
+def test_a_wrong_age_still_fails_when_a_site_is_also_unconfirmed() -> None:
+    text = "Adults aged 18 to 80 at Mercy Hospital."
+
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.FAIL
+    assert len(evaluation.findings) == 2
+
+
+def test_a_named_place_when_the_snapshot_lists_no_site_goes_to_a_person() -> None:
+    evaluation = _sites("Join at Mercy Hospital.", [])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.NEEDS_REVIEW
+    assert rules.NO_SITES_RECORDED in evaluation.findings[0].explanation
+
+
+def test_one_place_named_twice_is_found_twice_but_a_facility_in_a_city_is_one_mention() -> None:
+    both = _sites("Mercy Hospital, Dallas, TX is open.", ["Synthetic Clinic"])
+    twice = _sites("Mercy Hospital or Mercy Hospital.", ["Synthetic Clinic"])
+
+    assert len(both.findings) == 2
+    assert len(twice.findings) == 2
+
+
+def test_the_test_graphs_facts_rule_does_not_look_at_sites() -> None:
+    rule = _graph_rule("REC-08", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    evaluation = rules.evaluate_graph_rules("Join at Mercy Hospital.", [rule], FACTS)
+
+    assert _result_of(evaluation, "REC-08") is RuleResultValue.PASS
