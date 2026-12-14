@@ -11,6 +11,8 @@ from pydantic import AfterValidator, BeforeValidator, Field, model_validator
 from app.models.enums import (
     ApprovalDecision,
     Channel,
+    CreativeKind,
+    ExecutionState,
     IdentifiablePerson,
     InvalidationSource,
     Language,
@@ -24,6 +26,8 @@ from app.schemas.common import ApiModel, RequestModel, ReviewText, optional_text
 from app.schemas.validations import IrbFlag, RuleResultValue
 
 MANIFEST_SCHEMA: Final = "approval-manifest-v1"
+# A validation-only creative's manifest (NRC-40): its evidence is the version's validation report.
+CLIENT_MANIFEST_SCHEMA: Final = "approval-manifest-client-v1"
 # NRC-68: only a manifest covering more than one account uses v2, so every single-account
 # manifest (and every hash already recorded) stays exactly as it was.
 MULTI_ACCOUNT_MANIFEST_SCHEMA: Final = "approval-manifest-v2"
@@ -54,7 +58,10 @@ class ManifestCreative(ApiModel):
 
 
 class ManifestContent(ApiModel):
-    prompt: str
+    prompt: str | None = Field(
+        description="The generation prompt; null for a validation-only "
+        "creative (nothing is generated)."
+    )
     caption: str | None
     language: Language
     script: str | None = Field(description="No scripts yet (video formats); always null in v1.")
@@ -124,8 +131,11 @@ class ManifestAsset(ApiModel):
 
 class ManifestStudy(ApiModel):
     study_id: UUID
-    snapshot_id: UUID
-    snapshot_version: int
+    snapshot_id: UUID | None = Field(
+        description="The approved snapshot the version was written against. Null only for a "
+        "validation-only version made while the study had none (it can't be approved)."
+    )
+    snapshot_version: int | None
 
 
 class ManifestPolicy(ApiModel):
@@ -141,6 +151,23 @@ class ManifestValidationRun(ApiModel):
     policy_bundle_version: int
 
 
+class ManifestValidationReport(ApiModel):
+    """The validation report a validation-only version is approved on (NRC-40): the newest valid
+    report of the version that checked exactly what the version holds (content hash and pins)."""
+
+    report_id: UUID
+    content_sha256: str
+    state: ExecutionState
+    outcome: Outcome | None
+    ready_for_approval: bool
+    policy_bundle_id: UUID | None
+    policy_bundle_version: int | None
+    study_snapshot_version: int | None
+    validation_run_ids: list[UUID] = Field(
+        description="The stored NRC-7 caption and NRC-8 image runs the report used, sorted."
+    )
+
+
 class ManifestMediaAuthorization(ApiModel):
     upload_id: UUID
     identifiable_person: IdentifiablePerson
@@ -152,10 +179,13 @@ class ManifestMediaAuthorization(ApiModel):
 class ApprovalManifest(ApiModel):
     """What a reviewer approves. Its SHA-256 over canonical JSON is the approval's binding."""
 
-    manifest_schema: Literal["approval-manifest-v1", "approval-manifest-v2"] = Field(
+    manifest_schema: Literal[
+        "approval-manifest-v1", "approval-manifest-v2", "approval-manifest-client-v1"
+    ] = Field(
         default=MANIFEST_SCHEMA,
         description="approval-manifest-v1 for one account (or none yet); approval-manifest-v2 "
-        "only when it covers two or more accounts (placement.channel_accounts).",
+        "only when it covers two or more accounts (placement.channel_accounts); "
+        "approval-manifest-client-v1 for a validation-only creative (NRC-40, one account).",
     )
     creative: ManifestCreative
     content: ManifestContent
@@ -168,7 +198,15 @@ class ApprovalManifest(ApiModel):
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
         description="Usage authorizations of uploaded media in the version: the upload behind "
-        "an attached image (POST /creatives/{id}/media). Empty for a generated image."
+        "an attached image (POST /creatives/{id}/media), or each upload of a validation-only "
+        "version. Empty for a generated image."
+    )
+    # Left out of the JSON (and so of the hash) when null, so every v1 manifest keeps its hash.
+    validation_report: ManifestValidationReport | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="approval-manifest-client-v1 only: the report the version is approved on "
+        "(null while it has none). Absent from approval-manifest-v1.",
     )
 
 
@@ -245,6 +283,9 @@ class ReviewIrbFlag(ApiModel):
 
 
 class ApprovalManifestRead(ApiModel):
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
+    )
     creative_id: UUID
     creative_version: int
     manifest: ApprovalManifest
@@ -352,6 +393,11 @@ class IrbApprovalCreate(RequestModel):
 
 
 class ApprovalCreate(RequestModel):
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="client_creative: creative_id is a validation-only creative "
+        "(/client-creatives, NRC-40), approved on its validation report.",
+    )
     creative_id: UUID
     creative_version: int = Field(ge=1)
     manifest_sha256: str = Field(pattern=SHA256_PATTERN)
@@ -369,7 +415,7 @@ class ApprovalCreate(RequestModel):
         max_length=MAX_APPROVAL_ACCOUNTS,
         description="NRC-68, instead of channel_account_id: every account the approval covers, "
         "the same list, in the same order, the manifest was loaded with. One id is the same as "
-        "channel_account_id. Never both.",
+        "channel_account_id. Never both. A client_creative approval takes one account only.",
     )
     decision: ApprovalDecision
     reason: ReviewText | None = Field(
@@ -403,6 +449,9 @@ class ApprovalCreate(RequestModel):
         ids = self.channel_account_ids
         if ids is not None and len(set(ids)) != len(ids):
             raise ValueError("channel_account_ids must not repeat an account")
+        # A client manifest (approval-manifest-client-v1) has no multi-account version.
+        if self.creative_kind is CreativeKind.CLIENT_CREATIVE and len(self.account_ids) > 1:
+            raise ValueError("a client_creative approval covers one channel account")
         return self
 
     @property
@@ -451,6 +500,17 @@ class PermissionPolicy(ApiModel):
     approver_roles: list[str]
     separation_required: bool = Field(description="Authors of the content may not approve it.")
     validity_days: int
+    # Defaults keep decisions stored before NRC-65 readable.
+    one_person_mode: bool = Field(
+        default=False,
+        description="The approver acted alone in one-person mode (NRC-65), so separation was "
+        "not required of them.",
+    )
+    self_approved: bool = Field(
+        default=False,
+        description="APPROVE by one of the content's authors: only possible in one-person mode, "
+        "or where separation is switched off (local and demo).",
+    )
 
 
 class ApprovalInvalidationRead(ApiModel):
@@ -471,6 +531,9 @@ class IrbApproval(ApiModel):
 
 class ApprovalRead(ApiModel):
     approval_id: UUID
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
+    )
     creative_id: UUID
     creative_version: int
     sequence: int

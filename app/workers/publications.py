@@ -61,6 +61,7 @@ from app.db.session import bind_tenant
 from app.models import (
     Asset,
     ChannelAccount,
+    ClientCreativeVersion,
     CreativeVersion,
     OutboxEvent,
     Publication,
@@ -68,13 +69,14 @@ from app.models import (
     PublicationAttempt,
 )
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import ExecutionState, JobStage
+from app.models.enums import CreativeKind, ExecutionState, JobStage
 from app.models.publications import STATE_MESSAGE_MAX_CHARS, PublicationState
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, Network
 from app.schemas.social_access import DispatchAuthorization
 from app.services import dispatch_gate, jobs
 from app.services.channel_accounts import decrypt_account_token
+from app.services.creative_owners import owner_of
 from app.services.providers.instagram_publisher import (
     CONTAINER_GONE,
     DAILY_LIMIT_SUBCODE,
@@ -568,6 +570,7 @@ class PublicationDispatchHandler:
         """Re-read everything the post depends on, every media item included; raises
         PublicationBlockedError."""
         publisher, instagram = self._p.publisher, self._p.instagram
+        owner = owner_of(publication)
         if publisher is None or (
             publication.channel is AccountChannel.INSTAGRAM and instagram is None
         ):
@@ -576,11 +579,12 @@ class PublicationDispatchHandler:
             db,
             ContentTarget(
                 publication.tenant_id,
-                publication.creative_id,
-                publication.creative_version,
+                owner.creative_id,
+                owner.version,
                 publication.content_type,
                 asset_ids,
                 Network(publication.channel.value),
+                owner.kind,
             ),
             step.now,
         )
@@ -1525,15 +1529,17 @@ class PublicationDispatchHandler:
         step: Step,
     ) -> StepContent:
         # The full content checks on the account's network (caption limits counted its way).
+        owner = owner_of(publication)
         checked = await check_content(
             db,
             ContentTarget(
                 publication.tenant_id,
-                publication.creative_id,
-                publication.creative_version,
+                owner.creative_id,
+                owner.version,
                 publication.content_type,
                 approved,
                 Network(publication.channel.value),
+                owner.kind,
             ),
             step.now,
         )
@@ -1905,11 +1911,15 @@ async def _stored_content(
 ) -> StepContent:
     """The approved caption and image as stored, without the scheduling checks: a reconcile
     must still be able to find a post after the study closed or the version changed."""
+    owner = owner_of(publication)
+    version = (
+        ClientCreativeVersion if owner.kind is CreativeKind.CLIENT_CREATIVE else CreativeVersion
+    )
     caption = await db.scalar(
-        select(CreativeVersion.caption).where(
-            CreativeVersion.tenant_id == publication.tenant_id,
-            CreativeVersion.creative_id == publication.creative_id,
-            CreativeVersion.version == publication.creative_version,
+        select(version.caption).where(
+            version.tenant_id == publication.tenant_id,
+            version.creative_id == owner.creative_id,
+            version.version == owner.version,
         )
     )
     image: MediaObject | None = None

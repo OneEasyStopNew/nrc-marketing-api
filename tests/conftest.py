@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.pool import NullPool
 
 from app.api.deps import get_db, get_signing_keys
+from app.auth.access import Role
 from app.core.config import Settings, get_settings
 from app.core.errors import AuthenticationError
 from app.db.base import Base
@@ -143,6 +144,15 @@ def app_environment(test_env: IntegrationEnv) -> Iterator[None]:
         patch.delenv("AWS_PROFILE", raising=False)
         get_settings.cache_clear()
         yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def fresh_settings() -> Iterator[None]:
+    # A test that patches the environment and then builds the app (test_chart_values' staging
+    # checks call create_app) leaves those settings cached for the next test, whose tokens then
+    # fail the staging issuer. Read the settings again after every test.
+    yield
     get_settings.cache_clear()
 
 
@@ -388,6 +398,20 @@ async def owner_session(conn: AsyncConnection, tenant_id: UUID) -> AsyncIterator
         await bind_tenant(db, tenant_id)
         yield db
         await db.commit()
+
+
+# Every role, so the login holds every capability: what one-person mode (NRC-65) needs.
+ALL_ROLES = [role.value for role in Role]
+
+
+async def set_one_person_mode(conn: AsyncConnection, tenant_id: UUID, *, on: bool = True) -> None:
+    # What scripts/set_one_person_mode.py does, as the owner: the API role cannot.
+    async with as_tenant_owner(conn, tenant_id):
+        await conn.execute(
+            update(Tenant)
+            .where(Tenant.id == tenant_id)
+            .values(one_person_mode=on, one_person_mode_changed_by="ops-test")
+        )
 
 
 async def count_rows(conn: AsyncConnection, model: type[Any]) -> int:

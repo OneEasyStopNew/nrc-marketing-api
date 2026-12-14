@@ -1,5 +1,6 @@
 # Studies and their approved, marketing-safe snapshots.
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Final
 from uuid import UUID, uuid4
@@ -23,12 +24,16 @@ from app.models.enums import (
     Language,
     RecruitmentPhase,
     RecruitmentStatus,
+    StudyRecordedVia,
+    StudyWording,
     TitleSource,
     enum_column,
 )
 
 # Recruitment is over: no new drafts or generation. A future study may still be prepared.
 RECRUITMENT_OVER: Final = frozenset({RecruitmentPhase.PAST, RecruitmentPhase.CLOSED})
+# The refusal reason every advertising gate gives an internal draft study (NRC-72, option B).
+STUDY_NOT_READY: Final = "STUDY_NOT_READY"
 
 
 class Study(Base):
@@ -66,6 +71,7 @@ class StudySnapshot(Base):
             "recruitment_ends_at > recruitment_starts_at", name="recruitment_dates_in_order"
         ),
         CheckConstraint("title_source IN ('source', 'inferred')", name="title_source_known"),
+        CheckConstraint("recorded_via IN ('script', 'api', 'import')", name="recorded_via_known"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -88,12 +94,57 @@ class StudySnapshot(Base):
     approved_by: Mapped[str] = mapped_column(String(200))
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     is_synthetic: Mapped[bool]
+    # Who saved this snapshot and how (NRC-72): the caller's user id for the API and the CSV
+    # import, none for the script. Null on snapshots stored before this was recorded.
+    recorded_via: Mapped[StudyRecordedVia | None] = mapped_column(enum_column(StudyRecordedVia))
+    recorded_by: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     def recruitment_phase(self, at: datetime) -> RecruitmentPhase:
         return recruitment_phase(
             self.recruitment_status, self.recruitment_starts_at, self.recruitment_ends_at, at
         )
+
+    def missing_wording(self) -> list[StudyWording]:
+        return missing_wording(self.facts)
+
+
+class StudyImportRun(Base):
+    # One committed eClinPro CSV import (NRC-72): who ran it, when, the file's sha256 (never its
+    # content) and the row counts. Append-only: the API may only insert and read. A dry run
+    # writes none; a run refused whole (a refused row, nothing saved) is still recorded.
+
+    __tablename__ = "study_import_runs"
+    __table_args__ = (
+        Index("ix_study_import_runs_tenant_id_run_at", "tenant_id", "run_at"),
+        CheckConstraint("file_sha256 ~ '^[0-9a-f]{64}$'", name="file_sha256_hex"),
+        CheckConstraint(
+            "created >= 0 AND new_version >= 0 AND unchanged >= 0 AND refused >= 0",
+            name="counts_not_negative",
+        ),
+        CheckConstraint("refused_whole = (refused > 0)", name="refused_whole_when_refused"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, server_default=text("gen_random_uuid()"))
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    run_by: Mapped[str] = mapped_column(String(200))
+    run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    created: Mapped[int]
+    new_version: Mapped[int]
+    unchanged: Mapped[int]
+    refused: Mapped[int]
+    refused_whole: Mapped[bool]
+
+
+def missing_wording(facts: Mapping[str, object]) -> list[StudyWording]:
+    """The approved wording these snapshot facts lack; empty when the study may advertise.
+
+    A study imported without approved claims or required disclosures is an internal draft
+    (NRC-72, option B): drafts may be written, but image generation, publishing and ads are
+    refused with STUDY_NOT_READY until a later snapshot brings both.
+    """
+    return [wording for wording in StudyWording if not facts.get(wording.value)]
 
 
 def recruitment_phase(
