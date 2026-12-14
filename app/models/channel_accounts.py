@@ -9,6 +9,7 @@ from sqlalchemy import (
     ARRAY,
     DateTime,
     ForeignKey,
+    Index,
     String,
     Text,
     UniqueConstraint,
@@ -107,6 +108,11 @@ class ChannelAccount(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("tenant_id", "channel", "provider_account_id"),
+        Index(
+            "ix_channel_accounts_provider_user_id",
+            "provider_user_id",
+            postgresql_where=text("provider_user_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -120,6 +126,10 @@ class ChannelAccount(Base):
     # Threads and TikTok accounts publish with their own token: the provider id again. LinkedIn:
     # the same URN as provider_account_id. YouTube: the channel id again.
     page_id: Mapped[str] = mapped_column(String(64))
+    # The Meta (Facebook Login) or Threads user whose login connected the account: what Meta's
+    # deauthorize and data deletion callbacks name (NRC-13). NULL for other channels, after a
+    # data deletion, and for older Meta accounts the migration could not match to a login.
+    provider_user_id: Mapped[str | None] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(300))
     handle: Mapped[str | None] = mapped_column(String(300))
     state: Mapped[AccountState] = mapped_column(enum_column(AccountState))

@@ -400,3 +400,27 @@ async def test_the_queue_agrees_with_the_approval_history(
     assert stale[key]["state"] == stale_history["effective"]["state"] == "STALE"
     # The edit made version 2, which has no runs yet: not in the queue until it is checked.
     assert (creative["id"], 2) not in stale
+
+
+async def test_an_image_text_run_leaves_an_approval_decided_and_a_new_brief_run_does_not(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    # The gate leaves image_text out of the manifest, so its run can't make an approval stale.
+    # Found in the staging smoke of #81 on 4d1d0c9: a fresh approval showed as Out of date.
+    a = world.a
+    async with owner_session(connection, a.tenant_id) as db:
+        kept = await add_draft(db, a)
+        await add_run(db, a, kept)
+        await add_run(db, a, kept, kind=ValidationInputKind.IMAGE_TEXT)
+        await add_decision(db, a, kept)
+        await add_run(db, a, kept, kind=ValidationInputKind.IMAGE_TEXT)
+
+        rechecked = await add_draft(db, a)
+        await add_run(db, a, rechecked, created_at=BASE_TIME)
+        await add_decision(db, a, rechecked)
+        await add_run(db, a, rechecked, created_at=BASE_TIME + timedelta(hours=1))
+
+    entries = _entries(await _search(client, auth, a.tenant_id))
+
+    assert entries[(str(kept), 1)]["state"] == "APPROVED"
+    assert entries[(str(rechecked), 1)]["state"] == "STALE"

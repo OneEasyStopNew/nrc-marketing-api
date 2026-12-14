@@ -87,7 +87,10 @@
       "approvable": true,
       "blockers": [],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "manifest_blocked_channel_rules": {
@@ -186,7 +189,10 @@
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "manifest_blocked_facebook_draft_to_instagram": {
@@ -285,7 +291,10 @@
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "batch_created": {
