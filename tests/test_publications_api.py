@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.core.errors import ApprovalNotFreshError
-from app.models import Job, Membership, OutboxEvent, PolicyBundle, StudySnapshot
+from app.models import Job, OutboxEvent, PolicyBundle, StudySnapshot
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import Channel
 from app.models.publications import PUBLICATION_JOB_KIND
@@ -441,10 +441,7 @@ async def test_a_study_imported_from_a_csv_without_claims_cannot_be_published(
 ) -> None:
     # NRC-72 option B end to end: the committed import makes an internal draft, and a creative
     # approved for it is refused at scheduling with what the study still lacks.
-    async def add_admin(db: AsyncSession) -> None:
-        db.add(Membership(tenant_id=scene.tenant, user_sub="admin-a", roles=["admin"]))
-
-    await scene.owner(add_admin)
+    # admin-a is an admin in the publishing world already (social_world seeds it).
     admin = scene.auth("admin-a", scene.tenant)
     imported = await scene.client.post(
         "/v1/marketing/studies/import",

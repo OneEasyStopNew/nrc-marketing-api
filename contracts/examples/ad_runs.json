@@ -72,6 +72,8 @@
       "pause_reason": null,
       "pending_operation": null,
       "pending_step": null,
+      "may_be_spending": false,
+      "operator_action": null,
       "version": 6,
       "objective": "OUTCOME_TRAFFIC",
       "optimization_goal": "LINK_CLICKS",

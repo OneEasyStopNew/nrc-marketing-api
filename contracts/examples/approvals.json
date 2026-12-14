@@ -887,6 +887,7 @@
     "status": 200,
     "schema": "ApprovalManifestRead",
     "body": {
+      "creative_kind": "creative",
       "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d19",
       "creative_version": 1,
       "manifest": {
@@ -946,10 +947,10 @@
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0,
       "irb_needed": null,
       "irb_suspected": false,
-      "irb_flags": []
+      "irb_flags": [],
+      "latest_sequence": 0
     }
   }
 }

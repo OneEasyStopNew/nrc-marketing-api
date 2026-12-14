@@ -148,6 +148,15 @@ def app_environment(test_env: IntegrationEnv) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def fresh_settings() -> Iterator[None]:
+    # A test that patches the environment and then builds the app (test_chart_values' staging
+    # checks call create_app) leaves those settings cached for the next test, whose tokens then
+    # fail the staging issuer. Read the settings again after every test.
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def pillow_state() -> Iterator[None]:
     # The API lifespan and worker main() set Pillow's process-wide limit and warning filter;
     # restore both so no test depends on another having started the app.
