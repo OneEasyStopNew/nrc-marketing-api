@@ -521,7 +521,9 @@ def test_real_staging_chart_is_read_as_live(tmp_path: Path) -> None:
     assert modes["EMBEDDING_MODE"] == "off"
     assert report.deployment.app_env == "staging"
     assert all(item.pinned is not False for item in report.deployment.pinned)
-    assert report.ready, report.blockers
+    # Staging runs ads in the labelled simulator for NRC-65 (#111), so that is the only blocker
+    assert modes["ADS_MODE"] == "simulator"
+    assert report.blockers == ("ADS_MODE=simulator is not allowed in staging",)
 
 
 def test_junit_with_a_dtd_is_refused(tmp_path: Path) -> None:
