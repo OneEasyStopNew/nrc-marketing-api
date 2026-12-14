@@ -9,8 +9,6 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-ARN_PREFIX = "arn:aws:secretsmanager:us-east-1:000000000000:secret:"
-
 
 def state() -> Path:
     return Path(os.environ["STUB_STATE"])
@@ -34,9 +32,14 @@ def _out(text: str) -> None:
     sys.stdout.write(text + "\n")
 
 
+def version_id(text: str) -> str:
+    # A version id follows the content, as a new Secrets Manager version does.
+    return "v-" + hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
 def aws(args: list[str]) -> int:
     match args:
-        case ["secretsmanager", "get-secret-value", "--secret-id", secret_id, "--query", query, *_]:
+        case ["secretsmanager", "get-secret-value", "--secret-id", secret_id, *rest]:
             entry = secret_entry(secret_id)
             if entry.with_suffix(".denied").exists():
                 sys.stderr.write("An error occurred (AccessDeniedException): not authorized\n")
@@ -46,9 +49,17 @@ def aws(args: list[str]) -> int:
                 sys.stderr.write("An error occurred (ResourceNotFoundException): not found\n")
                 return 254
             text = stored.read_text(encoding="utf-8")
-            # A version id follows the content, as a new Secrets Manager version does.
-            versions = {"VersionId": "v-" + hashlib.sha256(text.encode()).hexdigest()[:12]}
-            _out(text if query == "SecretString" else versions.get(query, ARN_PREFIX + secret_id))
+            # <name>.rotate holds the next version: it becomes current right after this read,
+            # so a later read in the same run sees another version (a rotation mid-run).
+            rotate = entry.with_suffix(".rotate")
+            if rotate.exists():
+                stored.write_text(rotate.read_text(encoding="utf-8"), encoding="utf-8")
+                rotate.unlink()
+            if rest[:1] == ["--query"]:
+                versions = {"VersionId": version_id(text)}
+                _out(text if rest[1] == "SecretString" else versions.get(rest[1], ""))
+            else:
+                _out(json.dumps({"VersionId": version_id(text), "SecretString": text}))
             return 0
         case _:
             sys.stderr.write(f"aws stub: unexpected call {args}\n")
@@ -80,8 +91,13 @@ def jq(args: list[str]) -> int:
     match args:
         case ["-rn", "--arg", "v", value, "$v | @uri"]:
             _out(quote(value, safe="-_.~"))
-        case ["-er", "--arg", "k", key, _]:
-            value = json.loads(sys.stdin.read()).get(key)
+        case ["-er", ".VersionId"]:
+            _out(json.loads(sys.stdin.read())["VersionId"])
+        case ["-er", "--arg", "k", key, query]:
+            data = json.loads(sys.stdin.read())
+            if query.startswith(".SecretString | fromjson"):
+                data = json.loads(data["SecretString"])
+            value = data.get(key)
             if not (isinstance(value, str) and value and not re.search(r"[\r\n]", value)):
                 return 1
             _out(value)

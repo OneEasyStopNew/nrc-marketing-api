@@ -1,6 +1,7 @@
 # deploy/build-secrets.sh, the deploy step that builds the k8s Secrets, run by bash against stub
 # aws, kubectl and jq (tests/deploy_stubs.py). No AWS or cluster access; all values are fake.
 
+import hashlib
 import itertools
 import json
 import os
@@ -62,6 +63,10 @@ class Deploy:
 
     def put(self, secret_id: str, value: dict[str, str]) -> None:
         self._entry(secret_id, ".json").write_text(json.dumps(value), encoding="utf-8")
+
+    def rotate_after_first_read(self, secret_id: str, value: dict[str, str]) -> None:
+        # The entry's current version changes right after the next read of it (mid-run).
+        self._entry(secret_id, ".rotate").write_text(json.dumps(value), encoding="utf-8")
 
     def deny(self, secret_id: str) -> None:
         self._entry(secret_id, ".denied").touch()
@@ -305,3 +310,40 @@ def test_a_second_deploy_at_the_same_commit_with_the_source_removed_changes_both
         after = _pod_annotations(template, second)
         assert before.keys() == after.keys() == {"checksum/channel-secrets"}, template
         assert before != after, template
+
+
+def _state_hash(*lines: str) -> str:
+    return hashlib.sha256("".join(f"{line}\n" for line in lines).encode()).hexdigest()
+
+
+def test_a_rotation_mid_run_cannot_split_the_version_from_the_applied_values(
+    deploy: Deploy,
+) -> None:
+    old = {"app_id": "111", "app_secret": f"{FAKE_VALUE}-old"}
+    new = {"app_id": "222", "app_secret": f"{FAKE_VALUE}-new"}
+    old_version = deploy_stubs.version_id(json.dumps(old))
+    new_version = deploy_stubs.version_id(json.dumps(new))
+    deploy.put(THREADS_ID, old)
+    deploy.rotate_after_first_read(THREADS_ID, new)
+
+    result = deploy.run()
+
+    assert result.returncode == 0, result.stderr
+    # Both fields and the version id come from the one read, which saw the old version.
+    assert deploy.secrets()["marketing-threads"] == (
+        f"THREADS_APP_ID=111\nTHREADS_APP_SECRET={FAKE_VALUE}-old\n"
+    )
+    reads = [call for call in deploy.calls() if f"--secret-id {THREADS_ID}" in call]
+    assert len(reads) == 1, reads
+    off = ("marketing-linkedin absent", "marketing-x absent")
+    old_hash = _state_hash(f"marketing-threads {old_version}", *off)
+    assert deploy.channel_hash() == old_hash
+    assert not any(FAKE_VALUE in line for line in _unmasked(result.stdout))
+
+    # The next deploy reads the rotated version, and the hash moves with it.
+    second = _hash_after(deploy)
+    assert deploy.secrets()["marketing-threads"] == (
+        f"THREADS_APP_ID=222\nTHREADS_APP_SECRET={FAKE_VALUE}-new\n"
+    )
+    assert second == _state_hash(f"marketing-threads {new_version}", *off)
+    assert second != old_hash

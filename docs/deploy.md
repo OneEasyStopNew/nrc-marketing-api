@@ -137,7 +137,9 @@ connecting answers 501 and its posts are BLOCKED with `PUBLISHING_DISABLED`. Any
 reading the entry (access denied, throttling) stops the deploy. The step is
 `deploy/build-secrets.sh`, tested with stub `aws`, `kubectl` and `jq`
 (`tests/test_build_secrets.py`). Pods read a Secret only when they start, so the step also
-hashes each channel's Secrets Manager version id (or "absent") into `CHANNEL_SECRETS_HASH`; the
+hashes each channel's Secrets Manager version id (or "absent") into `CHANNEL_SECRETS_HASH`. One
+`get-secret-value` call per channel returns the version id and both fields, so the Secret and the
+hash always describe the same version, even if the entry is rotated during the deploy. The
 workflow passes it to the chart as `channelSecretsHash`, which becomes the
 `checksum/channel-secrets` annotation on the API and connector worker pod templates. A changed,
 removed or restored entry therefore rolls both Deployments, even when the same commit is

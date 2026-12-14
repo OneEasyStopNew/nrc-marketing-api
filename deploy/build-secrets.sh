@@ -14,15 +14,14 @@ field() {
     || { echo "secret $1 has no usable '$2'" >&2; return 1; }
 }
 enc() { jq -rn --arg v "$1" '$v | @uri'; }
-# <secret id>: succeeds when Secrets Manager has the entry and sets $version to its current
-# version id (not a secret); fails when it was never created (or has no value yet). Any other
-# error (access, throttling) stops the deploy.
-present() {
-  local out err errfile="$RUNNER_TEMP/present.err"
-  if out="$(aws secretsmanager get-secret-value --secret-id "$1" \
-      --query VersionId --output text 2>"$errfile")"; then
+# <secret id>: one get-secret-value call. Succeeds with the whole response in $entry (the
+# version id and the secret string of that one version; never printed) and the version id in
+# $version. Fails when the entry was never created; any other error stops the deploy.
+read_entry() {
+  local err errfile="$RUNNER_TEMP/read.err"
+  if entry="$(aws secretsmanager get-secret-value --secret-id "$1" --output json 2>"$errfile")"; then
     rm -f "$errfile"
-    version="$out"
+    version="$(jq -er '.VersionId' <<<"$entry")" || { echo "secret $1 has no VersionId" >&2; exit 1; }
     return 0
   fi
   err="$(cat "$errfile")"
@@ -32,6 +31,13 @@ present() {
   fi
   echo "reading secret $1 failed: $err" >&2
   exit 1
+}
+# <secret id> <key>: a field of the version held in $entry, same rules as field().
+entry_field() {
+  jq -er --arg k "$2" \
+      '.SecretString | fromjson | .[$k] | strings | select(length > 0 and (test("[\r\n]") | not))' \
+      <<<"$entry" \
+    || { echo "secret $1 has no usable '$2'" >&2; return 1; }
 }
 
 app_user="$(field "$APP_SECRET" username)"
@@ -98,11 +104,13 @@ EOF
 # Pods read a Secret only when they start. channel_state gets one line per channel (the entry's
 # Secrets Manager version id, or "absent"); its hash goes to the chart as channelSecretsHash,
 # so a changed, removed or restored entry changes both pod templates, even at the same commit.
+# One read per channel gives the version id and both fields, so the hash and the applied Secret
+# always describe the same version, even if the entry is rotated while the deploy runs.
 # <secret id> <k8s Secret> <id key> <secret key> <ID ENV> <SECRET ENV>
 channel_state=""
 channel_secret() {
-  local id secret deleted version
-  if ! present "$1"; then
+  local id secret deleted entry version
+  if ! read_entry "$1"; then
     channel_state+="$2 absent"$'\n'
     deleted="$(kubectl -n "$NAMESPACE" delete secret "$2" --ignore-not-found)"
     if [[ -n "$deleted" ]]; then
@@ -113,8 +121,8 @@ channel_secret() {
     return 0
   fi
   channel_state+="$2 $version"$'\n'
-  id="$(field "$1" "$3")"
-  secret="$(field "$1" "$4")"
+  id="$(entry_field "$1" "$3")"
+  secret="$(entry_field "$1" "$4")"
   echo "::add-mask::$secret"
   printf '%s=%s\n%s=%s\n' "$5" "$id" "$6" "$secret" | apply_secret "$2"
 }
