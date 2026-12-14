@@ -70,8 +70,12 @@ router = APIRouter(tags=["jobs"])
         },
         429: {
             "model": ErrorBody,
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind "
-            "(details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
+            "description": "GENERATION_LIMIT_REACHED: details.reason is ACTIVE_JOB_LIMIT (active "
+            "jobs of this kind; retry when a generation finishes), CREDIT_CEILING (the daily "
+            "credits of this kind; retry tomorrow) or "
+            "ALLOCATION_EXHAUSTED (this month's allocation, GET /usage/allocation, can't cover "
+            "the model's highest price with the generations already admitted; an administrator "
+            "raises it or it resets next month).",
         },
     },
 )
