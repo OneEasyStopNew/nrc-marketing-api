@@ -185,10 +185,10 @@ async def test_an_admin_connects_an_x_account_without_exposing_tokens(
     assert (account["channel"], account["handle"], account["state"]) == ("x", USERNAME, "TEST_ONLY")
     assert account["permissions"] == sorted(RECORD.scopes)
     assert account["capabilities"]["version"] == RECORD.version
-    # NRC-31: X waits for platform access whatever the account's own state.
-    # The fake X's account is a listed test account in test_only (staging).
+    # NRC-31: X waits for platform access, except a listed test account in test_only (staging),
+    # which the fake X's account is; the flow publishes to it (NRC-34/36/71 wiring).
     assert account["connection_state"] == "test_only"
-    assert account["publishing_available"] is False
+    assert account["publishing_available"] is True
     assert [a["id"] for a in listed.json()["items"]] == [account["id"]]
     secrets_seen = [*fake.access_tokens, *fake.refresh_tokens, *fake.revoked, CLIENT_SECRET]
     for body in (found.text, bound.text, listed.text, caplog.text):
@@ -422,8 +422,8 @@ async def test_the_access_mode_decides_the_account_state(
     assert account["state"] == state
     assert reason in account["state_reason"]
     assert account["connection_state"] == shown
-    # The flow does not send to X in this branch (NRC-34/36/71 wiring), so nothing shows ready.
-    assert account["publishing_available"] is False
+    # The flow sends to X (NRC-34/36/71 wiring), so only a listed test account shows ready.
+    assert account["publishing_available"] is (shown == "test_only")
 
 
 async def test_a_declined_permission_blocks_publishing_with_a_reason(

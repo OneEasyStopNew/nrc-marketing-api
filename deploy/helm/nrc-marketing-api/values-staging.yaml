@@ -94,6 +94,11 @@ env:
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
   # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
   AD_SPEND_SYNC_ENABLED: "true"
+  # Recruitment results (NRC-54): NRC Connect's recruitment module writes the totals, so the
+  # admins' manual import stays off (its endpoints answer 501 RECRUITMENT_IMPORT_DISABLED).
+  # Set "true" only if NRC asks for a one-off manual import.
+  RECRUITMENT_IMPORT_ENABLED: "false"
+
   # Post insights (NRC-45, postInsights below): on, so the CronJob collects engagement of
   # confirmed Facebook and Instagram posts. Until accounts grant the insights permissions every
   # post is recorded as PERMISSION_MISSING without a Graph call.

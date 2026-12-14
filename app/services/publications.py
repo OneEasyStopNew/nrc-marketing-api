@@ -81,6 +81,7 @@ from app.services.approval_placement import (
     DispatchPlacement,
     approved_content_type,
     placement_refusal,
+    sends_link,
 )
 from app.services.creative_owners import Owner, owner_columns, owner_of
 from app.services.paging import newest_first_page
@@ -122,7 +123,8 @@ MAY_BE_LIVE: Final = frozenset(
         PublicationState.PUBLISHED,
     }
 )
-# Channels this app publishes to (NRC-14 Facebook Pages, NRC-15 Instagram), from the registry so
+# Channels this app publishes to (NRC-14 Facebook Pages, NRC-15 Instagram, NRC-34 Threads, NRC-36
+# LinkedIn, NRC-71 X), from the registry so
 # publishing_available on accounts always agrees. One publication per creative version and
 # account: a post to both is two publications with separate attempts.
 PUBLISHING_CHANNELS: Final = frozenset(
@@ -209,9 +211,9 @@ async def publication_placement(
     The channel and account are the publication's. Audience and site are the version's brief
     (NRC-2): a Page or Instagram post has no targeting of its own, it is published for what the
     version says.
-    The destination is the link the post carries, and NRC-14 posts none, so an approval whose
-    version has a link does not cover it (APPROVAL_PLACEMENT_MISMATCH) until posting the link
-    is built.
+    The destination is the link the post carries: the version's link on a Threads text post
+    (sends_link, NRC-34), none elsewhere, so there an approval whose version has a link does not
+    cover the publication (APPROVAL_PLACEMENT_MISMATCH) until posting the link is built.
 
     Raises:
         PublicationBlockedError: CHANNEL_NOT_SUPPORTED, for a channel approvals do not cover.
@@ -232,7 +234,12 @@ async def publication_placement(
         )
     brief = (
         await db.execute(
-            select(CreativeVersion.audience, CreativeVersion.site).where(
+            select(
+                CreativeVersion.audience,
+                CreativeVersion.site,
+                CreativeVersion.destination_url,
+                CreativeVersion.post_format,
+            ).where(
                 CreativeVersion.tenant_id == tenant_id,
                 CreativeVersion.creative_id == owner.creative_id,
                 CreativeVersion.version == owner.version,
@@ -244,7 +251,9 @@ async def publication_placement(
         channel_account_id=publication.channel_account_id,
         audience=None if brief is None else brief.audience,
         site=None if brief is None else brief.site,
-        destination_url=None,
+        destination_url=brief.destination_url
+        if brief is not None and sends_link(approved_channel, brief.post_format)
+        else None,
     )
 
 
@@ -1323,13 +1332,15 @@ async def reconcile(
 
 
 def has_provider_id(attempt: PublicationAttempt) -> bool:
-    """Whether the attempt recorded an id Meta can be asked about (post, media or container)."""
+    """Whether the attempt recorded an id the provider can be asked about (post, media or
+    container), or a Threads, LinkedIn or X step progress its publisher reconciles from."""
     return any(
         value is not None
         for value in (
             attempt.provider_post_id,
             attempt.provider_media_id,
             attempt.provider_container_id,
+            attempt.provider_progress,
         )
     )
 

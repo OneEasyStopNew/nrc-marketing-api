@@ -253,8 +253,19 @@ class Settings(RetrievalSettings):
     generation_max_concurrent_events: int = Field(default=4, ge=1, le=100)
     validation_max_concurrent_events: int = Field(default=8, ge=1, le=100)
     publication_max_concurrent_events: int = Field(default=4, ge=1, le=100)
+    # Analytics exports (NRC-45) only read the database and write one small file.
+    analytics_export_max_concurrent_events: int = Field(default=2, ge=1, le=100)
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
+    # Failed runs of an event that has no job (analytics exports) before it is given up.
+    worker_event_max_attempts: int = Field(default=5, ge=1, le=20)
+    # Analytics exports (NRC-45). Files are kept this long after they are built (default 7 days,
+    # at most 30), then the sweep deletes them. A tenant may have this many queued or running.
+    analytics_export_retention_seconds: int = Field(default=604_800, ge=3600, le=2_592_000)
+    analytics_export_max_active_per_tenant: int = Field(default=3, ge=1, le=20)
+    # Download links share the 15-minute S3 cap; exports expired per sweep run.
+    analytics_export_url_ttl_seconds: int = Field(default=300, ge=60, le=900)
+    analytics_export_sweep_batch_size: int = Field(default=100, ge=1, le=100)
     # Video generation (NRC-10) has its own settings, apart from the image ones above: only
     # GENERATION_GLOBAL_BUDGET_USD is shared, during development, so testing can't exhaust it
     # (Firoz, 9 Dec 2026). Remove that sharing when staging has its own video budget.
@@ -409,6 +420,10 @@ class Settings(RetrievalSettings):
     # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
     # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
     ad_spend_sync_enabled: bool = False
+    # Manual recruitment results import (NRC-54). Off unless set: NRC Connect's recruitment module
+    # is the system of record and writes the totals itself. While off, the import endpoints
+    # answer 501 RECRUITMENT_IMPORT_DISABLED; reading the totals is not affected.
+    recruitment_import_enabled: bool = False
     # A set's ad account is synced again this long after its last successful sync.
     ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
     # Days read again on every sync (Meta revises recent days as attribution settles), and days

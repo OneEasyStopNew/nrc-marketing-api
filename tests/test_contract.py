@@ -27,6 +27,7 @@ from app.schemas.ad_runs import (
 )
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
 from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
+from app.schemas.analytics_exports import AnalyticsExportDownload, AnalyticsExportRead
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
@@ -38,7 +39,12 @@ from app.schemas.channel_accounts import (
 )
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
-from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
+from app.schemas.creatives import (
+    AttachedMedia,
+    CreativeRead,
+    CreativeVersionPage,
+    MediaItemsRead,
+)
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobOperatorActionRead, JobRead
 from app.schemas.linkedin import (
     LinkedInAccountRead,
@@ -59,6 +65,12 @@ from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContext
 from app.schemas.publication_batches import PublicationBatchRead, PublicationBatchRefusal
 from app.schemas.publication_search import PublicationSearchPage
 from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
+from app.schemas.recruitment_results import (
+    RecruitmentImportPage,
+    RecruitmentImportReport,
+    RecruitmentResultPage,
+    RecruitmentSummaryRead,
+)
 from app.schemas.social_access import (
     AccessEventPage,
     AccessGroupDetail,
@@ -148,6 +160,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AdRunResultsRead,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
+        AnalyticsExportDownload,
+        AnalyticsExportRead,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalPage,
@@ -184,6 +198,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         LinkedInAccountRead,
         LinkedInConnectionRead,
         LinkedInConnectStarted,
+        MediaItemsRead,
         MediaPage,
         MeRead,
         MetaConnectStarted,
@@ -209,6 +224,10 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PublicationSearchPage,
         PublishCheckRead,
         PublishingControlsRead,
+        RecruitmentImportPage,
+        RecruitmentImportReport,
+        RecruitmentResultPage,
+        RecruitmentSummaryRead,
         RegenerationEstimate,
         SetAccountBinding,
         SocialAnalytics,
