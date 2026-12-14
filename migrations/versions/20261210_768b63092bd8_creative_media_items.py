@@ -10,12 +10,8 @@
 Same tenant pattern as the other tables: RLS ENABLE + FORCE with the tenant_isolation policy.
 The new table is empty, so nothing is rewritten.
 
-BEFORE MERGE: down_revision points at 3d8bbc19d42b (NRC-68's publication batches, the head of
-the branch this one is stacked on). Re-point it to the end of the release chain when rebasing,
-so there is a single head.
-
 Revision ID: 768b63092bd8
-Revises: 3d8bbc19d42b
+Revises: 11a8e974180e
 Create Date: 2026-12-10 18:00:00.000000
 """
 
@@ -25,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "768b63092bd8"
-down_revision: str | None = "3d8bbc19d42b"
+down_revision: str | None = "11a8e974180e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
