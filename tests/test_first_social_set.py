@@ -171,6 +171,7 @@ OPS_SCRIPTS = (
     "ensure_db_roles",
     "seed_demo",
     "grant_access",
+    "set_display_names",
     "import_policy_graph",
     "import_policy_bundle",
     "build_policy_index",

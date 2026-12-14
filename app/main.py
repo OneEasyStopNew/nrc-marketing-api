@@ -27,6 +27,7 @@ from app.api.routes import (
     jobs,
     linkedin_accounts,
     me,
+    members,
     policies,
     policy_admin,
     policy_alerts,
@@ -224,6 +225,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
     for router in (
         me.router,
+        members.router,
         studies.router,
         creatives.router,
         policies.router,
