@@ -273,7 +273,7 @@ def _latest(scope: Scope, publication_ids: Select[Any]) -> Select[PostInsightMet
 async def _aggregates(
     db: AsyncSession, scope: Scope, posts: CTE
 ) -> tuple[dict[GroupKey, int], dict[tuple[GroupKey, CanonicalMetric], tuple[int, int]]]:
-    """Posts per group, and (sum, posts reporting) per group and metric, one query each."""
+    # Posts per group, and (sum, posts reporting) per group and metric, one query each.
     account, channel, day = posts.c.channel_account_id, posts.c.channel, posts.c.day
     level = func.grouping(account, day).label("level")
     counted = await db.execute(

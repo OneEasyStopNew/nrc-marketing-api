@@ -89,7 +89,7 @@ def _same(left: str, right: str) -> bool:
 
 
 def score(case: EvalCase, names: list[str]) -> tuple[list[str], list[str], list[str]]:
-    """(found, missed, extra) names; a suggestion that is part of an expected name counts."""
+    # (found, missed, extra) names; a suggestion that is part of an expected name counts.
     found = [want for want in case.expect if any(_same(want, name) for name in names)]
     missed = [want for want in case.expect if want not in found]
     extra = [name for name in names if not any(_same(want, name) for want in case.expect)]

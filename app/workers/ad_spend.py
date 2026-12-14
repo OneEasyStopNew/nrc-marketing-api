@@ -83,7 +83,7 @@ async def run_once(
     stop: asyncio.Event | None = None,
     now: datetime | None = None,
 ) -> AdSpendRunReport:
-    """Sync every due set once. Returns what happened; never raises for one set's failure."""
+    # Sync every due set once. Returns what happened; never raises for one set's failure.
     report = AdSpendRunReport()
     if not settings.ad_spend_sync_enabled:
         logger.info("ad spend sync is off (AD_SPEND_SYNC_ENABLED=false); nothing read")
@@ -112,7 +112,7 @@ async def run_once(
 
 
 async def _finish_or_cancel(sync: asyncio.Task[None], stop: asyncio.Event, grace: float) -> None:
-    """Wait for one set's sync; once stop is set, give it `grace` seconds, then cancel it."""
+    # Wait for one set's sync; once stop is set, give it `grace` seconds, then cancel it.
     stopped = asyncio.create_task(stop.wait())
     try:
         await asyncio.wait({sync, stopped}, return_when=asyncio.FIRST_COMPLETED)
@@ -172,7 +172,7 @@ async def _sync_one(
 
 
 def check_settings(settings: Settings) -> tuple[str, SecretStr, TokenCipher]:
-    """The Meta app id, secret and token cipher the sync needs; refuses to start without them."""
+    # The Meta app id, secret and token cipher the sync needs; refuses to start without them.
     app_id, secret, key = (
         settings.meta_app_id,
         settings.meta_app_secret,

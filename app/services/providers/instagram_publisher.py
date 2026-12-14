@@ -89,7 +89,7 @@ CAPTIONED_KINDS: Final = frozenset({ContainerKind.IMAGE, ContainerKind.REELS})
 
 
 class ContainerPhase(StrEnum):
-    """status_code of an IG container."""
+    # status_code of an IG container.
 
     IN_PROGRESS = "IN_PROGRESS"
     # Ready to publish; nothing is visible yet.
@@ -132,8 +132,8 @@ class PublishReceipt:
 
 
 class InstagramPublisher(Protocol):
-    """What dispatch needs from Instagram. Implementations: HttpInstagramPublisher (live),
-    SimulatedInstagramPublisher (local and demo), and the scripted fake in the tests."""
+    # What dispatch needs from Instagram. Implementations: HttpInstagramPublisher (live),
+    # SimulatedInstagramPublisher (local and demo), and the scripted fake in the tests.
 
     @property
     def simulated(self) -> bool: ...
@@ -269,7 +269,7 @@ class _MediaBody(GraphModel):
 
 
 class HttpInstagramPublisher:
-    """The live adapter, on the same Graph rules (token header, appsecret_proof) as Facebook."""
+    # The live adapter, on the same Graph rules (token header, appsecret_proof) as Facebook.
 
     def __init__(
         self,
@@ -318,7 +318,7 @@ class HttpInstagramPublisher:
         children: Sequence[str],
         caption: str | None,
     ) -> str:
-        """The CAROUSEL container over item containers already made, in their order."""
+        # The CAROUSEL container over item containers already made, in their order.
         data = {"media_type": "CAROUSEL", "children": ",".join(children)}
         if caption:
             data["caption"] = caption
@@ -383,7 +383,7 @@ class HttpInstagramPublisher:
         return PublishReceipt(media_id=parse_accepted(_Created, body, trace).id, trace_id=trace)
 
     async def media_status(self, ig_user_id: str, media_id: str, token: SecretStr) -> PostStatus:
-        """An IG media object exists only once published; it must belong to this account."""
+        # An IG media object exists only once published; it must belong to this account.
         body, trace = await self._graph.call(
             "GET",
             f"{self._graph.base}/{media_id}",

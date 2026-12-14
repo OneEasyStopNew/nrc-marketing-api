@@ -22,6 +22,10 @@ spec:
         {{- $selector | nindent 8 }}
       annotations:
         checksum/env: {{ toYaml .Values.env | sha256sum }}
+        {{- with .Values.channelSecretsHash }}
+        # Channel Secrets hash: a change rolls the pods (envFrom is read at start).
+        checksum/channel-secrets: {{ . | quote }}
+        {{- end }}
     spec:
       serviceAccountName: {{ .Values.worker.serviceAccount.name }}
       automountServiceAccountToken: false

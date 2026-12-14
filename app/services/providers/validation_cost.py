@@ -140,13 +140,13 @@ class Reservation:
 
 
 class SpendLedger(Protocol):
-    """Where one job's paid calls are reserved and settled (validation_spend in the worker)."""
+    # Where one job's paid calls are reserved and settled (validation_spend in the worker).
 
     async def reserve(
         self, purpose: ValidationSpendPurpose, model_id: str, estimate_usd_micros: int
     ) -> Reservation:
-        """Hold the call's worst case. Raises ValidationCostLimitError (the job's calls would
-        pass the per-check cap) or ValidationBudgetReachedError (the tenant's daily budget)."""
+        # Hold the call's worst case. Raises ValidationCostLimitError (the job's calls would
+        # pass the per-check cap) or ValidationBudgetReachedError (the tenant's daily budget).
         ...
 
     async def settle(self, reservation: Reservation, entry: SpendEntry) -> None: ...
@@ -196,7 +196,7 @@ def tokens_usd_micros(price: TokenPrice, input_tokens: int, output_tokens: int) 
 
 
 def estimate_usd_micros(model_id: str, request: JudgeRequest) -> int | None:
-    """The worst-case cost of one call, or None when the model has no price."""
+    # The worst-case cost of one call, or None when the model has no price.
     price = MODEL_PRICES.get(model_id)
     if price is None:
         return None
@@ -210,7 +210,7 @@ def ocr_estimate_usd_micros() -> int:
 
 
 class CostCappedJudge:
-    """One live model behind the spend caps: priced and reserved before the call, settled after."""
+    # One live model behind the spend caps: priced and reserved before the call, settled after.
 
     is_simulated = False
 
@@ -270,7 +270,7 @@ def _entry(purpose: ValidationSpendPurpose, reply: JudgeReply, estimate: int) ->
 
 
 class CostCappedOcr:
-    """Live OCR behind the spend caps: one page reserved before the read, settled after."""
+    # Live OCR behind the spend caps: one page reserved before the read, settled after.
 
     is_simulated = False
 
@@ -315,9 +315,9 @@ def _ocr_entry(estimate: int, pages: int) -> SpendEntry:
 def capped_judge(
     judge: TextJudge | None, cap_usd_micros: int, ledger: SpendLedger
 ) -> TextJudge | None:
-    """The judge with every live model behind the caps (a fallback's model at its own price, and
-    reserved only if the first model is given up on). A simulated judge, or none, is returned
-    as it is."""
+    # The judge with every live model behind the caps (a fallback's model at its own price, and
+    # reserved only if the first model is given up on). A simulated judge, or none, is returned
+    # as it is.
     if judge is None or judge.is_simulated:
         return judge
     if isinstance(judge, FallbackTextJudge):

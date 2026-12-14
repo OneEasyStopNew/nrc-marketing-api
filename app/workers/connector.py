@@ -60,6 +60,7 @@ from app.services import (
     validation_jobs,
     video_validation_jobs,
 )
+from app.services.analytics.exports import EXPORT_EVENT
 from app.services.assets import StoredImageSink, StoredVideoSink, emit_asset_generated
 from app.services.jobs import (
     NON_TERMINAL_STATES,
@@ -150,6 +151,7 @@ from app.services.validations import (
     VALIDATION_RUN_EVENT,
     VIDEO_JOB_KIND,
 )
+from app.workers.analytics_exports import AnalyticsExportHandler
 from app.workers.cancellation import finish_cancel, give_up_cancel
 from app.workers.common import (
     DEFAULT_OWNER,
@@ -280,14 +282,16 @@ class LeasedEvent:
 
     id: UUID
     tenant_id: UUID
-    job_id: UUID
+    # None for events that belong to no job (analytics exports, NRC-45).
+    job_id: UUID | None
     event_type: str
     # Ids only (never prompts or URLs); its shape is the event type's contract.
     payload: Mapping[str, object]
     # Leases so far, including this one; failed_attempts counts only the failed ones.
     attempts: int
     failed_attempts: int
-    # The job's max_attempts, fixed from GENERATION_MAX_ATTEMPTS when it was accepted.
+    # The job's max_attempts, fixed from GENERATION_MAX_ATTEMPTS when it was accepted, or
+    # WORKER_EVENT_MAX_ATTEMPTS for an event with no job.
     max_failed_attempts: int
 
 
@@ -1281,7 +1285,7 @@ class JobRunHandler:
         self._job_handlers = job_handlers
 
     async def handle(self, db: AsyncSession, event: LeasedEvent, step: Step) -> float | None:
-        job = await db.get(Job, event.job_id)
+        job = None if event.job_id is None else await db.get(Job, event.job_id)
         handler = None if job is None else self._job_handlers.get(job.kind)
         if job is None or handler is None:
             raise NoHandlerError
@@ -1308,7 +1312,7 @@ class JobRunHandler:
         return retry
 
     async def give_up(self, db: AsyncSession, event: LeasedEvent, code: str) -> None:
-        job = await db.get(Job, event.job_id)
+        job = None if event.job_id is None else await db.get(Job, event.job_id)
         if job is not None and job.state is ExecutionState.CANCEL_REQUESTED:
             await give_up_cancel(db, job)
         elif job is not None:
@@ -1421,7 +1425,7 @@ async def run_once(
 
 async def _lease(
     run: _Run, job_class: JobClass, event_types: tuple[str, ...]
-) -> Row[tuple[UUID, UUID, UUID, str]] | None:
+) -> Row[tuple[UUID, UUID, UUID | None, str]] | None:
     async with run.sessions() as db:
         event = (
             await db.execute(
@@ -1439,8 +1443,10 @@ async def _lease(
     return event
 
 
-async def _process(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> None:
-    lock_key = func.hashtextextended(f"job:{event.job_id}", 0)
+async def _process(run: _Run, event: Row[tuple[UUID, UUID, UUID | None, str]]) -> None:
+    # Per job, so a job's events never run at once; an event with no job is its own unit.
+    unit = f"job:{event.job_id}" if event.job_id is not None else f"event:{event.event_id}"
+    lock_key = func.hashtextextended(unit, 0)
     # Session-level lock on its own connection, so it spans the handler's mid-step commits.
     async with run.sessions() as lock_db:
         with suppress_instrumentation():
@@ -1461,7 +1467,7 @@ async def _process(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> None:
                 await lock_db.commit()
 
 
-async def _run_handler(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> None:
+async def _run_handler(run: _Run, event: Row[tuple[UUID, UUID, UUID | None, str]]) -> None:
     async with run.sessions() as db:
         await bind_tenant(db, event.tenant_id)
 
@@ -1483,12 +1489,17 @@ async def _run_handler(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> N
                     OutboxEvent.failed_attempts,
                     Job.max_attempts,
                 )
-                .join(
+                .outerjoin(
                     Job, (Job.tenant_id == OutboxEvent.tenant_id) & (Job.id == OutboxEvent.job_id)
                 )
                 .where(OutboxEvent.id == event.event_id)
             )
         ).one()
+        max_attempts = (
+            row.max_attempts
+            if row.max_attempts is not None
+            else run.settings.worker_event_max_attempts
+        )
         leased = LeasedEvent(
             event.event_id,
             event.tenant_id,
@@ -1497,7 +1508,7 @@ async def _run_handler(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> N
             MappingProxyType(row.payload),
             row.attempts,
             row.failed_attempts,
-            row.max_attempts,
+            max_attempts,
         )
         # Continues the trace of whoever queued the event (the API request, or the worker step
         # that emitted it); a new trace when the payload carries none. Ids and counts only.
@@ -1510,7 +1521,7 @@ async def _run_handler(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> N
                 "messaging.destination.name": leased.event_type,
                 "messaging.message.id": str(leased.id),
                 "nrc.tenant.id": str(leased.tenant_id),
-                "nrc.job.id": str(leased.job_id),
+                "nrc.job.id": str(leased.job_id or ""),
                 "nrc.outbox.attempts": leased.attempts,
                 "nrc.outbox.failed_attempts": leased.failed_attempts,
             },
@@ -1998,6 +2009,10 @@ def build_worker_handlers(settings: Settings, http: httpx.AsyncClient) -> dict[s
     return {
         **EVENT_HANDLERS,
         PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
+        # NRC-45: without a bucket an export fails at once (STORAGE_NOT_CONFIGURED).
+        EXPORT_EVENT: AnalyticsExportHandler(
+            ObjectStorage(settings) if settings.aws_s3_bucket else None
+        ),
     }
 
 

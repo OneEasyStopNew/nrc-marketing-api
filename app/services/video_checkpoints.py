@@ -165,9 +165,9 @@ def ocr_summary(
     audio_decodable: bool | None = None,
     batches: Sequence[str] | None = None,
 ) -> dict[str, object]:
-    """The OCR stage's summary. With `batches` (the tool versions of the OCR_BATCH checkpoints
-    that hold the frames, in order) the lines are left out and only referred to: a clip of small
-    print can have more lines than one summary may hold, and the batches already store them."""
+    # The OCR stage's summary. With `batches` (the tool versions of the OCR_BATCH checkpoints
+    # that hold the frames, in order) the lines are left out and only referred to: a clip of small
+    # print can have more lines than one summary may hold, and the batches already store them.
     record = OcrCheckpoint(
         engine_version=engine_version,
         is_simulated=is_simulated,
@@ -235,8 +235,8 @@ def _frame_texts(records: list[FrameRecord]) -> list[FrameText]:
 
 
 def frames_summary(frames: list[FrameText]) -> dict[str, object]:
-    """The frames of one OCR batch (a few frames of a clip), kept so that a retry that was
-    interrupted later in the clip does not read them again."""
+    # The frames of one OCR batch (a few frames of a clip), kept so that a retry that was
+    # interrupted later in the clip does not read them again.
     return FramesCheckpoint(frames=_frame_records(frames)).model_dump(mode="json")
 
 
@@ -283,7 +283,7 @@ def transcript_summary(transcript: Transcript, *, is_simulated: bool) -> dict[st
 
 
 def read_transcript(summary: dict[str, object]) -> tuple[Transcript, bool]:
-    """The transcript and whether a simulator made it."""
+    # The transcript and whether a simulator made it.
     record = _read(TranscriptCheckpoint, summary)
     words = tuple(TimedWord(*word) for word in record.words)
     return Transcript(

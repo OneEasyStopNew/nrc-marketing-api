@@ -177,12 +177,18 @@ async def evaluate(
             current_version=record.version,
         )
     rule = channel_capabilities.format_rule(record, target.content_type)
-    if rule is None or not rule.enabled or rule.support is Support.UNSUPPORTED:
+    # enabled: built by the connector and routed by the publish flow (FLOW_CONTENT_TYPES).
+    enabled = (
+        rule is not None
+        and rule.enabled
+        and channel_capabilities.flow_sends(record.network, target.content_type)
+    )
+    if rule is None or not enabled or rule.support is Support.UNSUPPORTED:
         return _blocked(
             DispatchBlock.CONTENT_TYPE_NOT_AVAILABLE,
             content_type=target.content_type.value,
             support=None if rule is None else rule.support.value,
-            enabled=rule is not None and rule.enabled,
+            enabled=enabled,
         )
     return DispatchDecision(
         reason=None,
@@ -250,8 +256,8 @@ async def check_dispatch(
 async def publish_check(
     db: AsyncSession, ctx: TenantContext, body: PublishCheckRequest
 ) -> PublishCheckRead:
-    """The composer's preflight: may the caller publish this now? 404 for accounts they cannot
-    see, so the answer never confirms that another group's account exists."""
+    # The composer's preflight: may the caller publish this now? 404 for accounts they cannot
+    # see, so the answer never confirms that another group's account exists.
     visible = await db.scalar(
         select(ChannelAccount.id).where(
             ChannelAccount.tenant_id == ctx.tenant_id,

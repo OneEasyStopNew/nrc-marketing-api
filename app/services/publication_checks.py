@@ -51,6 +51,7 @@ from app.schemas.channel_capabilities import CapabilityRecord, ContentType, Form
 from app.schemas.uploads import AuthorizationStatus
 from app.services.approval_gate import StateLoader, report_gate
 from app.services.approval_gate_client import client_version_state
+from app.services.caption_limits import over_limit
 from app.services.channel_capabilities import (
     capability_record,
     format_rule,
@@ -63,8 +64,8 @@ from app.services.validations import AssetPin
 
 
 class BlockReason(StrEnum):
-    """Why a publication is BLOCKED (state_code). The UI branches on these values; NRC-31's
-    DispatchBlock values (ROLE_NOT_ALLOWED, ACCOUNT_NOT_IN_SET, ...) appear here too."""
+    # Why a publication is BLOCKED (state_code). The UI branches on these values; NRC-31's
+    # DispatchBlock values (ROLE_NOT_ALLOWED, ACCOUNT_NOT_IN_SET, ...) appear here too.
 
     # Fail closed: the build has no approval guard (NRC-12; wired since NRC-49).
     APPROVAL_GUARD_UNAVAILABLE = "APPROVAL_GUARD_UNAVAILABLE"
@@ -208,7 +209,7 @@ _MENTION: Final = re.compile(r"(?<![\w@.])@[A-Za-z0-9._]+")
 
 
 class PublicationBlockedError(Exception):
-    """A check refused the publication. reason is a BlockReason (or a DispatchBlock) value."""
+    # A check refused the publication. reason is a BlockReason (or a DispatchBlock) value.
 
     def __init__(self, reason: str, message: str, details: dict[str, object] | None = None):
         super().__init__(message)
@@ -242,6 +243,14 @@ class MediaObject:
     key: str
     version_id: str | None
     mime_type: str
+    # What the Threads, LinkedIn and X publishers bind a post to (and X re-checks the bytes
+    # against): the asset's id, size, SHA-256 and pixel size, and whether it was AI-generated.
+    asset_id: UUID | None = None
+    size_bytes: int | None = None
+    checksum_sha256: str | None = None
+    width_px: int | None = None
+    height_px: int | None = None
+    generated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,7 +269,7 @@ class PublishContent:
 
 @dataclass(frozen=True, slots=True)
 class ItemLimits:
-    """What one media item of a post must meet, from the network's capability record."""
+    # What one media item of a post must meet, from the network's capability record.
 
     mime_types: tuple[str, ...]
     max_bytes: int | None
@@ -441,8 +450,9 @@ def item_limits(
 ) -> ItemLimits | None:
     """The limits one media item of this content type must meet on this network.
 
-    The content type's rule says which file types it takes. A carousel or multi-photo item also
-    meets the network's single image (or video) rule: size and shape. A Story item meets the
+    The content type's rule says which file types it takes; a rule that lists none (Threads'
+    carousel) takes the types of the network's single image or video rule (NRC-34). A carousel
+    or multi-photo item also meets that single rule: size and shape. A Story item meets the
     Story rule and the single image or video size; the Story's stated shape is for video only.
     None when the network has no rule for the content type.
     """
@@ -461,8 +471,9 @@ def item_limits(
     shape: FormatRule | None = single
     if content_type is ContentType.STORY:
         shape = rule if not image else None
+    types = rule.mime_types or (() if single is None else single.mime_types)
     return ItemLimits(
-        rule.mime_types,
+        types,
         max_bytes,
         None if shape is None else shape.min_aspect_ratio,
         None if shape is None else shape.max_aspect_ratio,
@@ -610,6 +621,12 @@ def _check_item(
         key=asset.s3_key,
         version_id=asset.s3_version_id,
         mime_type=asset.mime_type,
+        asset_id=asset.id,
+        size_bytes=asset.size_bytes,
+        checksum_sha256=asset.checksum_sha256,
+        width_px=asset.width_px,
+        height_px=asset.height_px,
+        generated=asset.origin == AssetOrigin.GENERATED.value,
     )
 
 
@@ -650,7 +667,8 @@ def _check_instagram_image(network: Network, asset: Asset) -> None:
 def check_caption(network: Network, caption: str | None) -> None:
     """Check the network's caption limits: length, hashtags and @mentions.
 
-    Length counts characters (code points); Instagram does not say how it counts emoji.
+    Length is counted as the network counts it (caption_limits: weighted on X, emoji as bytes
+    on Threads, characters elsewhere; Instagram does not say how it counts emoji).
 
     Raises:
         PublicationBlockedError: CAPTION_TOO_LONG, CAPTION_TOO_MANY_HASHTAGS or
@@ -658,10 +676,11 @@ def check_caption(network: Network, caption: str | None) -> None:
     """
     if not caption:
         return
-    record = capability_record(network.value)
-    limit = None if record is None else record.text_max_chars
-    if limit is not None and len(caption) > limit:
-        raise blocked(BlockReason.CAPTION_TOO_LONG, length=len(caption), max_chars=limit)
+    too_long = over_limit(network, caption)
+    if too_long is not None:
+        raise blocked(
+            BlockReason.CAPTION_TOO_LONG, length=too_long.length, max_chars=too_long.max_chars
+        )
     tag_limits = _CAPTION_TAG_LIMITS.get(network)
     if tag_limits is None:
         return

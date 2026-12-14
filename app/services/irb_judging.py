@@ -89,7 +89,7 @@ class _Answer(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class Suspicions:
-    """What asking the model came to."""
+    # What asking the model came to.
 
     # The verified suggestions, best first: by position in the text.
     items: tuple[IrbSuspicion, ...]

@@ -108,8 +108,8 @@ _AUDIO_REASONS: Final[Mapping[AudioStatus, VideoCoverageReason]] = {
 
 @dataclass(frozen=True, slots=True)
 class AudioInput:
-    """What happened to the sound. `transcript` None on audio that decodes means the
-    transcription failed."""
+    # What happened to the sound. `transcript` None on audio that decodes means the
+    # transcription failed.
 
     has_audio: bool
     decodable: bool = True
@@ -269,7 +269,7 @@ def build_coverage(inputs: CoverageInput) -> VideoCoverage:
 
 
 def blocking_reasons(coverage: VideoCoverage) -> tuple[VideoCoverageReason, ...]:
-    """Why this coverage can't support a PASS; empty when it can. A silent clip is not a reason."""
+    # Why this coverage can't support a PASS; empty when it can. A silent clip is not a reason.
     reasons: list[VideoCoverageReason] = []
     audio_reason = _AUDIO_REASONS.get(coverage.audio.status)
     if audio_reason is not None:

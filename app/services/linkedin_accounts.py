@@ -126,7 +126,7 @@ def require_config(config: LinkedInConfig | None) -> LinkedInConfig:
 
 @dataclass(frozen=True, slots=True)
 class StoredTokens:
-    """A member's LinkedIn tokens. Stored only as one encrypted value, bound to its row."""
+    # A member's LinkedIn tokens. Stored only as one encrypted value, bound to its row.
 
     access_token: SecretStr
     access_expires_at: datetime
@@ -168,7 +168,7 @@ class StoredTokens:
 
     @classmethod
     def unseal(cls, cipher: TokenCipher, stored: str, *, context: str) -> StoredTokens:
-        """Raises TokenDecryptError when the value does not belong to this record."""
+        # Raises TokenDecryptError when the value does not belong to this record.
         try:
             payload = json.loads(cipher.decrypt(stored, context=context))
             refresh = payload["refresh_token"]
@@ -194,7 +194,7 @@ def account_context(tenant_id: UUID, account_id: UUID) -> str:
 
 
 class AccessLostError(Exception):
-    """LinkedIn will not accept this member's tokens any more; a new login is needed."""
+    # LinkedIn will not accept this member's tokens any more; a new login is needed.
 
     def __init__(self, state: AccountState) -> None:
         super().__init__(state.value)
@@ -676,8 +676,8 @@ async def bind_accounts(
     connection_id: UUID,
     body: LinkedInBindRequest,
 ) -> ChannelAccountList:
-    """Bind the accounts the user picked. Only accounts this login listed can be bound, and the
-    member's Page role is read from LinkedIn again first."""
+    # Bind the accounts the user picked. Only accounts this login listed can be bound, and the
+    # member's Page role is read from LinkedIn again first.
     session = await _own_session(db, ctx, connection_id, lock=True)
     if session.status is not LinkedInConnectStatus.AWAITING_SELECTION:
         raise _closed(session.status.value)
@@ -821,8 +821,8 @@ async def get_account(
 async def check_account(
     db: AsyncSession, ctx: TenantContext, config: LinkedInConfig, api: LinkedInApi, account_id: UUID
 ) -> ChannelAccountRead:
-    """Ask LinkedIn whether the account's access still works: refresh the access token when it
-    is close to expiry, read its status and permissions, and re-read the member's Page role."""
+    # Ask LinkedIn whether the account's access still works: refresh the access token when it
+    # is close to expiry, read its status and permissions, and re-read the member's Page role.
     account = await _linkedin_account(db, ctx, account_id, lock=True)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         await db.rollback()

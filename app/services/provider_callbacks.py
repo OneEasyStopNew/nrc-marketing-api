@@ -388,7 +388,7 @@ async def _forget_user(
 async def deauthorize(
     db: AsyncSession, provider: DeletionProvider, user_id: str
 ) -> CallbackOutcome:
-    """Disconnect everything this provider user connected, in every tenant. Idempotent."""
+    # Disconnect everything this provider user connected, in every tenant. Idempotent.
     actor = ACTORS[(provider, False)]
     tenants = await _tenants(db, provider, user_id)
     await db.commit()

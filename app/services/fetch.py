@@ -65,8 +65,8 @@ def _is_public(address: str) -> bool:
 
 
 class _VettedFetcher[OutputT](ABC):
-    """The vetted download both kinds share: https, host allowlist, public pinned address, no
-    redirects, status mapping, type and size checks. A subclass says what to do with the body."""
+    # The vetted download both kinds share: https, host allowlist, public pinned address, no
+    # redirects, status mapping, type and size checks. A subclass says what to do with the body.
 
     _allowed_types: frozenset[str]
     _wrong_type_message: str
@@ -178,7 +178,8 @@ class _VettedFetcher[OutputT](ABC):
     async def _receive(
         self, response: httpx.Response, host: str, content_type: str, max_bytes: int
     ) -> OutputT:
-        """Read the body (already status, type and declared-size checked) within max_bytes."""
+        # Read the body (already status, type and declared-size checked) within max_bytes.
+        ...
 
 
 class SafeFetcher(_VettedFetcher[FetchedImage]):
@@ -211,9 +212,9 @@ class SafeFetcher(_VettedFetcher[FetchedImage]):
 
 
 class SafeVideoFetcher(_VettedFetcher[FetchedVideo]):
-    """The same vetted download for a generated clip: only MP4, streamed into a temp file while it
-    is hashed, so a clip of any allowed size takes a little memory. Its container and streams are
-    checked afterwards by inspect_video (ffprobe in a child process), not here."""
+    # The same vetted download for a generated clip: only MP4, streamed into a temp file while it
+    # is hashed, so a clip of any allowed size takes a little memory. Its container and streams are
+    # checked afterwards by inspect_video (ffprobe in a child process), not here.
 
     _allowed_types = frozenset({"video/mp4"})
     _wrong_type_message = "The provider output is not an MP4 video"

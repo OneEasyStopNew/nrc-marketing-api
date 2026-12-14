@@ -149,7 +149,7 @@ class ThreadsPostInfo:
 
 @dataclass(frozen=True, slots=True)
 class ContainerRequest:
-    """One POST /{user}/threads. Fields left None are not sent."""
+    # One POST /{user}/threads. Fields left None are not sent.
 
     media_type: ThreadsMediaType
     text: str | None = None
@@ -320,7 +320,7 @@ class ThreadsApi(Protocol):
 
 
 class HttpThreadsApi:
-    """The real client. Every call goes through the shared httpx client and its timeouts."""
+    # The real client. Every call goes through the shared httpx client and its timeouts.
 
     def __init__(
         self,

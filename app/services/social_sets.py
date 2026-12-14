@@ -106,7 +106,7 @@ def _set_read(row: SocialSet, count: int, permission: SetPermission | None) -> S
 async def _visible_set(
     db: AsyncSession, ctx: TenantContext, set_id: UUID, *, lock: bool = False
 ) -> tuple[SocialSet, int]:
-    """The set, if the caller is an admin or holds a grant on it; 404 otherwise (no probing)."""
+    # The set, if the caller is an admin or holds a grant on it; 404 otherwise (no probing).
     query = _set_counts().where(SocialSet.tenant_id == ctx.tenant_id, SocialSet.id == set_id)
     if not is_admin(ctx):
         permissions = await account_access.set_permissions(db, ctx.tenant_id, ctx.principal.sub)
@@ -141,7 +141,7 @@ async def get_set(db: AsyncSession, ctx: TenantContext, set_id: UUID) -> SocialS
 
 
 async def create_set(db: AsyncSession, ctx: TenantContext, body: SocialSetCreate) -> SocialSetRead:
-    """Create a set. Raises NameTakenError, or SocialLimitReachedError at max_social_sets."""
+    # Create a set. Raises NameTakenError, or SocialLimitReachedError at max_social_sets.
     await account_access.lock_capacity(db, ctx.tenant_id)
     limits = await account_access.entitlement(db, ctx.tenant_id)
     if limits is not None and limits.max_social_sets is not None:
@@ -342,7 +342,7 @@ async def _check_set_room(db: AsyncSession, ctx: TenantContext, set_id: UUID) ->
 async def remove_account(
     db: AsyncSession, ctx: TenantContext, set_id: UUID, account_id: UUID
 ) -> None:
-    """Take an account out of a set. The account itself stays connected and keeps its history."""
+    # Take an account out of a set. The account itself stays connected and keeps its history.
     await _visible_set(db, ctx, set_id)
     removed = await db.execute(
         delete(SocialSetAccount)
@@ -634,7 +634,7 @@ async def set_grant(
     set_id: UUID,
     permission: SetPermission,
 ) -> GroupGrantRead:
-    """Give the group VIEW or PUBLISH on the set, replacing any earlier permission."""
+    # Give the group VIEW or PUBLISH on the set, replacing any earlier permission.
     _, _, grant_count = await _group(db, ctx, group_id, lock=True)
     social_set, _ = await _visible_set(db, ctx, set_id)
     existing = await db.scalar(
@@ -718,7 +718,7 @@ async def remove_grant(db: AsyncSession, ctx: TenantContext, group_id: UUID, set
 
 
 async def get_limits(db: AsyncSession, ctx: TenantContext) -> SocialLimitsRead:
-    """Configured limits, current usage, and every limit the tenant is over (nothing deleted)."""
+    # Configured limits, current usage, and every limit the tenant is over (nothing deleted).
     limits = await account_access.entitlement(db, ctx.tenant_id)
     connected = (
         await db.scalar(
@@ -813,7 +813,7 @@ async def list_events(
 async def account_capabilities(
     db: AsyncSession, ctx: TenantContext, account_id: UUID
 ) -> AccountCapabilityRead:
-    """The account's network record joined with its state: what it can publish now and why."""
+    # The account's network record joined with its state: what it can publish now and why.
     row = (
         await db.execute(
             select(ChannelAccount, SocialSetAccount.social_set_id)

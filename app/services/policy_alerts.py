@@ -124,7 +124,7 @@ def _now() -> datetime:
 def reminder_state(
     last_dismissed_at: datetime | None, settings: Settings, now: datetime
 ) -> PolicyReminderRead:
-    """Due when the login never dismissed the reminder, or its interval has passed."""
+    # Due when the login never dismissed the reminder, or its interval has passed.
     if last_dismissed_at is None:
         return PolicyReminderRead(due=True, last_dismissed_at=None, next_due_at=None)
     next_due_at = last_dismissed_at + timedelta(days=settings.policy_review_reminder_interval_days)
@@ -186,7 +186,7 @@ async def list_alerts(
 
 
 async def dismiss_alert(db: AsyncSession, ctx: TenantContext, alert_id: UUID) -> PolicyAlertRead:
-    """Hide an alert. The first dismissal sticks: a second one changes nothing."""
+    # Hide an alert. The first dismissal sticks: a second one changes nothing.
     await db.execute(
         update(PolicyAlert)
         .where(
@@ -211,7 +211,7 @@ async def dismiss_alert(db: AsyncSession, ctx: TenantContext, alert_id: UUID) ->
 async def dismiss_reminder(
     db: AsyncSession, ctx: TenantContext, settings: Settings
 ) -> PolicyReminderRead:
-    """Record that this login reviewed Meta's rules now; asking again just moves the time."""
+    # Record that this login reviewed Meta's rules now; asking again just moves the time.
     now = _now()
     statement = pg_insert(PolicyReviewReminder).values(
         tenant_id=ctx.tenant_id, user_id=ctx.principal.sub, last_dismissed_at=now

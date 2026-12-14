@@ -38,7 +38,7 @@ Span = tuple[int, int]
 
 @dataclass
 class Found:
-    """What an option answered for one rule on one clip."""
+    # What an option answered for one rule on one clip.
 
     result: str
     spans: list[Span] = field(default_factory=list)
@@ -80,7 +80,7 @@ class ClipScore:
 
 
 def interval_distance(a: Span, b: Span) -> int:
-    """0 when the intervals overlap or touch, else the gap between them in ms."""
+    # 0 when the intervals overlap or touch, else the gap between them in ms.
     return max(0, max(a[0], b[0]) - min(a[1], b[1]))
 
 
@@ -417,8 +417,8 @@ def to_json(obj: Any) -> str:
 
 
 def render_clips(labels: LabelFile, runs: Sequence[OptionRun]) -> str:
-    """One row per clip for one option: what was labelled, what it failed and where, what it could
-    not assess, the gaps it reported and why a call failed."""
+    # One row per clip for one option: what was labelled, what it failed and where, what it could
+    # not assess, the gaps it reported and why a call failed.
     by_id = {clip.id: clip for clip in labels.clips}
     rows = [
         "| Clip | Labelled | FAIL found (intervals, ms) | Unable | Gaps | Notes |",

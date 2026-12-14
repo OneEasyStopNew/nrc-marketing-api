@@ -73,7 +73,9 @@ async def manifest_accounts(
     "Facebook draft can't cover Instagram (ACCOUNT_FORMAT_NOT_SUPPORTED), and a policy rule "
     "for a network the draft was not checked against blocks it (CHANNEL_RULES_NOT_CHECKED). "
     "approvable is false while any blocker remains (PLACEMENT_MISSING without an account); "
-    "every adjudications_required item must be answered with a reason to approve.",
+    "every adjudications_required item must be answered with a reason, and every "
+    "gap_acknowledgements_required item (a coverage gap that asks a person to look at the image, "
+    "such as words that could not be read clearly) acknowledged with a note, to approve.",
     responses={
         404: {
             "model": ErrorBody,
@@ -122,7 +124,8 @@ async def search_approvals(
     "and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), "
     "whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, "
     "details.current_sequence) or, for APPROVE, that names no channel account, has blockers or "
-    "does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). "
+    "does not adjudicate exactly the adjudications_required items and acknowledge exactly the "
+    "gap_acknowledgements_required items (409 APPROVAL_NOT_ALLOWED). "
     "The manifest hash covers the channel account, so a manifest loaded for one account cannot "
     "approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids "
     "instead of channel_account_id (never both) with the same accounts, in the same order, as "

@@ -97,7 +97,13 @@ from app.schemas.ad_runs import (
 )
 from app.schemas.channel_capabilities import ContentType, Network
 from app.schemas.tenancy import StudyFacts
-from app.services import account_access, idempotency, meta_ads, publications
+from app.services import (
+    account_access,
+    idempotency,
+    meta_ads,
+    publications,
+    recruitment_figures,
+)
 from app.services.ad_audience import (
     Audience,
     AudiencePolicy,
@@ -169,7 +175,7 @@ def utc_now() -> datetime:
 
 
 class MediaLinks(Protocol):
-    """Signs a short-lived URL to a stored file (ObjectStorage)."""
+    # Signs a short-lived URL to a stored file (ObjectStorage).
 
     @property
     def bucket(self) -> str: ...
@@ -181,8 +187,8 @@ class MediaLinks(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class AdsRuntime:
-    """What changing ads needs: the Marketing API (live or the labelled simulator), the token
-    key, the settings, the audience policy (NRC-53 seam) and NRC-12's approval guard."""
+    # What changing ads needs: the Marketing API (live or the labelled simulator), the token
+    # key, the settings, the audience policy (NRC-53 seam) and NRC-12's approval guard.
 
     api: MetaAdsApi
     cipher: TokenCipher
@@ -208,6 +214,11 @@ def _visible(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
         )
     )
     return (AdRun.tenant_id == ctx.tenant_id, AdRun.study_id.in_(ctx.study_ids), account_visible)
+
+
+def visible_runs(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
+    # The ad runs ctx may see, for readers outside this module (NRC-54's recruitment results).
+    return _visible(ctx)
 
 
 async def _find(db: AsyncSession, ctx: TenantContext, run_id: UUID, *, lock: bool = False) -> AdRun:
@@ -312,7 +323,9 @@ async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdR
     """What one ad brought in (NRC-63): NRC-54's synced Meta figures for the run's ad id.
 
     Zeros with days_synced 0 before the ad exists on Meta or before the first sync, never a
-    guess. Leads stay null until NRC's apply form passes the campaign code through.
+    guess. Leads, screened and enrolled are the recorded totals for the run's campaign code
+    (every day), NOT_REPORTED until some are recorded; cost per enrolled is the ad's spend over
+    them.
     """
     run = await _find(db, ctx, run_id)
     totals = None
@@ -336,19 +349,31 @@ async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdR
                 )
             )
         ).one()
+    days = 0 if totals is None else int(totals.days)
+    spend = Decimal(0) if totals is None else Decimal(totals.spend)
+    by_code = await recruitment_figures.totals_by_code(
+        db, run.tenant_id, [run.campaign_code] if run.campaign_code else [], None
+    )
+    recruitment = recruitment_figures.figures(
+        by_code.get(run.campaign_code) if run.campaign_code else None,
+        spend if days else None,
+    )
     return AdRunResultsRead(
         ad_run_id=run.id,
         publication_id=run.publication_id,
         apply_url=run.apply_url,
         campaign_code=run.campaign_code,
         currency=run.currency,
-        spend=Decimal(0) if totals is None else Decimal(totals.spend),
+        spend=spend,
         impressions=0 if totals is None else int(totals.impressions),
         clicks=0 if totals is None else int(totals.clicks),
-        days_synced=0 if totals is None else int(totals.days),
+        days_synced=days,
         first_day=None if totals is None else totals.first_day,
         last_day=None if totals is None else totals.last_day,
         last_synced_at=None if totals is None else totals.synced_at,
+        # Deprecated copy for Web #27: null while NOT_REPORTED, never 0 for unknown.
+        leads=recruitment.leads,
+        recruitment=recruitment,
     )
 
 
@@ -627,7 +652,7 @@ def _new_campaign_code(run_id: UUID) -> str:
 
 @dataclass(frozen=True, slots=True)
 class _LinkCopy:
-    """What a link ad copies from the approved post: its caption and its one image."""
+    # What a link ad copies from the approved post: its caption and its one image.
 
     message: str | None
     image: MediaObject | None
@@ -710,8 +735,8 @@ def _require_deliverable(row: SocialSetAdAccount) -> None:
 
 
 async def _token(db: AsyncSession, rt: AdsRuntime, run: AdRun, *, strict: bool) -> SecretStr:
-    """The ad account's token. strict: the account must be usable (create, activate, budget);
-    a pause only needs a token that opens."""
+    # The ad account's token. strict: the account must be usable (create, activate, budget);
+    # a pause only needs a token that opens.
     row = await _ad_account(db, run)
     if strict:
         _require_manage(row)
@@ -839,7 +864,7 @@ type _PinnedVersion = Row[UUID, str | None, UUID, str | None, str | None, str | 
 async def _pinned_version(
     db: AsyncSession, tenant_id: UUID, publication: Publication
 ) -> _PinnedVersion:
-    """The creative version the publication was approved with (its study, snapshot and copy)."""
+    # The creative version the publication was approved with (its study, snapshot and copy).
     return (
         await db.execute(
             select(
@@ -1122,7 +1147,8 @@ def _store_id(run: AdRun, step: AdStep, object_id: str) -> None:
 
 
 class MediaUnavailableError(Exception):
-    """The link ad's image can't be signed for Meta right now; nothing was sent."""
+    # The link ad's image can't be signed for Meta right now; nothing was sent.
+    pass
 
 
 async def _link_spec(rt: AdsRuntime, run: AdRun) -> LinkAdSpec:
@@ -1358,7 +1384,7 @@ async def _unknown(
 async def retry(
     db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, run_id: UUID, expected: int | None
 ) -> AdRunRead:
-    """Continue creating a FAILED run from the step that failed (ids already stored are kept)."""
+    # Continue creating a FAILED run from the step that failed (ids already stored are kept).
     run = await _find(db, ctx, run_id, lock=True)
     _check_version(run, expected)
     if run.state is not AdRunState.FAILED or run.pending_operation is not None:
@@ -1517,7 +1543,8 @@ class _Claim:
 
 
 class _SupersededError(Exception):
-    """A pause took the run over while this change was being sent to Meta."""
+    # A pause took the run over while this change was being sent to Meta.
+    pass
 
 
 async def _claim_live(
@@ -1856,8 +1883,8 @@ async def pause(
     rt: AdsRuntime,
     run_id: UUID,
 ) -> AdRunRead:
-    """Pause the campaign on Meta. Always allowed while something may deliver; wins over an
-    activation in flight. No If-Match: stopping spend must not wait for a reload."""
+    # Pause the campaign on Meta. Always allowed while something may deliver; wins over an
+    # activation in flight. No If-Match: stopping spend must not wait for a reload.
     await _find(db, ctx, run_id)
     await db.rollback()
     await pause_run(
@@ -1953,8 +1980,8 @@ async def request_budget_change(
     amount: int,
     expected: int | None,
 ) -> AdRunRead:
-    """Ask for a new budget (same type). Nothing changes on Meta until a second person
-    approves it. Checked against the bounds and the monthly cap now and again at approval."""
+    # Ask for a new budget (same type). Nothing changes on Meta until a second person
+    # approves it. Checked against the bounds and the monthly cap now and again at approval.
     run = await _find(db, ctx, run_id, lock=True)
     _check_version(run, expected)
     if run.state not in (AdRunState.PAUSED, AdRunState.ACTIVE) or (
@@ -1990,7 +2017,7 @@ async def request_budget_change(
 async def reject_budget_change(
     db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, run_id: UUID, expected: int | None
 ) -> AdRunRead:
-    """Drop a waiting budget change: an approver declines it, or the requester withdraws it."""
+    # Drop a waiting budget change: an approver declines it, or the requester withdraws it.
     run = await _find(db, ctx, run_id, lock=True)
     _check_version(run, expected)
     if run.pending_budget_amount is None or run.pending_operation is AdOperation.BUDGET:
@@ -2172,8 +2199,8 @@ async def _set_stop(
 async def emergency_stop(
     db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, reason: str
 ) -> AdControlsRead:
-    """Stop all ads of the tenant: record the stop (nothing can be activated from now on), then
-    pause every run that may be delivering. Failures are listed and the worker keeps trying."""
+    # Stop all ads of the tenant: record the stop (nothing can be activated from now on), then
+    # pause every run that may be delivering. Failures are listed and the worker keeps trying.
     await _set_stop(db, ctx, stopped=True, reason=reason)
     logger.warning("ads emergency stop tenant=%s by=%s", ctx.tenant_id, ctx.principal.sub)
     run_ids = list(
@@ -2210,7 +2237,7 @@ async def emergency_stop(
 
 
 async def lift_stop(db: AsyncSession, ctx: TenantContext, settings: Settings) -> AdControlsRead:
-    """Lift the stop. Nothing is resumed: each run needs a second person to activate it."""
+    # Lift the stop. Nothing is resumed: each run needs a second person to activate it.
     await _set_stop(db, ctx, stopped=False, reason=None)
     return await controls(db, ctx, settings)
 
@@ -2241,9 +2268,9 @@ def worker_runtime(settings: Settings, http: httpx.AsyncClient) -> AdsRuntime | 
 async def pause_due_runs(
     sessions: async_sessionmaker[AsyncSession], rt: AdsRuntime, *, batch: int = 50
 ) -> int:
-    """Pause runs whose study stopped recruiting, and runs still delivering in a stopped
-    tenant. Run by the connector worker every ADS_SWEEP_INTERVAL_SECONDS. Returns how many
-    Meta confirmed."""
+    # Pause runs whose study stopped recruiting, and runs still delivering in a stopped
+    # tenant. Run by the connector worker every ADS_SWEEP_INTERVAL_SECONDS. Returns how many
+    # Meta confirmed.
     async with sessions() as db:
         rows = (await db.execute(_TO_PAUSE, {"batch": batch})).all()
         await db.commit()

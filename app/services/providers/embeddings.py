@@ -41,7 +41,7 @@ class EmbeddingResponseError(ProviderError):
 
 
 class EmbeddingProvider(Protocol):
-    """One embedding model. Implementations hold no per-call state."""
+    # One embedding model. Implementations hold no per-call state.
 
     model_id: str
 

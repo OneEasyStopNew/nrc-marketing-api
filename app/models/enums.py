@@ -18,7 +18,7 @@ class RecruitmentStatus(StrEnum):
 
 
 class RecruitmentPhase(StrEnum):
-    """Where recruitment stands at a moment: the snapshot's status read against its dates."""
+    # Where recruitment stands at a moment: the snapshot's status read against its dates.
 
     FUTURE = "future"  # recruiting, but the approved start is still ahead
     ACTIVE = "active"  # recruiting and inside the approved dates (an unknown bound does not limit)
@@ -36,7 +36,7 @@ class TitleSource(StrEnum):
 
 
 class StudyRecordedVia(StrEnum):
-    """How a study snapshot was saved (NRC-72). Older snapshots have none recorded."""
+    # How a study snapshot was saved (NRC-72). Older snapshots have none recorded.
 
     SCRIPT = "script"  # scripts.import_study_snapshot, run by a developer
     API = "api"  # created or edited in the app
@@ -63,10 +63,15 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
-    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS and
-    # TEXT_FORMAT_SPECS say which post formats each channel offers.
+    # Networks a creative is made for, an approval covers and a media authorization can cover.
+    # FORMAT_SPECS and TEXT_FORMAT_SPECS say which post formats each channel offers a creative;
+    # Threads, LinkedIn and X offer none of their own: an approval may cover their accounts for a
+    # Facebook or Instagram draft (app.services.approval_placement.CROSS_NETWORK_FORMATS).
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    THREADS = "threads"
+    LINKEDIN = "linkedin"
+    X = "x"
 
 
 class PostFormat(StrEnum):
@@ -264,7 +269,7 @@ class Severity(StrEnum):
 
 
 class ViolationOutcome(StrEnum):
-    """What a rule's violation becomes (bundle outcome_policy.on_violation). Applied by NRC-7."""
+    # What a rule's violation becomes (bundle outcome_policy.on_violation). Applied by NRC-7.
 
     FAIL = "FAIL"
     NEEDS_REVIEW = "NEEDS_REVIEW"
@@ -401,7 +406,7 @@ class MissingContextCode(StrEnum):
 
 
 class PolicyIndexReason(StrEnum):
-    """Why an index build was refused: details.reason of POLICY_INDEX_ERROR (owner-run build)."""
+    # Why an index build was refused: details.reason of POLICY_INDEX_ERROR (owner-run build).
 
     NO_APPROVED_NODES = "NO_APPROVED_NODES"
     INDEX_CONTENT_CHANGED = "INDEX_CONTENT_CHANGED"
@@ -433,8 +438,8 @@ class ExtractionCode(StrEnum):
 
 
 class JobOperationRefusal(StrEnum):
-    """Why an operator replay or settle was refused. Sent as details.reason of
-    JOB_OPERATION_NOT_ALLOWED (409); the frontend branches on these values."""
+    # Why an operator replay or settle was refused. Sent as details.reason of
+    # JOB_OPERATION_NOT_ALLOWED (409); the frontend branches on these values.
 
     JOB_FINISHED = "JOB_FINISHED"
     NOT_UNKNOWN = "NOT_UNKNOWN"
@@ -447,8 +452,8 @@ class JobOperationRefusal(StrEnum):
 
 
 class PolicyContextReason(StrEnum):
-    """Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
-    and in brackets in a validation run's coverage gap; the frontend branches on these values."""
+    # Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
+    # and in brackets in a validation run's coverage gap; the frontend branches on these values.
 
     # Raised by the context provider and the rules endpoint.
     BUNDLE_NOT_FOUND = "BUNDLE_NOT_FOUND"
@@ -466,8 +471,8 @@ class PolicyContextReason(StrEnum):
 
 
 class JudgeFailure(StrEnum):
-    """Why the model's answer was rejected (app.services.judging). Shown in brackets in the
-    reason of each rule the model should have decided; the frontend branches on these values."""
+    # Why the model's answer was rejected (app.services.judging). Shown in brackets in the
+    # reason of each rule the model should have decided; the frontend branches on these values.
 
     TRUNCATED = "TRUNCATED"
     MALFORMED = "MALFORMED"
@@ -482,8 +487,8 @@ class JudgeFailure(StrEnum):
 
 
 class VideoGapKind(StrEnum):
-    """What the video judge reports it could not assess (app.services.video_judging). The values
-    are the words its prompt asks for; the frontend branches on them."""
+    # What the video judge reports it could not assess (app.services.video_judging). The values
+    # are the words its prompt asks for; the frontend branches on them.
 
     NO_AUDIO = "no_audio"
     LANGUAGE_NOT_SUPPORTED = "language_not_supported"
@@ -521,8 +526,8 @@ class FrameStrategy(StrEnum):
 
 
 class VideoCoverageReason(StrEnum):
-    """Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in
-    parentheses ("... incomplete (CODE: detail)."). The frontend branches on these values."""
+    # Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in
+    # parentheses ("... incomplete (CODE: detail)."). The frontend branches on these values.
 
     TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
     LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
@@ -552,7 +557,7 @@ class CheckOutcome(StrEnum):
 
 
 class ModelCheckFailure(StrEnum):
-    """Why a validation job finished without the model's answer. Shown like JudgeFailure."""
+    # Why a validation job finished without the model's answer. Shown like JudgeFailure.
 
     # The job's deadline passed before the model was called.
     DEADLINE_PASSED = "DEADLINE_PASSED"
@@ -602,7 +607,7 @@ class SuggestionFailure(StrEnum):
 
 
 class ValidationSpendPurpose(StrEnum):
-    """Which paid call of a validation job a validation_spend row records."""
+    # Which paid call of a validation job a validation_spend row records.
 
     JUDGE = "judge"
     SUGGEST = "suggest"
@@ -611,7 +616,7 @@ class ValidationSpendPurpose(StrEnum):
 
 
 class ValidationSpendState(StrEnum):
-    """Where one paid validation call's reservation stands (validation_spend.state)."""
+    # Where one paid validation call's reservation stands (validation_spend.state).
 
     # Reserved before the call at its worst case, which is what it counts as until settled. A
     # worker that dies mid-call leaves it here, so it keeps counting at the worst case.
@@ -675,7 +680,7 @@ class UploadPurpose(StrEnum):
 
 
 class UploadReasonCode(StrEnum):
-    """Why an upload was rejected, or what it waits on. Sent to clients as reason.code."""
+    # Why an upload was rejected, or what it waits on. Sent to clients as reason.code.
 
     MEDIA_EMPTY = "MEDIA_EMPTY"
     MEDIA_UNSUPPORTED_TYPE = "MEDIA_UNSUPPORTED_TYPE"
@@ -952,14 +957,14 @@ class VideoStage(StrEnum):
 
 
 def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
-    """The image spec of a post format on a channel; None when the channel does not offer it,
-    or the format has no image (see TEXT_FORMAT_SPECS)."""
+    # The image spec of a post format on a channel; None when the channel does not offer it,
+    # or the format has no image (see TEXT_FORMAT_SPECS).
     return FORMAT_SPECS.get((channel, post_format))
 
 
 def brief_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | TextFormatSpec | None:
-    """The link and refused brief fields of a post format on a channel, image or text; None
-    when the channel does not offer it."""
+    # The link and refused brief fields of a post format on a channel, image or text; None
+    # when the channel does not offer it.
     spec = FORMAT_SPECS.get((channel, post_format))
     return spec if spec is not None else TEXT_FORMAT_SPECS.get((channel, post_format))
 

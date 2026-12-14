@@ -227,7 +227,7 @@ def content_sha256(document: dict[str, Any]) -> str:
 
 
 def verify_document(document: dict[str, Any]) -> PolicyBundleDocument:
-    """Validate what the import reads and every checksum; raises PolicyGraphImportError."""
+    # Validate what the import reads and every checksum; raises PolicyGraphImportError.
     try:
         parsed = PolicyBundleDocument.model_validate(document)
     except ValidationError as error:
@@ -301,7 +301,7 @@ def _input_kinds(rule: _Rule) -> list[ValidationInputKind]:
 
 
 def _phrases(rule: _Rule, languages: Sequence[str]) -> dict[str, list[str]]:
-    """The rule's term list per enabled language; only lexical and irb_flag rules carry them."""
+    # The rule's term list per enabled language; only lexical and irb_flag rules carry them.
     if not {"lexical", "lexical_trigger", IRB_FLAG_METHOD} & set(rule.check.method.split("+")):
         return {}
     by_language = {
@@ -324,7 +324,7 @@ def _phrases(rule: _Rule, languages: Sequence[str]) -> dict[str, list[str]]:
 
 
 def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
-    """The runtime part of the document in the graph-import format (see the module docstring)."""
+    # The runtime part of the document in the graph-import format (see the module docstring).
     rules = runtime_rules(parsed)
     clauses = [
         ClauseImport(
@@ -546,7 +546,7 @@ async def import_policy_bundle(
 async def export_policy_bundle(
     db: AsyncSession, tenant_id: UUID, bundle_id: UUID
 ) -> dict[str, Any]:
-    """The imported document, checked against the stored content_sha256 before it is returned."""
+    # The imported document, checked against the stored content_sha256 before it is returned.
     row = (
         await db.execute(
             select(PolicyBundle.contract_document, PolicyBundle.contract_sha256).where(

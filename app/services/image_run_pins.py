@@ -15,33 +15,44 @@ from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, and_, false
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.models import ValidationRun
+
+# A column of a correlated image row (NRC-32: the review queue checks every listed image of
+# many versions in one statement). A stored version is never a Python None: that would match
+# runs naming no version.
+type PinColumn[T] = ColumnElement[T] | InstrumentedAttribute[T]
 
 
 @dataclass(frozen=True, slots=True)
 class ImageRunPin:
-    """One stored image: the asset and the version of its stored object."""
+    # One stored image: the asset and the version of its stored object.
 
     asset_id: UUID
     s3_version_id: str
 
 
 class ImageRunPins(Protocol):
-    """Reads the stored image an image validation run checked."""
+    # Reads the stored image an image validation run checked.
 
-    def pinned_to(self, pin: ImageRunPin) -> ColumnElement[bool]:
-        """SQL condition on ValidationRun: the run checked exactly this stored image."""
+    def pinned_to(
+        self, asset_id: UUID | PinColumn[UUID], s3_version_id: str | PinColumn[str | None]
+    ) -> ColumnElement[bool]:
+        # SQL condition on ValidationRun: the run checked exactly this stored image (a NULL
+        # stored version matches no run).
         ...
 
     def pin_of(self, run: ValidationRun) -> ImageRunPin | None:
-        """The stored image the run checked, or None when it names none."""
+        # The stored image the run checked, or None when it names none.
         ...
 
 
 class _Unpinned:
     # A build without NRC-8's columns: no run names an image.
-    def pinned_to(self, pin: ImageRunPin) -> ColumnElement[bool]:
+    def pinned_to(
+        self, asset_id: UUID | PinColumn[UUID], s3_version_id: str | PinColumn[str | None]
+    ) -> ColumnElement[bool]:
         return false()
 
     def pin_of(self, run: ValidationRun) -> ImageRunPin | None:
@@ -50,10 +61,12 @@ class _Unpinned:
 
 class _ColumnPins:
     # NRC-8's columns: validation_runs.asset_id and asset_s3_version_id.
-    def pinned_to(self, pin: ImageRunPin) -> ColumnElement[bool]:
+    def pinned_to(
+        self, asset_id: UUID | PinColumn[UUID], s3_version_id: str | PinColumn[str | None]
+    ) -> ColumnElement[bool]:
         return and_(
-            ValidationRun.asset_id == pin.asset_id,
-            ValidationRun.asset_s3_version_id == pin.s3_version_id,
+            ValidationRun.asset_id == asset_id,
+            ValidationRun.asset_s3_version_id == s3_version_id,
         )
 
     def pin_of(self, run: ValidationRun) -> ImageRunPin | None:

@@ -147,7 +147,7 @@ class AdSpendSync(Base):
 
 
 class AdCampaign(Base):
-    """A campaign of the social set's ad account, as Meta last reported it, with its pacing."""
+    # A campaign of the social set's ad account, as Meta last reported it, with its pacing.
 
     __tablename__ = "ad_campaigns"
     __table_args__ = (
@@ -194,7 +194,7 @@ class AdCampaign(Base):
 
 
 class AdCampaignAd(Base):
-    """An ad of the social set's ad account, with its status as Meta last reported it."""
+    # An ad of the social set's ad account, with its status as Meta last reported it.
 
     __tablename__ = "ad_campaign_ads"
     __table_args__ = (

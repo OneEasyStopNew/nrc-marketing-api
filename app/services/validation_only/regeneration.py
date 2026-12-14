@@ -61,7 +61,7 @@ async def estimate_for(
     settings: Settings,
     ports: ValidationOnlyPorts,
 ) -> RegenerationEstimate:
-    """Raises NotFoundError when no such creative is visible to the caller."""
+    # Raises NotFoundError when no such creative is visible to the caller.
     await versions.load_creative(db, ctx, creative_id)
     return estimate(settings, ports)
 

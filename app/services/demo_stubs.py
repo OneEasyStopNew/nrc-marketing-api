@@ -36,6 +36,7 @@ from app.schemas.jobs import CreativeJobCreate, JobAccepted, JobKind, JobRead
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.validations import (
     CoverageGap,
+    CoverageGapCode,
     ImageRegion,
     ValidationAccepted,
     ValidationCreate,
@@ -61,7 +62,8 @@ STUB_PROVIDER: Final = "demo-stub"
 STUB_MODEL: Final = "placeholder-svg"
 STUB_MIME_TYPE: Final = "image/svg+xml"
 STUB_GAP: Final = CoverageGap(
-    reason="Demo stub: the placeholder image has no content, so the brief stands in for it."
+    reason="Demo stub: the placeholder image has no content, so the brief stands in for it.",
+    code=CoverageGapCode.DEMO_STUB,
 )
 VALIDATE_ROUTE: Final = "POST /validations"
 GENERATE_ROUTE: Final = "POST /creative-jobs"
@@ -72,7 +74,7 @@ Clock = Callable[[], float]
 
 @dataclass(frozen=True, slots=True)
 class StubTimings:
-    """How long simulated work takes, so the UI can exercise its progress and polling states."""
+    # How long simulated work takes, so the UI can exercise its progress and polling states.
 
     validation_seconds: float = 2.0
     generation_seconds: float = 6.0
@@ -126,7 +128,7 @@ class _GenerationRecord:
 
 
 class DemoStubs:
-    """In-memory stand-in for image validation, generation, assets and export."""
+    # In-memory stand-in for image validation, generation, assets and export.
 
     def __init__(
         self,
@@ -288,12 +290,20 @@ class DemoStubs:
         return self._asset_view(record)
 
     async def list_media(
-        self, db: AsyncSession, ctx: TenantContext, *, before: datetime | None, limit: int
+        self,
+        db: AsyncSession,
+        ctx: TenantContext,
+        *,
+        before: datetime | None,
+        limit: int,
+        creative_id: UUID | None = None,
+        creative_version: int | None = None,
     ) -> MediaPage:
         """Finished generated images in the caller's studies, newest first.
 
         Pass the returned next_cursor as `before` to page back. Studies the caller cannot use
-        hide their images, the same as GET /assets/{asset_id}.
+        hide their images, the same as GET /assets/{asset_id}. creative_id and creative_version
+        filter like the real list, so another tenant's creative gives an empty page.
         """
         visible = sorted(
             (
@@ -303,6 +313,8 @@ class DemoStubs:
                 and record.study_id in ctx.study_ids
                 and self._is_done(record.started, self._timings.generation_seconds)
                 and (before is None or record.asset.created_at < before)
+                and (creative_id is None or record.creative_id == creative_id)
+                and (creative_version is None or record.creative_version == creative_version)
             ),
             key=lambda record: record.asset.created_at,
             reverse=True,

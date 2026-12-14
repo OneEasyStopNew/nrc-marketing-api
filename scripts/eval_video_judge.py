@@ -109,8 +109,8 @@ class InvalidVideoAnswerError(Exception):
 def video_context(
     base: judging.JudgeContext, study_facts: str, labels: LabelFile
 ) -> judging.JudgeContext:
-    """The text judge's rules and clauses, plus the approved study facts and the synthetic
-    disclosure duration as evidence items."""
+    # The text judge's rules and clauses, plus the approved study facts and the synthetic
+    # disclosure duration as evidence items.
     minimum = labels.synthetic_rule_values
     return judging.JudgeContext(
         rules=base.rules,
@@ -162,9 +162,9 @@ def verify(
     context: judging.JudgeContext,
     copy_text: str | None = None,
 ) -> tuple[dict[str, Found], set[GapKind]]:
-    """The answer by rule id and the gaps the model reported, or InvalidVideoAnswerError. A quote
-    must be in copy_text when given (the text the judge was shown, as production checks against
-    the OCR text and transcript), else in the clip's labelled copy."""
+    # The answer by rule id and the gaps the model reported, or InvalidVideoAnswerError. A quote
+    # must be in copy_text when given (the text the judge was shown, as production checks against
+    # the OCR text and transcript), else in the clip's labelled copy.
     if stop_reason in _TRUNCATED:
         raise InvalidVideoAnswerError(JudgeFailure.TRUNCATED)
     try:
@@ -233,7 +233,7 @@ def merge(first: OptionRun, *rest: OptionRun) -> OptionRun:
 
 
 def system_prompt(speech_languages: Collection[str] = ("en",)) -> str:
-    """The prompt naming the speech languages the run can judge (the production wording)."""
+    # The prompt naming the speech languages the run can judge (the production wording).
     named = " and ".join(
         video_judging.LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages)
     )

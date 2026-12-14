@@ -245,7 +245,7 @@ def _tokens(body: _TokenBody) -> TikTokTokens:
 
 
 class TikTokApi(Protocol):
-    """What the connect flow and the publisher need from TikTok."""
+    # What the connect flow and the publisher need from TikTok.
 
     async def exchange_code(self, code: str, redirect_uri: str) -> TikTokTokens: ...
 
@@ -419,7 +419,7 @@ class HttpTikTokApi:
     async def upload_chunk(
         self, upload_url: str, chunk: bytes, *, first_byte: int, total_bytes: int, content_type: str
     ) -> bool:
-        """PUT one chunk. True once TikTok has the whole file (201), False for more (206)."""
+        # PUT one chunk. True once TikTok has the whole file (201), False for more (206).
         _check_upload_url(upload_url)
         last_byte = first_byte + len(chunk) - 1
         response = await self._send(

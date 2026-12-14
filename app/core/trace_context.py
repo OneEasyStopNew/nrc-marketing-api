@@ -25,7 +25,7 @@ def current_trace_fields() -> dict[str, str]:
 
 
 def with_trace_context(payload: Mapping[str, object]) -> dict[str, object]:
-    """A copy of an outbox payload with the current traceparent added (if any and not set yet)."""
+    # A copy of an outbox payload with the current traceparent added (if any and not set yet).
     fields = current_trace_fields()
     if not fields or TRACEPARENT_KEY in payload:
         return dict(payload)

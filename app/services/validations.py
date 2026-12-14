@@ -83,6 +83,7 @@ from app.schemas.tenancy import StudyFacts
 from app.schemas.uploads import AuthorizationStatus
 from app.schemas.validations import (
     CoverageGap,
+    CoverageGapCode,
     Finding,
     GateResult,
     IrbFlag,
@@ -127,7 +128,7 @@ VALIDATE_ROUTE: Final = "POST /validations"
 # Postgres "query_canceled": a statement hit statement_timeout.
 QUERY_CANCELED_SQLSTATE: Final = "57014"
 # Recorded when the policy context couldn't be gathered; the rule checks still ran. The reason
-# in brackets is a code (e.g. GRAPH_MISSING): CoverageGap has no code field.
+# in brackets says why (e.g. GRAPH_MISSING); the gap's code is CONTEXT_UNAVAILABLE.
 CONTEXT_UNAVAILABLE_GAP: Final = (
     "Policy evidence was not gathered for this run ({reason}), so its mandatory rules can't be "
     "assessed."
@@ -282,7 +283,7 @@ class AssetPin:
 
 @dataclass(frozen=True, slots=True)
 class MediaAuthorizationState:
-    """What the image's usage authorization allows at one moment, for the media gate."""
+    # What the image's usage authorization allows at one moment, for the media gate.
 
     # A short stable text for the reuse key, e.g. "RECORDED/permitted".
     key: str
@@ -1027,7 +1028,11 @@ async def gather_context(
         policy.policy_bundle_id,
         reason,
     )
-    return None, [CoverageGap(reason=CONTEXT_UNAVAILABLE_GAP.format(reason=reason))]
+    gap = CoverageGap(
+        reason=CONTEXT_UNAVAILABLE_GAP.format(reason=reason),
+        code=CoverageGapCode.CONTEXT_UNAVAILABLE,
+    )
+    return None, [gap]
 
 
 async def graph_rules(

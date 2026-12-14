@@ -88,7 +88,7 @@ _STATE: Final[dict[int | str, dict[str, Any]]] = {
 async def get_ads_runtime(
     request: Request, settings: SettingsDep, storage: OptionalStorageDep
 ) -> ad_runs.AdsRuntime:
-    """The Marketing API (live or the labelled simulator) and what changing ads needs."""
+    # The Marketing API (live or the labelled simulator) and what changing ads needs.
     api: MetaAdsApi | None = request.app.state.meta_ads_api
     if settings.ads_mode == "off" or api is None or settings.token_encryption_key is None:
         raise FeatureNotAvailableError("Running ads is not enabled here (ADS_MODE).")
@@ -192,10 +192,11 @@ async def get_ad_run(
 
 @router.get(
     "/ad-runs/{ad_run_id}/results",
-    summary="What one ad brought in: spend, impressions and clicks from Meta (NRC-63)",
+    summary="What one ad brought in: spend, clicks, leads, screened, enrolled (NRC-63, NRC-54)",
     description="From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. "
     "days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). "
-    "leads stays null until NRC's apply form passes the campaign code through.",
+    "recruitment has NRC's imported totals for the run's campaign code (every day) and the cost "
+    "per enrolled; status NOT_REPORTED (null counts) until NRC's figures are imported.",
     responses=_RUN,
 )
 async def get_ad_run_results(

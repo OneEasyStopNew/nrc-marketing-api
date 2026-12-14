@@ -110,7 +110,7 @@ class ReplyControl(StrEnum):
 
 
 class ThreadsMedia(BaseModel):
-    """One approved image or video, reachable by Threads at ``url`` (e.g. a presigned link)."""
+    # One approved image or video, reachable by Threads at ``url`` (e.g. a presigned link).
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -123,7 +123,7 @@ class ThreadsMedia(BaseModel):
 
 
 class ThreadsPost(BaseModel):
-    """The exact content to publish. The scheduler builds it from the approved creative."""
+    # The exact content to publish. The scheduler builds it from the approved creative.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -138,7 +138,7 @@ class ThreadsPost(BaseModel):
     reply_control: ReplyControl | None = None
 
     def fingerprint(self) -> str:
-        """SHA-256 of what was approved: everything except the media links and their expiry."""
+        # SHA-256 of what was approved: everything except the media links and their expiry.
         payload = self.model_dump(
             mode="json", exclude={"media": {"__all__": {"url", "url_expires_at"}}}
         )
@@ -147,7 +147,7 @@ class ThreadsPost(BaseModel):
 
 
 def threads_text_length(text: str) -> int:
-    """Length as Threads counts it: one per character, UTF-8 bytes for emoji code points."""
+    # Length as Threads counts it: one per character, UTF-8 bytes for emoji code points.
     return sum(
         len(char.encode())
         if char in _EMOJI_JOINERS or unicodedata.category(char) in _EMOJI_CATEGORIES
@@ -241,7 +241,7 @@ ThreadsId = Annotated[str, Field(pattern=r"^[0-9]{1,64}$")]
 
 
 class ThreadsPublishProgress(BaseModel):
-    """Everything advance() needs to resume after a restart. Store it after every call."""
+    # Everything advance() needs to resume after a restart. Store it after every call.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -264,7 +264,7 @@ class ThreadsPublishProgress(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class ThreadsPublishTarget:
-    """A Threads account checked as publishable right now (see threads_accounts)."""
+    # A Threads account checked as publishable right now (see threads_accounts).
 
     tenant_id: UUID
     account_id: UUID
@@ -289,7 +289,7 @@ def _utc_now() -> datetime:
 
 
 class ThreadsPublisher:
-    """Stateless apart from its collaborators; one instance can serve every publication."""
+    # Stateless apart from its collaborators; one instance can serve every publication.
 
     def __init__(
         self,
@@ -305,7 +305,7 @@ class ThreadsPublisher:
     async def advance(
         self, target: ThreadsPublishTarget, post: ThreadsPost, progress: ThreadsPublishProgress
     ) -> PublishStep:
-        """Make the next step of one publication. At most one Threads write per call."""
+        # Make the next step of one publication. At most one Threads write per call.
         if progress.stage is PublishStage.PUBLISHED:
             # A duplicate command or event: report the stored result, send nothing.
             return PublishStep(StepOutcome.PUBLISHED, progress)
@@ -323,7 +323,7 @@ class ThreadsPublisher:
         return await self._create(target, post, progress)
 
     async def lookup(self, target: ThreadsPublishTarget, media_id: str) -> ThreadsPostInfo:
-        """Current id, permalink and type of a published post (status lookup for the UI)."""
+        # Current id, permalink and type of a published post (status lookup for the UI).
         return await self._api.get_post(target.access_token, media_id)
 
     # ---- creating containers
@@ -453,7 +453,7 @@ class ThreadsPublisher:
     def _waiting(
         self, progress: ThreadsPublishProgress, states: Sequence[ContainerState], now: datetime
     ) -> PublishStep | None:
-        """None when every container is FINISHED; otherwise the step to return."""
+        # None when every container is FINISHED; otherwise the step to return.
         for state in states:
             if state.status is ContainerStatus.ERROR:
                 if state.error_message in _VIDEO_DOWNLOAD_ERRORS:
@@ -521,7 +521,7 @@ class ThreadsPublisher:
     async def _reconcile(
         self, target: ThreadsPublishTarget, post: ThreadsPost, progress: ThreadsPublishProgress
     ) -> PublishStep:
-        """The container is PUBLISHED but the media id was lost: find the post it became."""
+        # The container is PUBLISHED but the media id was lost: find the post it became.
         progress = progress.model_copy(update={"stage": PublishStage.RECONCILING})
         since = (progress.first_created_at or self._clock()) - RECONCILE_SLACK
         try:
@@ -586,7 +586,7 @@ class ThreadsPublisher:
         return PublishStep(outcome, fresh, error_code=code)
 
     def _on_error(self, progress: ThreadsPublishProgress, exc: ThreadsApiError) -> PublishStep:
-        """A failed call that published nothing (creation, a read, or a clear publish refusal)."""
+        # A failed call that published nothing (creation, a read, or a clear publish refusal).
         details: dict[str, object] = {"threads_code": exc.code, "threads_subcode": exc.subcode}
         if exc.token_invalid:
             return _failed(progress, "access_revoked", details=details, reconnect=True)

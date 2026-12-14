@@ -194,8 +194,8 @@ class Spend:
             self.total_usd = _Ledger.model_validate_json(self.path.read_text("utf-8")).total_usd
 
     def reserve(self, worst_case: Decimal) -> bool:
-        """True, and the amount held, when a call that could cost up to worst_case still fits the
-        budget with what is spent and held by calls in flight. Settle it with add or release."""
+        # True, and the amount held, when a call that could cost up to worst_case still fits the
+        # budget with what is spent and held by calls in flight. Settle it with add or release.
         with self._lock:
             if self.total_usd + self.reserved_usd + worst_case > self.budget_usd:
                 return False
@@ -203,12 +203,12 @@ class Spend:
             return True
 
     def release(self, reserved: Decimal) -> None:
-        """Give back a reservation whose call cost nothing (it failed before being billed)."""
+        # Give back a reservation whose call cost nothing (it failed before being billed).
         with self._lock:
             self.reserved_usd -= reserved
 
     def add(self, cost: Decimal, reserved: Decimal = Decimal(0)) -> None:
-        """Record what a call cost, and drop the reservation it was made under."""
+        # Record what a call cost, and drop the reservation it was made under.
         with self._lock:
             self.reserved_usd -= reserved
             self.total_usd += cost
@@ -227,7 +227,7 @@ class Spend:
 
 
 def iou(a: Sequence[float], b: Sequence[float]) -> float:
-    """Intersection over union of two boxes (x0, y0, x1, y1) in the same units."""
+    # Intersection over union of two boxes (x0, y0, x1, y1) in the same units.
     width = min(a[2], b[2]) - max(a[0], b[0])
     height = min(a[3], b[3]) - max(a[1], b[1])
     if width <= 0 or height <= 0:
@@ -238,7 +238,7 @@ def iou(a: Sequence[float], b: Sequence[float]) -> float:
 
 
 def tokens(text: str) -> list[str]:
-    """Words as compared: case-folded letters and digits, punctuation dropped."""
+    # Words as compared: case-folded letters and digits, punctuation dropped.
     return _WORD.findall(text.casefold())
 
 
@@ -286,7 +286,7 @@ class OcrResult:
 
 
 def parse_textract(response: Mapping[str, Any]) -> OcrResult:
-    """Lines and words with fraction boxes from a DetectDocumentText response."""
+    # Lines and words with fraction boxes from a DetectDocumentText response.
     lines: list[OcrLine] = []
     words: list[OcrWord] = []
     for block in response.get("Blocks", []):
@@ -360,8 +360,8 @@ def score_ocr(label: ImageLabel, result: OcrResult) -> OcrScore:
 
 
 def score_transcript(label: ImageLabel, transcript: Transcript) -> OcrScore:
-    """The same measures for a vision model's transcription. A model box outside 0..1 counts as
-    IoU 0 (found, but not placed)."""
+    # The same measures for a vision model's transcription. A model box outside 0..1 counts as
+    # IoU 0 (found, but not placed).
     placed = [model_box(line.box) for line in transcript.lines]
     lines = [
         OcrLine(line.text, found[0] if found else (0.0, 0.0, 0.0, 0.0))
@@ -379,8 +379,8 @@ def score_transcript(label: ImageLabel, transcript: Transcript) -> OcrScore:
 
 
 def image_judge_context(graph: PolicyGraphImport, labels: LabelFile) -> judging.JudgeContext:
-    """The text judge's rules and clauses, plus the approved study facts as one more evidence
-    item (the facts a REC-08 check needs)."""
+    # The text judge's rules and clauses, plus the approved study facts as one more evidence
+    # item (the facts a REC-08 check needs).
     base = judge_context(graph, labels.rules)
     return judging.JudgeContext(
         rules=base.rules,
@@ -408,9 +408,9 @@ def verify_image_answer(
     label: ImageLabel,
     context: judging.JudgeContext,
 ) -> dict[str, ImageRuleAnswer]:
-    """The answers by rule id, or InvalidImageAnswerError naming the first problem (same checks
-    as judging.verify; a quoted excerpt must be in the image's labelled copy, which stands in
-    for the OCR text production will check it against)."""
+    # The answers by rule id, or InvalidImageAnswerError naming the first problem (same checks
+    # as judging.verify; a quoted excerpt must be in the image's labelled copy, which stands in
+    # for the OCR text production will check it against).
     if stop_reason in _TRUNCATED:
         raise InvalidImageAnswerError(JudgeFailure.TRUNCATED)
     try:
@@ -441,8 +441,8 @@ def verify_image_answer(
 
 
 def locate_excerpt(label: ImageLabel, excerpt: str) -> list[Box]:
-    """Fraction boxes (the union of the words) of every place the excerpt's words appear in the
-    labelled copy, in reading order; empty when it does not appear."""
+    # Fraction boxes (the union of the words) of every place the excerpt's words appear in the
+    # labelled copy, in reading order; empty when it does not appear.
     want = tokens(excerpt)
     if not want:
         return []
@@ -557,7 +557,8 @@ class Reply:
 
 
 class CallError(Exception):
-    """A failed call: the error code only (botocore's own text can echo the request)."""
+    # A failed call: the error code only (botocore's own text can echo the request).
+    pass
 
 
 def converse(
@@ -624,7 +625,7 @@ def expected_total_usd(
     transcribe: bool,
     textract: bool,
 ) -> Decimal:
-    """What the run should cost on expected token counts (the cap is enforced per call)."""
+    # What the run should cost on expected token counts (the cap is enforced per call).
     total = prices.textract_usd_per_page * n_images if textract else Decimal(0)
     for model_id in model_ids:
         price = prices.models[model_id]
@@ -649,8 +650,8 @@ def run_model(
     transcribe: bool,
     on_result: Callable[[str, ImageResult], None] | None = None,
 ) -> list[ImageResult]:
-    """One judge call and one transcription call per image. Stops at the first access or
-    configuration error (the model can't be used here) and when the budget has no room."""
+    # One judge call and one transcription call per image. Stops at the first access or
+    # configuration error (the model can't be used here) and when the budget has no room.
     results: list[ImageResult] = []
     user = judge_user_message(context)
     prompt_chars = len(IMAGE_SYSTEM_PROMPT) + len(user)
@@ -721,7 +722,7 @@ def _transcribe(
 def run_textract(
     client: Any, labels: Sequence[ImageLabel], image_dir: Path, spend: Spend, per_page: Decimal
 ) -> dict[str, dict[str, Any]]:
-    """Textract on every image: its score, latency and the error code if it failed."""
+    # Textract on every image: its score, latency and the error code if it failed.
     out: dict[str, dict[str, Any]] = {}
     for label in labels:
         image = (image_dir / label.file).read_bytes()

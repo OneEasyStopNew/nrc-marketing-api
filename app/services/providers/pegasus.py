@@ -76,7 +76,7 @@ PEGASUS_PRICES: Final[Mapping[str, ModelPrice]] = {
 
 
 def estimate_cost_usd(model_id: str, duration_ms: int, output_tokens: int) -> Decimal:
-    """Video seconds times the per-second price, plus the output tokens at their price."""
+    # Video seconds times the per-second price, plus the output tokens at their price.
     price = PEGASUS_PRICES[model_id]
     seconds = Decimal(duration_ms) / _MS_PER_SECOND
     return (

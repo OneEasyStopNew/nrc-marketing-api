@@ -57,7 +57,7 @@ def _write_atomic(path: Path, content: bytes, mode: int, *, overwrite: bool) -> 
 
 
 def init(*, force: bool) -> Path:
-    """Create the key pair. Returns the JWKS path to set as DEV_JWKS_FILE."""
+    # Create the key pair. Returns the JWKS path to set as DEV_JWKS_FILE.
     KEY_DIR.mkdir(mode=0o700, exist_ok=True)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = key.private_bytes(
@@ -76,7 +76,7 @@ def init(*, force: bool) -> Path:
 
 
 def issue(sub: str, *, hours: int) -> str:
-    """Sign an access token for `sub` that matches the API's issuer, client and scope."""
+    # Sign an access token for `sub` that matches the API's issuer, client and scope.
     if not _SUB.fullmatch(sub):
         raise SystemExit(f"invalid --sub {sub!r}: use letters, digits and hyphens")
     if not 1 <= hours <= MAX_HOURS:

@@ -112,7 +112,7 @@ class CollectOutcome(StrEnum):
 
 @dataclass(slots=True)
 class AccountCallBudget:
-    """Graph calls one run may still make per connected account (a per-account rate budget)."""
+    # Graph calls one run may still make per connected account (a per-account rate budget).
 
     per_account: int
     used: dict[UUID, int] = field(default_factory=dict)
@@ -187,7 +187,7 @@ def _readings(
 
 
 class _Reader:
-    """The Graph calls for one post, each paid from the account's budget."""
+    # The Graph calls for one post, each paid from the account's budget.
 
     def __init__(
         self, graph: MetaInsightsGraph, token: SecretStr, budget: AccountCallBudget, account: UUID
@@ -451,7 +451,7 @@ async def _read(
     budget: AccountCallBudget,
     now: datetime,
 ) -> list[MetricReading]:
-    """The post's readings. Raises _Stop, _Failed or _OutOfBudget."""
+    # The post's readings. Raises _Stop, _Failed or _OutOfBudget.
     _check_format(publication, now)
     account = _check_account(
         publication, await db.get(ChannelAccount, publication.channel_account_id)

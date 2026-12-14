@@ -154,7 +154,7 @@ def error_code(error: ClientError) -> str:
 
 
 def classify_client_error(error: ClientError, label: str) -> ProviderError:
-    """Retryable only for throttling (429) and 5xx; a refused or invalid request never is."""
+    # Retryable only for throttling (429) and 5xx; a refused or invalid request never is.
     code = error_code(error)
     status = int(error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0))
     message = f"{label} failed ({code})"
@@ -303,8 +303,8 @@ def _no_constant(name: str) -> Any:
 
 
 def load_strict_json(data: bytes, what: str) -> Any:
-    """The JSON in data (already capped by the caller), refusing repeated keys and NaN or
-    Infinity. Raises ProviderOutputError; the message never echoes the content."""
+    # The JSON in data (already capped by the caller), refusing repeated keys and NaN or
+    # Infinity. Raises ProviderOutputError; the message never echoes the content.
     try:
         return json.loads(
             data.decode("utf-8"), object_pairs_hook=_no_duplicate_keys, parse_constant=_no_constant
@@ -314,8 +314,8 @@ def load_strict_json(data: bytes, what: str) -> Any:
 
 
 def validated[M: BaseModel](model: type[M], data: object, what: str) -> M:
-    """data as the model, or ProviderOutputError. Not chained: pydantic's message echoes the input,
-    which can hold the video's speech or text."""
+    # data as the model, or ProviderOutputError. Not chained: pydantic's message echoes the input,
+    # which can hold the video's speech or text.
     try:
         return model.model_validate(data)
     except ValidationError:

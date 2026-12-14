@@ -65,7 +65,7 @@ class ClipIndex(BaseModel):
 
 
 def times_from_showinfo(log: str) -> list[int]:
-    """Presentation times in ms, in output order, from ffmpeg's showinfo lines."""
+    # Presentation times in ms, in output order, from ffmpeg's showinfo lines.
     return [round(float(m.group(1)) * MS) for m in _PTS_TIME.finditer(log)]
 
 
@@ -77,9 +77,9 @@ def select_frames(
     around_ms: int = AROUND_CUT_MS,
     limit: int = MAX_SELECTED_FRAMES,
 ) -> list[int]:
-    """Frame times the baseline samples: the first frame, one every interval_ms, each cut's frame
-    and one either side of it. When there are more than limit, the cut frames are kept first and
-    the interval frames thinned evenly, so a cut is never dropped to keep an interval."""
+    # Frame times the baseline samples: the first frame, one every interval_ms, each cut's frame
+    # and one either side of it. When there are more than limit, the cut frames are kept first and
+    # the interval frames thinned evenly, so a cut is never dropped to keep an interval.
     if not frame_ms:
         return []
 

@@ -25,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
           enable-cache: true
@@ -111,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
           enable-cache: true
@@ -205,7 +205,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -274,19 +274,19 @@ jobs:
           refuses "mediaWorker.image is the API image" -f "$chart/values-staging.yaml" \
             --set image.tag=ci --set mediaWorker.image.tag=ci \
             --set mediaWorker.image.repository=
-          # ADS_MODE=simulator keeps ad objects in one API pod's memory (#111): staging runs one
-          # API replica with no HPA, and the render refuses more. No PDB either: minAvailable 1 on
-          # a single pod would block every node drain. Live ads may scale again.
-          expect "one API replica while ads are simulated" \
+          # Staging runs live ads (#91) on one API replica with no HPA or PDB until the capped
+          # stop-all rehearsal is signed off. ADS_MODE=simulator keeps ad objects in one API pod's
+          # memory (#111), so the render still refuses more than one replica or an HPA with it.
+          expect "one API replica while the stop-all rehearsal is pending" \
             '[select(.kind == "Deployment" and .metadata.name == "marketing-api") | .spec.replicas] | join(",")' 1
-          expect "no API HPA or PDB while ads are simulated" \
+          expect "no API HPA or PDB while the stop-all rehearsal is pending" \
             '[select(.kind == "HorizontalPodAutoscaler" or .kind == "PodDisruptionBudget") | .metadata.name] | join(",")' ""
           refuses "api.replicas must be 1" -f "$chart/values-staging.yaml" "${images[@]}" \
-            --set api.replicas=2
+            --set env.ADS_MODE=simulator --set api.replicas=2
           refuses "api.hpa.enabled must be false" -f "$chart/values-staging.yaml" "${images[@]}" \
-            --set api.hpa.enabled=true
+            --set env.ADS_MODE=simulator --set api.hpa.enabled=true
           helm template x "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
-            --set env.ADS_MODE=live --set api.replicas=2 --set api.pdb.enabled=true \
+            --set api.replicas=2 --set api.pdb.enabled=true \
             > "$RUNNER_TEMP/live-ads.yaml"
           echo "OK: live ads render with two API replicas and the PDB"
           # The first cutover (deploy/helm-deploy.sh) relies on these: Helm never deletes the
@@ -345,14 +345,38 @@ jobs:
             "1 true true 256Mi 1536Mi"
           expect "no service account created for the existing worker accounts" \
             '[select(.kind == "ServiceAccount") | .metadata.name] | join(",")' nrc-marketing-migrations
-          # Meta (NRC-13): the API and the connector worker read marketing-meta; nothing else does.
+          # Meta (NRC-13), Threads, LinkedIn and X: the API and the connector worker read the
+          # channel Secrets; nothing else does.
           expect "Secrets per workload" \
-            '[select(.kind == "Deployment" or .kind == "Job") | .metadata.name + "=" + ([.spec.template.spec.containers[].envFrom[] | select(has("secretRef")) | .secretRef.name] | unique | join("+"))] | sort | join(",")' \
-            connector-worker=marketing-db-worker+marketing-meta,marketing-api=marketing-db-app+marketing-meta,media-worker=marketing-db-worker,nrc-marketing-api-migrations=marketing-db-admin,policy-worker=marketing-db-worker
+            '[select(.kind == "Deployment" or .kind == "Job") | .metadata.name + "=" + ([.spec.template.spec.containers[].envFrom[] | select(has("secretRef")) | .secretRef.name] | sort | unique | join("+"))] | sort | join(",")' \
+            connector-worker=marketing-db-worker+marketing-linkedin+marketing-meta+marketing-threads+marketing-x,marketing-api=marketing-db-app+marketing-linkedin+marketing-meta+marketing-threads+marketing-x,media-worker=marketing-db-worker,nrc-marketing-api-migrations=marketing-db-admin,policy-worker=marketing-db-worker
+          # Infra creates nrc/stg/threads, linkedin and x later: until then the deploy builds no
+          # Secret and the pods must still start. Meta and the databases stay required.
+          expect "only the Threads, LinkedIn and X Secrets are optional" \
+            '[select(.kind == "Deployment" or .kind == "Job" or .kind == "CronJob") | (.spec.template.spec.containers // .spec.jobTemplate.spec.template.spec.containers)[].envFrom[] | select(has("secretRef")) | .secretRef.name + "=" + ((.secretRef.optional // false) | tostring)] | sort | unique | join(",")' \
+            marketing-db-admin=false,marketing-db-app=false,marketing-db-worker=false,marketing-linkedin=true,marketing-meta=false,marketing-threads=true,marketing-x=true
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
             --set api.targetGroupBinding.name=old-binding > "$staging"
           expect "binding name can match an existing binding" \
             '[select(.kind == "TargetGroupBinding" and .metadata.labels."nrc-marketing/target-group" == "api") | .metadata.name] | join(",")' old-binding
+          # The deploy's channel Secrets hash lands on the API and connector worker pod templates
+          # only, and a different hash at the same commit and images changes nothing else.
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set-string channelSecretsHash=hash-one > "$staging"
+          expect "channel Secrets hash on the API and connector worker pods only" \
+            '[select(.kind == "Deployment") | .metadata.name + "=" + (.spec.template.metadata.annotations."checksum/channel-secrets" // "none")] | sort | join(",")' \
+            connector-worker=hash-one,marketing-api=hash-one,media-worker=none,policy-worker=none
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set-string channelSecretsHash=hash-two > "$RUNNER_TEMP/staging-two.yaml"
+          changed="$(diff "$staging" "$RUNNER_TEMP/staging-two.yaml" | grep -c '^[<>]' || true)"
+          if [ "$changed" != 4 ]; then
+            echo "::error::a new channel Secrets hash changed $changed lines, expected the 2 annotations (4 diff lines)"
+            exit 1
+          fi
+          echo "OK: a new channel Secrets hash changes only the two pod annotations"
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" > "$staging"
+          expect "no channel Secrets annotation without a hash" \
+            '[select(.kind == "Deployment") | .spec.template.metadata.annotations."checksum/channel-secrets" // "none"] | unique | join(",")' none
           # Other environments can leave the media and policy workers out.
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
             --set mediaWorker.enabled=false --set policyWorker.enabled=false > "$staging"
