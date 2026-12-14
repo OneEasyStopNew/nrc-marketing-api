@@ -46,6 +46,7 @@ from app.services.providers.meta_ads_api import (
     MetaStatus,
     SimulatedMetaAds,
 )
+from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import (
     ALL_ROLES,
     AuthHeaders,
@@ -345,6 +346,25 @@ class Ads:
         items: list[dict[str, Any]] = response.json()["items"]
         return items
 
+    async def add_snapshot(self, version: int, **facts_changes: object) -> None:
+        # The open study's next snapshot: the seeded facts with facts_changes applied.
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            db.add(
+                StudySnapshot(
+                    tenant_id=self.tenant,
+                    study_id=self.scene.world.a.study_id,
+                    version=version,
+                    title="[SYNTHETIC] Open study",
+                    recruitment_status=RecruitmentStatus.RECRUITING,
+                    language=Language.EN,
+                    facts={**SYNTHETIC_FACTS, **facts_changes},
+                    source_ref="synthetic:test-fixture",
+                    approved_by="synthetic-fixture",
+                    approved_at=datetime(2026, 12, 1, tzinfo=UTC),
+                    is_synthetic=True,
+                )
+            )
+
     async def change_study_facts(self, patch: dict[str, Any], drop: tuple[str, ...] = ()) -> str:
         """Edit the facts of the study's only snapshot, which the publication's creative pins.
 
@@ -592,6 +612,33 @@ async def test_the_study_needs_a_spend_cap_and_must_be_recruiting(
     assert closed.json()["details"]["reason"] == "STUDY_NOT_RECRUITING"
     assert closed.json()["details"]["recruitment"] == "closed"
     assert ads.fake.calls == []
+
+
+async def test_an_internal_draft_study_cannot_advertise_until_its_wording_is_approved(
+    ads: Ads,
+) -> None:
+    # NRC-72 option B: a study whose latest snapshot lost its approved claims and disclosures
+    # (an imported internal draft) is refused before anything reaches Meta.
+    publication_id = await ads.published()
+    await ads.add_snapshot(
+        2,
+        approved_claims=[],
+        approved_claim_records=[],
+        required_disclosures=[],
+        required_disclosure_records=[],
+    )
+
+    refused = await ads.create(publication_id)
+    calls_while_draft = list(ads.fake.calls)
+    await ads.add_snapshot(3)
+    allowed = await ads.create(publication_id)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "AD_NOT_ALLOWED"
+    assert refused.json()["details"]["reason"] == "STUDY_NOT_READY"
+    assert refused.json()["details"]["missing"] == ["approved_claims", "required_disclosures"]
+    assert calls_while_draft == []
+    assert allowed.status_code == 201, allowed.text
 
 
 @pytest.mark.parametrize(

@@ -29,6 +29,7 @@ from app.models.enums import (
     Language,
     RecruitmentPhase,
     RecruitmentStatus,
+    StudyWording,
 )
 from app.schemas.common import (
     MAX_AUDIENCE_CHARS,
@@ -301,11 +302,16 @@ def _study_read(study: Study, latest: StudySnapshot | None, at: datetime) -> Stu
             external_ref=study.external_ref,
             availability=StudyAvailability.NO_APPROVED_SNAPSHOT,
             latest_snapshot=None,
+            internal_draft=True,
+            missing_wording=list(StudyWording),
         )
+    missing = latest.missing_wording()
     return StudyRead(
         study_id=study.id,
         title=study.title,
         external_ref=study.external_ref,
         availability=_AVAILABILITY[latest.recruitment_phase(at)],
         latest_snapshot=snapshot_read(latest, study.external_ref),
+        internal_draft=bool(missing),
+        missing_wording=missing,
     )

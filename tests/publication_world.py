@@ -537,10 +537,11 @@ class Scene:
         caption: str | None = CAPTION,
         channel: str = "facebook",
         post_format: str = "feed_image",
+        study_id: UUID | None = None,
     ) -> UUID:
         # Written by creator-a, brief validated against the active policy (the NRC-7 gate).
         body: dict[str, object] = {
-            "study_id": str(self.world.a.study_id),
+            "study_id": str(study_id or self.world.a.study_id),
             "prompt": "Invite adults with high blood pressure to learn about the study.",
             "language": "en",
             "channel": channel,
