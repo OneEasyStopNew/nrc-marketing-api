@@ -102,6 +102,11 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     assert settings.policy_source_bucket != settings.aws_s3_bucket
     # Never the simulator in staging: the media worker reads the GuardDuty scan tag (NRC-69).
     assert settings.malware_scan_mode == "live"
+    # Ads run live with the Doral test site (NRC-52).
+    assert settings.ads_mode == "live"
+    assert list(settings.ads_site_presets) == ["doral"]
+    # Apply links may only point at NRC's study and apply pages.
+    assert settings.ads_apply_hosts == ("www.nrcinc.com",)
 
 
 def _staging_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
@@ -200,13 +205,14 @@ async def test_staging_publishes_live_through_the_approval_guard(
     assert publishing.media is not None
 
 
-async def test_staging_runs_ads_in_the_labelled_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
-    # NRC-65's evidence (Prabhu, 10 Dec): nothing reaches Meta until #96 and the stop-all
-    # rehearsal pass. The API builds the simulator and targets the Doral test site; the worker
-    # starts and has no live ads to sweep.
+async def test_staging_runs_live_ads_with_the_doral_test_site(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # NRC-52 (#91, held until the capped stop-all rehearsal): replaces #111's simulator. The API
+    # builds the real Marketing API client and the worker gets the auto-pause runtime.
     settings = _staging_settings(monkeypatch)
-    assert _staging_env()["ADS_MODE"] == "simulator"
-    assert settings.ads_mode == "simulator"
+    assert _staging_env()["ADS_MODE"] == "live"
+    assert settings.ads_mode == "live"
     assert list(settings.ads_site_presets) == ["doral"]
 
     check_worker_settings(settings)
@@ -215,9 +221,10 @@ async def test_staging_runs_ads_in_the_labelled_simulator(monkeypatch: pytest.Mo
         worker_ads = ad_runs.worker_runtime(settings, http)
     build_audience_policy(settings)
 
-    assert isinstance(api, SimulatedMetaAds)
-    assert api.simulated
-    assert worker_ads is None
+    assert api is not None
+    assert not isinstance(api, SimulatedMetaAds)
+    assert not api.simulated
+    assert worker_ads is not None
 
 
 def _api_value(pattern: str) -> str:
@@ -226,19 +233,18 @@ def _api_value(pattern: str) -> str:
     return match.group(1)
 
 
-def test_staging_simulated_ads_run_on_one_api_replica() -> None:
-    # The simulator keeps ad objects in the API pod's memory (Vishnu, #111), so create, activate
-    # and pause must reach the same pod: one replica, no HPA. No PDB either: minAvailable 1 on
-    # one pod would block every node drain.
-    assert _staging_env()["ADS_MODE"] == "simulator"
+def test_staging_api_stays_on_one_replica() -> None:
+    # #111 put the API on one replica with no HPA or PDB for the simulator; it stays so with live
+    # ads (#91) until the stop-all rehearsal is signed off.
     assert _api_value(r"^  replicas: (\d+)$") == "1"
     assert _api_value(r"^  hpa:\n    enabled: (\w+)$") == "false"
     assert _api_value(r"^  pdb:\n    enabled: (\w+)$") == "false"
 
 
 def test_the_chart_refuses_simulated_ads_on_more_than_one_api_replica() -> None:
-    # The CI chart job renders it: --set api.replicas=2 or api.hpa.enabled=true must fail with
-    # these messages. Here: the API template runs the guard, and the guard checks both.
+    # The CI chart job renders it with ADS_MODE=simulator set (staging is live): --set
+    # api.replicas=2 or api.hpa.enabled=true must fail with these messages. Here: the API
+    # template runs the guard, and the guard checks both.
     templates = CHART / "templates"
     helpers = (templates / "_helpers.tpl").read_text(encoding="utf-8")
     api = (templates / "api.yaml").read_text(encoding="utf-8")
@@ -254,7 +260,9 @@ def test_the_chart_refuses_simulated_ads_on_more_than_one_api_replica() -> None:
         ("api.hpa.enabled must be false", "--set api.hpa.enabled=true"),
     ):
         assert message in guard
-        assert re.search(rf'refuses "{re.escape(message)}" .*\\\n\s+{re.escape(flag)}', ci)
+        simulator = r"--set env\.ADS_MODE=simulator"
+        pattern = rf'refuses "{re.escape(message)}" .*\\\n\s+{simulator} {re.escape(flag)}'
+        assert re.search(pattern, ci)
 
 
 def test_media_worker_tmp_holds_an_upload_and_a_leftover() -> None:

@@ -379,7 +379,7 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 
 | Setting | Default | |
 |---|---|---|
-| `ADS_MODE` | `off` | `off`, `simulator` (never production, labelled `simulated: true`; staging uses it for NRC-65's evidence; it keeps ad objects in one API process's memory, so the chart refuses it with more than one API replica or an HPA, and a restart or deploy empties it: runs made before then are refused by the simulator, so make new ones), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
+| `ADS_MODE` | `off` | `off`, `simulator` (never production, labelled `simulated: true`; staging used it for NRC-65's evidence before #91 made it live; it keeps ad objects in one API process's memory, so the chart refuses it with more than one API replica or an HPA, and a restart or deploy empties it: runs made before then are refused by the simulator, so make new ones), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
 | `ADS_SITE_PRESETS` | `{}` | JSON: `{"doral": {"label": "...", "latitude": "25.8195", "longitude": "-80.3553"}}` |
 | `ADS_AUDIENCE_MIN_AGE` / `ADS_AUDIENCE_MAX_AGE` | 18 / 65 | each 18–65 (the database checks it), min not above max |
 | `ADS_AUDIENCE_MIN_RADIUS_MILES` / `ADS_AUDIENCE_MAX_RADIUS_MILES` | 1 / 50 | each 1–50 whole miles, min not above max |
@@ -421,7 +421,8 @@ simulator made, so a demo can go from post to ad with nothing reaching Meta or s
 - **Access**: Standard (now "Limited") access is enough for our own ad accounts; Advanced needs App
   Review (NRC-51).
 - **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
-  each study's monthly cap (and the IRB number where the study has one).
+  each study's monthly cap (and the IRB number where the study has one). Staging's
+  `ADS_APPLY_HOSTS` is `www.nrcinc.com`, where NRC's study and apply pages live.
 - **Link ads, to check on the sandbox (NRC-63):** a creative with `link_data.picture` set to the
   signed S3 URL is accepted and shows the approved image; `APPLY_NOW` with `OUTCOME_TRAFFIC`;
   `url_tags` reach the apply page as `nrc_cc`. If Meta refuses `picture`, switch to uploading the
