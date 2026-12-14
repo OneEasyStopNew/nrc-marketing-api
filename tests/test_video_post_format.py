@@ -37,7 +37,8 @@ def _draft(world: World, **fields: Any) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("channel", list(Channel))
+# Threads, LinkedIn and X offer no creative formats of their own (app.models.enums.Channel).
+@pytest.mark.parametrize("channel", [Channel.FACEBOOK, Channel.INSTAGRAM])
 def test_each_channel_offers_a_short_video_within_its_registry_rule(channel: Channel) -> None:
     spec = format_spec(channel, PostFormat.SHORT_VIDEO)
     rule = video_rule(channel, PostFormat.SHORT_VIDEO)
