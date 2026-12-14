@@ -53,7 +53,7 @@ def _next_month(month: datetime) -> datetime:
 
 
 def months_touched(start_at: datetime, end_at: datetime) -> list[datetime]:
-    """First instants (UTC) of the calendar months [start_at, end_at) overlaps."""
+    # First instants (UTC) of the calendar months [start_at, end_at) overlaps.
     months: list[datetime] = []
     month = _month_start(start_at)
     while month < end_at:
@@ -63,7 +63,7 @@ def months_touched(start_at: datetime, end_at: datetime) -> list[datetime]:
 
 
 def worst_case_in_month(run: RunBudget, month: datetime) -> int:
-    """The most this run could spend in the UTC calendar month starting at month."""
+    # The most this run could spend in the UTC calendar month starting at month.
     begin = max(run.start_at, month)
     end = min(run.end_at, _next_month(month))
     if end <= begin:
@@ -77,7 +77,7 @@ def worst_case_in_month(run: RunBudget, month: datetime) -> int:
 
 
 def cap_breach(cap: int, others: Iterable[RunBudget], candidate: RunBudget) -> CapBreach | None:
-    """The first month where the candidate plus the other runs could exceed cap, or None."""
+    # The first month where the candidate plus the other runs could exceed cap, or None.
     existing = list(others)
     for month in months_touched(candidate.start_at, candidate.end_at):
         committed = sum(worst_case_in_month(run, month) for run in existing)

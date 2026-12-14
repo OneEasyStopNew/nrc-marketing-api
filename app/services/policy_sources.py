@@ -106,7 +106,7 @@ _NO_PAGE: Final = 2**31 - 1  # past any page number (policy_source_clauses.page 
 async def list_source_clauses(
     db: AsyncSession, ctx: TenantContext, source_id: UUID, *, after: UUID | None, limit: int
 ) -> tuple[list[PolicySourceClause], UUID | None]:
-    """One page of a source's clauses in reading order, and the cursor for the next page."""
+    # One page of a source's clauses in reading order, and the cursor for the next page.
     await get_source(db, ctx, source_id)
     page, next_cursor = await page_after(
         db,

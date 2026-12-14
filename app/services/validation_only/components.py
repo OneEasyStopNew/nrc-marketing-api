@@ -450,8 +450,8 @@ async def _runs(
 def default_validators(
     context_provider: PolicyContextProvider, context_timeout_seconds: float, settings: Settings
 ) -> dict[ComponentKind, ComponentValidator]:
-    """What main can run today; the rest (video, and cross-media with a video) answers
-    NOT_AVAILABLE, which blocks readiness."""
+    # What main can run today; the rest (video, and cross-media with a video) answers
+    # NOT_AVAILABLE, which blocks readiness.
     return {
         ComponentKind.CAPTION: CaptionRulesValidator(
             context_provider, context_timeout_seconds, settings

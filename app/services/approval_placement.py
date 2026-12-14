@@ -105,7 +105,7 @@ class MissingFrom(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class DispatchPlacement:
-    """Where a dispatch will publish. NRC-14 builds it from the publication it is sending."""
+    # Where a dispatch will publish. NRC-14 builds it from the publication it is sending.
 
     channel: Channel
     channel_account_id: UUID | None
@@ -115,9 +115,9 @@ class DispatchPlacement:
 
     @classmethod
     def approved(cls, placement: ManifestPlacement, account_id: UUID | None = None) -> Self:
-        """The approved placement for a dispatch to account_id. A single-account approval has
-        one placement whatever the account; a multi-account one (NRC-68) gives that account's
-        network and id, or its first account's when account_id is not covered (a mismatch)."""
+        # The approved placement for a dispatch to account_id. A single-account approval has
+        # one placement whatever the account; a multi-account one (NRC-68) gives that account's
+        # network and id, or its first account's when account_id is not covered (a mismatch).
         channel, approved_account = placement.channel, placement.channel_account_id
         covered = placement.channel_accounts
         if covered:
@@ -274,9 +274,9 @@ def _fits_without_drafts(
 
 
 def sends_link(network: Channel, post_format: PostFormat) -> bool:
-    """Whether a post of this format to network carries the version's link (destination_url):
-    a text post to a network in LINK_NETWORKS whose link rule is enabled. The dispatch placement
-    then names the link, and the worker sends it."""
+    # Whether a post of this format to network carries the version's link (destination_url):
+    # a text post to a network in LINK_NETWORKS whose link rule is enabled. The dispatch placement
+    # then names the link, and the worker sends it.
     if network not in LINK_NETWORKS or post_format not in TEXT_POST_FORMATS:
         return False
     record = capability_record(network.value)

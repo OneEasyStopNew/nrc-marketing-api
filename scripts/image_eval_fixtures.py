@@ -145,8 +145,8 @@ class Canvas:
         *,
         bold: int = 0,
     ) -> Box:
-        """Draw one line of copy word by word and record each word's box. bold is the stroke
-        width in pixels (the default font has no bold face)."""
+        # Draw one line of copy word by word and record each word's box. bold is the stroke
+        # width in pixels (the default font has no bold face).
         font = ImageFont.load_default(size=size)
         space = font.getlength(" ")
         cursor = float(x)
@@ -163,8 +163,8 @@ class Canvas:
         return record.box
 
     def rotated(self, degrees: float) -> Canvas:
-        """The canvas turned counter-clockwise, with every recorded box moved to match (the
-        bounding box of each rotated box)."""
+        # The canvas turned counter-clockwise, with every recorded box moved to match (the
+        # bounding box of each rotated box).
         turned = self.image.rotate(degrees, expand=True, fillcolor=self.background)
         out = Canvas(turned.width, turned.height, self.background)
         out.image = turned
@@ -570,7 +570,7 @@ STUDY_FACTS: Final = (
 
 
 def build() -> tuple[LabelFile, dict[str, Image.Image]]:
-    """The label file and the drawn images by file name."""
+    # The label file and the drawn images by file name.
     labels: list[ImageLabel] = []
     images: dict[str, Image.Image] = {}
     for canvas, meta in _cases():

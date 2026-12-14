@@ -25,7 +25,7 @@ DEFAULT_SECONDS = 8.0
 
 
 def find_test_files(tests_dir: Path = TESTS) -> list[str]:
-    """Every pytest test file under tests/, as posix paths relative to the repository root."""
+    # Every pytest test file under tests/, as posix paths relative to the repository root.
     found = (path for path in tests_dir.rglob("test_*.py") if path.is_file())
     return sorted(path.relative_to(tests_dir.parent).as_posix() for path in found)
 
@@ -36,7 +36,7 @@ def recorded_seconds(path: Path = SECONDS_FILE) -> dict[str, float]:
 
 
 def assign(files: list[str], seconds: dict[str, float], shards: int) -> list[list[str]]:
-    """Split files into `shards` groups of similar total seconds; each file lands in exactly one."""
+    # Split files into `shards` groups of similar total seconds; each file lands in exactly one.
     if shards < 1:
         raise ValueError("shards must be at least 1")
     groups: list[list[str]] = [[] for _ in range(shards)]

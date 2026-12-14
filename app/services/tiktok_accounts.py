@@ -122,7 +122,7 @@ def require_tiktok_config(config: TikTokConfig | None) -> TikTokConfig:
 
 
 class TokenPair(BaseModel):
-    """Access and refresh token, sealed together so one wipe removes both."""
+    # Access and refresh token, sealed together so one wipe removes both.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -131,7 +131,7 @@ class TokenPair(BaseModel):
 
 
 class CreatorSnapshot(BaseModel):
-    """Safe creator_info fields kept between the callback and the confirmation; no token."""
+    # Safe creator_info fields kept between the callback and the confirmation; no token.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -215,7 +215,7 @@ def _missing(granted: frozenset[str]) -> list[str]:
 
 
 def offered_privacy(options: tuple[str, ...] | list[str], *, audited: bool) -> list[PrivacyLevel]:
-    """The privacy levels the post screen may offer. Unaudited apps: only SELF_ONLY."""
+    # The privacy levels the post screen may offer. Unaudited apps: only SELF_ONLY.
     valid = [PrivacyLevel(value) for value in options if value in PrivacyLevel]
     if audited:
         return valid
@@ -229,7 +229,7 @@ def mode_capabilities(
     audited: bool,
     creator: CreatorSnapshot | None,
 ) -> tuple[TikTokModeCapability, TikTokModeCapability]:
-    """(direct_post, upload) for an account in this state with these grants."""
+    # (direct_post, upload) for an account in this state with these grants.
 
     def blocked(reason: str) -> TikTokModeCapability:
         return TikTokModeCapability(status=TikTokModeStatus.BLOCKED, reason=reason)
@@ -326,7 +326,7 @@ def to_tiktok_read(
 async def tiktok_account(
     db: AsyncSession, tenant_id: UUID, account_id: UUID, *, lock: bool = False
 ) -> ChannelAccount:
-    """One TikTok account of this tenant; 404 for unknown or other tenants' ids."""
+    # One TikTok account of this tenant; 404 for unknown or other tenants' ids.
     query = select(ChannelAccount).where(
         ChannelAccount.tenant_id == tenant_id, ChannelAccount.id == account_id
     )
@@ -502,7 +502,7 @@ async def _finish_login(
 async def read_creator(
     api: TikTokApi, token: SecretStr, scopes: frozenset[str]
 ) -> CreatorSnapshot | None:
-    """creator_info, or None without video.publish (TikTok refuses the call then)."""
+    # creator_info, or None without video.publish (TikTok refuses the call then).
     if SCOPE_PUBLISH not in scopes:
         return None
     try:
@@ -583,7 +583,7 @@ async def get_connection(
 async def confirm_account(
     db: AsyncSession, ctx: TenantContext, config: TikTokConfig, connection_id: UUID
 ) -> TikTokAccountRead:
-    """Bind the TikTok account the login found. Only the admin who started it can confirm."""
+    # Bind the TikTok account the login found. Only the admin who started it can confirm.
     session = await _own_session(db, ctx, connection_id, lock=True)
     closed = "This TikTok login can no longer be confirmed; start a new one."
     if session.status is not TikTokConnectStatus.AWAITING_CONFIRMATION:
@@ -840,7 +840,7 @@ def _store_tokens(config: TikTokConfig, account: ChannelAccount, tokens: TikTokT
 
 
 async def _lose_access(db: AsyncSession, account: ChannelAccount, *, expired: bool) -> None:
-    """Mark the account EXPIRED or REVOKED and forget its tokens; commits."""
+    # Mark the account EXPIRED or REVOKED and forget its tokens; commits.
     account.state = AccountState.EXPIRED if expired else AccountState.REVOKED
     account.state_reason = (
         "TikTok access has expired. Reconnect the account."
@@ -955,7 +955,7 @@ async def disconnect(
 
 @dataclass(frozen=True, slots=True)
 class TikTokPublishTarget:
-    """A TikTok account checked as publishable right now, with what the send needs."""
+    # A TikTok account checked as publishable right now, with what the send needs.
 
     tenant_id: UUID
     account_id: UUID
@@ -1030,7 +1030,7 @@ async def _token_and_creator(
 
 
 async def mark_access_lost(db: AsyncSession, tenant_id: UUID, account_id: UUID) -> None:
-    """Record that TikTok refused the account's token during a send (reconnect_required)."""
+    # Record that TikTok refused the account's token during a send (reconnect_required).
     account = await tiktok_account(db, tenant_id, account_id, lock=True)
     if account.state is not AccountState.DISCONNECTED:
         await _lose_access(db, account, expired=False)

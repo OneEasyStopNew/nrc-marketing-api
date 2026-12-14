@@ -194,7 +194,7 @@ _jitter = secrets.SystemRandom()
 
 
 class MediaLinks(Protocol):
-    """Signs a short-lived URL Meta can fetch the approved file from (ObjectStorage)."""
+    # Signs a short-lived URL Meta can fetch the approved file from (ObjectStorage).
 
     @property
     def bucket(self) -> str: ...
@@ -206,7 +206,7 @@ class MediaLinks(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Publishing:
-    """What dispatch needs besides the session; built once per worker by build_publishing."""
+    # What dispatch needs besides the session; built once per worker by build_publishing.
 
     # None: PUBLISHING_MODE=off, every due publication is BLOCKED (PUBLISHING_DISABLED).
     publisher: MetaPublisher | None
@@ -290,8 +290,8 @@ async def _move(
     message: str | None = None,
     **values: object,
 ) -> bool:
-    """Guarded transition: only from allowed_from, and only while the schedule version and
-    attempt are still the ones this event was for (a cancel or retry in between wins)."""
+    # Guarded transition: only from allowed_from, and only while the schedule version and
+    # attempt are still the ones this event was for (a cancel or retry in between wins).
     version = await db.scalar(
         update(Publication)
         .where(
@@ -350,7 +350,7 @@ async def _job(
 
 
 class PublicationDispatchHandler:
-    """The EventHandler for "publication.dispatch" events (registered in the connector)."""
+    # The EventHandler for "publication.dispatch" events (registered in the connector).
 
     def __init__(self, publishing: Publishing) -> None:
         self._p = publishing
@@ -570,8 +570,8 @@ class PublicationDispatchHandler:
         asset_ids: tuple[UUID, ...],
         step: Step,
     ) -> _Ready:
-        """Re-read everything the post depends on, every media item included; raises
-        PublicationBlockedError."""
+        # Re-read everything the post depends on, every media item included; raises
+        # PublicationBlockedError.
         publisher, instagram = self._p.publisher, self._p.instagram
         owner = owner_of(publication)
         if publisher is None or (
@@ -710,9 +710,9 @@ class PublicationDispatchHandler:
         ready: _Ready,
         step: Step,
     ) -> PostReceipt:
-        """Facebook multi-photo post: each photo uploaded unpublished (its id committed before the
-        next upload), the approval again, the publish mark committed, then the one /feed post
-        that shows them."""
+        # Facebook multi-photo post: each photo uploaded unpublished (its id committed before the
+        # next upload), the approval again, the publish mark committed, then the one /feed post
+        # that shows them.
         photos = list(attempt.provider_child_ids or ())
         for url in ready.media_urls[len(photos) :]:
             photo_id = await ready.publisher.upload_unpublished_photo(
@@ -733,9 +733,9 @@ class PublicationDispatchHandler:
         ready: _Ready,
         step: Step,
     ) -> PostReceipt:
-        """Facebook Page Story: an unpublished photo, or a video upload session and its file,
-        recorded first; then the approval again and the publish mark; then photo_stories or the
-        video finish."""
+        # Facebook Page Story: an unpublished photo, or a video upload session and its file,
+        # recorded first; then the approval again and the publish mark; then photo_stories or the
+        # video finish.
         publisher, media = ready.publisher, ready.content.media
         if media is None:
             raise blocked(BlockReason.MEDIA_NOT_FOUND)
@@ -769,8 +769,8 @@ class PublicationDispatchHandler:
         ready: _Ready,
         step: Step,
     ) -> PostReceipt | _Handled:
-        """Container, status, quota, the approval again, then media_publish. Only media_publish
-        can make the post visible, and it is sent only after publish_requested_at is committed."""
+        # Container, status, quota, the approval again, then media_publish. Only media_publish
+        # can make the post visible, and it is sent only after publish_requested_at is committed.
         instagram = ready.instagram
         if instagram is None:
             raise blocked(BlockReason.PUBLISHING_DISABLED)
@@ -834,8 +834,8 @@ class PublicationDispatchHandler:
         ready: _Ready,
         step: Step,
     ) -> str | _Handled:
-        """The item containers in the approved order (each id committed before the next call),
-        all FINISHED, then the CAROUSEL container. Nothing here can be visible."""
+        # The item containers in the approved order (each id committed before the next call),
+        # all FINISHED, then the CAROUSEL container. Nothing here can be visible.
         children = list(attempt.provider_child_ids or ())
         for item, url in zip(
             ready.content.items[len(children) :], ready.media_urls[len(children) :], strict=True
@@ -911,17 +911,17 @@ class PublicationDispatchHandler:
     async def _approve_then_mark(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
     ) -> None:
-        """Every staged path (Instagram posts, carousels and Stories; Facebook multi-photo posts
-        and Page Stories) re-checks the approval after its preparatory calls and only then commits
-        the publish mark. A refusal raises before the mark, so nothing is sent."""
+        # Every staged path (Instagram posts, carousels and Stories; Facebook multi-photo posts
+        # and Page Stories) re-checks the approval after its preparatory calls and only then commits
+        # the publish mark. A refusal raises before the mark, so nothing is sent.
         await self._recheck_approval(db, publication)
         await _mark_publish_requested(db, attempt, step)
 
     async def _resume_staged(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
     ) -> float | None:
-        """SUBMITTING, before the publish mark: Instagram is processing a container, or the
-        worker stopped while preparing. Nothing can be visible yet."""
+        # SUBMITTING, before the publish mark: Instagram is processing a container, or the
+        # worker stopped while preparing. Nothing can be visible yet.
         if await self._still_processing(db, publication, attempt):
             return await self._container_wait(db, publication, attempt, step)
         # Check everything again (approval, gate, content, token), then go on with the
@@ -947,8 +947,8 @@ class PublicationDispatchHandler:
     async def _still_processing(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt
     ) -> bool:
-        """Whether Instagram is still processing the recorded container (or, before the
-        carousel container exists, one of its recorded items)."""
+        # Whether Instagram is still processing the recorded container (or, before the
+        # carousel container exists, one of its recorded items).
         instagram = self._p.instagram
         if publication.channel is not AccountChannel.INSTAGRAM or instagram is None:
             return False
@@ -1002,8 +1002,8 @@ class PublicationDispatchHandler:
         window_seconds: int,
         step: Step,
     ) -> float | None:
-        """Instagram's publishing quota is used up: nothing was published. Hold the account
-        (other accounts go on) and wait; the recorded container is reused if still valid."""
+        # Instagram's publishing quota is used up: nothing was published. Hold the account
+        # (other accounts go on) and wait; the recorded container is reused if still valid.
         hold = float(
             min(
                 step.settings.publication_account_backoff_max_seconds,
@@ -1186,8 +1186,8 @@ class PublicationDispatchHandler:
         trace_id: str | None,
         step: Step | None,
     ) -> float | None:
-        """Meta may have the post: hold it as UNKNOWN. Never resend; look it up if an id is
-        recorded, else stop for a person (POST /publications/{id}/reconcile)."""
+        # Meta may have the post: hold it as UNKNOWN. Never resend; look it up if an id is
+        # recorded, else stop for a person (POST /publications/{id}/reconcile).
         moved = await _move(
             db,
             publication,
@@ -1228,7 +1228,7 @@ class PublicationDispatchHandler:
     async def _lookup(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
     ) -> float | None:
-        """Confirm a PROCESSING post, or reconcile an UNKNOWN one, by its recorded ids only."""
+        # Confirm a PROCESSING post, or reconcile an UNKNOWN one, by its recorded ids only.
         unknown = publication.state is PublicationState.UNKNOWN
         if not has_provider_id(attempt):
             return None
@@ -1343,8 +1343,8 @@ class PublicationDispatchHandler:
         token: SecretStr,
         step: Step,
     ) -> float | None:
-        """Confirm a Facebook Page Story by the Page's Story list: its post id, or (after a lost
-        answer) the photo or video id recorded before the publish call."""
+        # Confirm a Facebook Page Story by the Page's Story list: its post id, or (after a lost
+        # answer) the photo or video id recorded before the publish call.
         story = await publisher.story_status(
             page_id, token, post_id=attempt.provider_post_id, media_id=attempt.provider_media_id
         )
@@ -1364,7 +1364,7 @@ class PublicationDispatchHandler:
         token: SecretStr,
         step: Step,
     ) -> float | None:
-        """Confirm by the IG media id when media_publish answered, else by the container."""
+        # Confirm by the IG media id when media_publish answered, else by the container.
         source = _outcome_source(publication, attempt)
         if attempt.provider_post_id is not None:
             # An IG media object exists only once published (and must be this account's).
@@ -1486,8 +1486,8 @@ class PublicationDispatchHandler:
         approved: tuple[UUID, ...],
         step: Step,
     ) -> float | None:
-        """VALIDATING, everything checked: read the content, commit SUBMITTING, then drive the
-        network's step publisher with the attempt's stored progress (empty on a first send)."""
+        # VALIDATING, everything checked: read the content, commit SUBMITTING, then drive the
+        # network's step publisher with the attempt's stored progress (empty on a first send).
         sender = self._p.steps.get(publication.channel)
         try:
             if sender is None:
@@ -1753,8 +1753,8 @@ class PublicationDispatchHandler:
     async def _lookup_steps(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
     ) -> float | None:
-        """UNKNOWN (or PROCESSING): the publisher reconciles from the stored progress; it never
-        sends again once the mark is stored."""
+        # UNKNOWN (or PROCESSING): the publisher reconciles from the stored progress; it never
+        # sends again once the mark is stored.
         sender = self._p.steps.get(publication.channel)
         if sender is None:
             return await self._unknown(
@@ -1852,8 +1852,8 @@ class _Handled:
 
 
 def _staged(publication: Publication) -> bool:
-    """Sent in steps with a publish mark before the visible call: everything on Instagram,
-    Threads, LinkedIn and X, and Facebook multi-photo posts and Page Stories (NRC-32)."""
+    # Sent in steps with a publish mark before the visible call: everything on Instagram,
+    # Threads, LinkedIn and X, and Facebook multi-photo posts and Page Stories (NRC-32).
     return (
         publication.channel is AccountChannel.INSTAGRAM
         or publication.channel in STEP_CHANNELS
@@ -1923,9 +1923,9 @@ async def _reload(db: AsyncSession, publication: Publication, attempt: Publicati
 async def _stored_content(
     db: AsyncSession, publication: Publication, approved: tuple[UUID, ...]
 ) -> StepContent:
-    """The approved caption and images as stored, in the approved order, without the scheduling
-    checks: a reconcile must still be able to find a post after the study closed or the version
-    changed. An image row that is gone is left out, as a single image was before."""
+    # The approved caption and images as stored, in the approved order, without the scheduling
+    # checks: a reconcile must still be able to find a post after the study closed or the version
+    # changed. An image row that is gone is left out, as a single image was before.
     version = await _version_post(db, publication)
     wanted = approved if publication.content_type in _STEP_IMAGE_TYPES else ()
     found = {
@@ -2094,7 +2094,7 @@ async def _account_wait(
 async def _backoff_account(
     db: AsyncSession, publication: Publication, error: MetaPublishError, step: Step
 ) -> float:
-    """Hold this account's dispatches for a while; other accounts keep going."""
+    # Hold this account's dispatches for a while; other accounts keep going.
     failures = await db.scalar(
         pg_insert(PublicationAccountBackoff)
         .values(
@@ -2231,7 +2231,7 @@ async def _repair_one(db: AsyncSession, tenant_id: UUID, publication_id: UUID) -
 
 
 def check_live_publishing(settings: Settings, guard: ApprovalGuard | None) -> None:
-    """PUBLISHING_MODE=live is the operational enablement; it refuses until it is safe."""
+    # PUBLISHING_MODE=live is the operational enablement; it refuses until it is safe.
     problems: list[str] = []
     if not APPROVAL_GUARD_WIRED or guard is None:
         problems.append("the approval guard (NRC-12) is not wired")

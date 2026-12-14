@@ -77,7 +77,7 @@ async def run_once(
     stop: asyncio.Event | None = None,
     now: datetime | None = None,
 ) -> InsightsRunReport:
-    """Collect every due post once. Returns what happened; never raises for one post's failure."""
+    # Collect every due post once. Returns what happened; never raises for one post's failure.
     report = InsightsRunReport()
     if not settings.post_insights_enabled:
         logger.info("post insights are off (POST_INSIGHTS_ENABLED=false); nothing read")
@@ -121,7 +121,7 @@ async def run_once(
 
 
 def check_settings(settings: Settings) -> tuple[SecretStr, TokenCipher]:
-    """The Meta app secret and token cipher the collection needs; refuses to start without."""
+    # The Meta app secret and token cipher the collection needs; refuses to start without.
     secret, key = settings.meta_app_secret, settings.token_encryption_key
     if secret is None or key is None:
         raise WorkerConfigError(

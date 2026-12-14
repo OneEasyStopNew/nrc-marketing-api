@@ -117,7 +117,7 @@ class FetchedVideo:
 
 
 class OutputFetcher[OutputT](Protocol):
-    """Downloads one provider output URL with host allowlist, size cap and SSRF protection."""
+    # Downloads one provider output URL with host allowlist, size cap and SSRF protection.
 
     def __call__(
         self, url: str, *, allowed_hosts: frozenset[str], max_bytes: int
@@ -143,7 +143,7 @@ class GenerationProvider[RequestT, OutputT](Protocol):
         ...
 
     async def submit(self, request: RequestT) -> SubmitResult:
-        """Submit a generation. Raises a ProviderError subclass on failure."""
+        # Submit a generation. Raises a ProviderError subclass on failure.
         ...
 
     async def get_status(self, provider_request_id: str) -> StatusResult: ...
@@ -157,7 +157,7 @@ class GenerationProvider[RequestT, OutputT](Protocol):
         ...
 
     async def fetch_output(self, result: StatusResult) -> OutputT:
-        """Download the first output of a COMPLETED result."""
+        # Download the first output of a COMPLETED result.
         ...
 
 

@@ -182,7 +182,7 @@ class MetaObjectState:
 
 
 class MetaAdsApi(Protocol):
-    """What NRC-52 asks of the Marketing API. Every create sends status PAUSED."""
+    # What NRC-52 asks of the Marketing API. Every create sends status PAUSED.
 
     @property
     def simulated(self) -> bool: ...
@@ -266,7 +266,7 @@ def _optional_int(value: str | None) -> int | None:
 
 
 class HttpMetaAdsApi:
-    """The live Marketing API. Constructed only when ADS_MODE=live."""
+    # The live Marketing API. Constructed only when ADS_MODE=live.
 
     def __init__(
         self, http: httpx.AsyncClient, *, graph_base_url: str, version: str, app_secret: SecretStr
@@ -433,8 +433,8 @@ class HttpMetaAdsApi:
 
 
 def link_story_spec(link: LinkAdSpec) -> dict[str, object]:
-    """object_story_spec for a link ad: link_data with the approved caption and image, and a
-    call to action whose link must equal link_data.link (Meta's rule)."""
+    # object_story_spec for a link ad: link_data with the approved caption and image, and a
+    # call to action whose link must equal link_data.link (Meta's rule).
     data: dict[str, object] = {
         "link": link.link,
         "call_to_action": {"type": link.call_to_action, "value": {"link": link.link}},
@@ -459,9 +459,9 @@ class SimulatedObject:
 
 @dataclass
 class SimulatedMetaAds:
-    """A labelled stand-in for the Marketing API (ADS_MODE=simulator, never production; and the
-    base of the test fake). Objects live in memory; nothing reaches Meta or spends money. Ids
-    start with 9000 like the publishing simulator's."""
+    # A labelled stand-in for the Marketing API (ADS_MODE=simulator, never production; and the
+    # base of the test fake). Objects live in memory; nothing reaches Meta or spends money. Ids
+    # start with 9000 like the publishing simulator's.
 
     objects: dict[str, SimulatedObject] = field(default_factory=dict)
     _counter: int = 0
@@ -537,8 +537,8 @@ class SimulatedMetaAds:
 
 
 def build_meta_ads_api(settings: Settings, http: httpx.AsyncClient) -> MetaAdsApi | None:
-    """The Marketing API for ADS_MODE: None when off (or live without META_APP_SECRET), the
-    labelled simulator (settings refuse it in production), or the live API."""
+    # The Marketing API for ADS_MODE: None when off (or live without META_APP_SECRET), the
+    # labelled simulator (settings refuse it in production), or the live API.
     if settings.ads_mode == "simulator":
         logger.warning("ADS_MODE=simulator: ads are SIMULATED, nothing is sent to Meta")
         return SimulatedMetaAds()

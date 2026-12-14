@@ -23,7 +23,7 @@ _SPACE: str = " "
 
 @dataclass(frozen=True, slots=True)
 class CanonicalText:
-    """The canonical form of a text and, for each of its characters, where it came from."""
+    # The canonical form of a text and, for each of its characters, where it came from.
 
     original: str
     text: str
@@ -40,13 +40,13 @@ class CanonicalText:
         return first, (self._ends[end - 1] if end > start else first)
 
     def source(self, start: int, end: int) -> str:
-        """The original text behind canonical offsets start..end."""
+        # The original text behind canonical offsets start..end.
         first, last = self.source_span(start, end)
         return self.original[first:last]
 
 
 def canonicalise(original: str) -> CanonicalText:
-    """The canonical form of `original`, remembering where each character came from."""
+    # The canonical form of `original`, remembering where each character came from.
     characters: list[str] = []
     starts: list[int] = []
     ends: list[int] = []

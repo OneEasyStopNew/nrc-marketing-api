@@ -194,9 +194,9 @@ def _has_no_usd(content: bytes) -> bool:
 
 
 class HiggsfieldApi[OutputT]:
-    """The Higgsfield transport every model kind shares: auth, sends, error mapping and the
-    submit, estimate and status calls. Image and video providers add their own bodies, prices and
-    outputs on top, so a fix to retries, idempotency or error mapping lands once."""
+    # The Higgsfield transport every model kind shares: auth, sends, error mapping and the
+    # submit, estimate and status calls. Image and video providers add their own bodies, prices and
+    # outputs on top, so a fix to retries, idempotency or error mapping lands once.
 
     name = HIGGSFIELD_NAME
     is_simulated = False

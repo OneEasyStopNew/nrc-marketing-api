@@ -204,7 +204,7 @@ logger = logging.getLogger(__name__)
 
 
 class VideoReader(Protocol):
-    """Streams one stored object version to a file (app.services.storage.ObjectStorage)."""
+    # Streams one stored object version to a file (app.services.storage.ObjectStorage).
 
     @property
     def bucket(self) -> str: ...
@@ -432,9 +432,9 @@ async def _prepare(
     now: datetime,
     started: float,
 ) -> _JobContext:
-    """The pinned creative version, policy version and asset row, checked against the pin and
-    today's limits, and the state of the asset's usage authorization. Database reads only; the
-    transaction ends here."""
+    # The pinned creative version, policy version and asset row, checked against the pin and
+    # today's limits, and the state of the asset's usage authorization. Database reads only; the
+    # transaction ends here.
     try:
         # A video job is a generated creative's (validation-only videos wait for NRC-9).
         creative_id, creative_version = validations.creative_of(job)
@@ -745,9 +745,9 @@ def _line_box(boxes: list[Box]) -> Box | None:
 async def _transcript_stage(
     db: AsyncSession, ctx: _JobContext, tools: _Tools, audio_decodable: bool | None
 ) -> tuple[Transcript | None, bool]:
-    """The transcript and whether a simulator made it. None for a clip without sound (nothing to
-    transcribe), for sound that does not decode (not sent: it would be paid for and fail) and for
-    one whose transcription failed for good (the coverage says which)."""
+    # The transcript and whether a simulator made it. None for a clip without sound (nothing to
+    # transcribe), for sound that does not decode (not sent: it would be paid for and fail) and for
+    # one whose transcription failed for good (the coverage says which).
     if not ctx.video.has_audio or audio_decodable is False:
         return None, False
     engine = tools.transcriber.engine_version
@@ -1054,8 +1054,8 @@ def _assemble(
     infos: Mapping[str, rules.RuleInfo],
     judgement: VideoJudgement | None,
 ) -> tuple[rules.Evaluation, VideoCoverage]:
-    """The rules' evaluation with the findings' places in the video, the disclosure check, the
-    coverage rules and the reading gaps applied, and the coverage manifest."""
+    # The rules' evaluation with the findings' places in the video, the disclosure check, the
+    # coverage rules and the reading gaps applied, and the coverage manifest.
     frame_ms = [frame.ms for frame in evidence.sampling.frames]
     if judgement is not None:
         evaluation = video_findings(
@@ -1108,9 +1108,9 @@ def _judge_gaps(judgement: VideoJudgement | None) -> frozenset[VideoGapKind]:
 def _placed(
     evaluation: rules.Evaluation, evidence: _Evidence, frame_ms: list[int]
 ) -> rules.Evaluation:
-    """Every finding's text span is dropped: it points into the timeline, which the caller never
-    sees. A finding the code checks made (a phrase in the timeline) gets the interval of the
-    timeline item its words are in; the judge's findings were placed by video_findings."""
+    # Every finding's text span is dropped: it points into the timeline, which the caller never
+    # sees. A finding the code checks made (a phrase in the timeline) gets the interval of the
+    # timeline item its words are in; the judge's findings were placed by video_findings.
     findings = []
     for finding in evaluation.findings:
         update: dict[str, object] = {}
@@ -1292,8 +1292,8 @@ async def _workdir() -> AsyncIterator[Path]:
 async def _while_renewing[T](
     db: AsyncSession, tools: _Tools, settings: Settings, work: Coroutine[Any, Any, T]
 ) -> T:
-    """Await `work`, renewing the lease while it runs: a download or ffmpeg can outlast the
-    lease, and a lease that ran out ends the step. No transaction is open meanwhile."""
+    # Await `work`, renewing the lease while it runs: a download or ffmpeg can outlast the
+    # lease, and a lease that ran out ends the step. No transaction is open meanwhile.
     every = max(_MIN_RENEWAL_SECONDS, settings.worker_lease_seconds / _RENEWALS_PER_LEASE)
     task = asyncio.ensure_future(work)
     try:

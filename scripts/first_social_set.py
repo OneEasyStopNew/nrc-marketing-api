@@ -69,7 +69,7 @@ class Outcome:
 
 
 def operator_context(tenant_id: UUID, by: str) -> TenantContext:
-    """An admin context for the operator: created_by and the audit events say ops:<by>."""
+    # An admin context for the operator: created_by and the audit events say ops:<by>.
     return TenantContext(
         tenant_id=tenant_id,
         principal=Principal(sub=f"ops:{by}", username=by, scopes=frozenset()),
@@ -99,7 +99,7 @@ async def _group_named(db: AsyncSession, tenant_id: UUID, name: str) -> UUID | N
 
 
 async def unassigned_accounts(db: AsyncSession, tenant_id: UUID) -> list[UUID]:
-    """The tenant's accounts that are in no set yet and not disconnected, oldest first."""
+    # The tenant's accounts that are in no set yet and not disconnected, oldest first.
     rows = await db.scalars(
         select(ChannelAccount.id)
         .where(

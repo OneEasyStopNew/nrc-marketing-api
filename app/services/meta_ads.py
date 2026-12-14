@@ -147,7 +147,7 @@ def ad_account_token(cipher: TokenCipher, row: SocialSetAdAccount) -> SecretStr:
 
 
 def derive_state(missing: list[str], config: MetaConfig) -> tuple[AccountState, str | None]:
-    """The NRC-13 states, for an ad account. Standard access through app roles is enough."""
+    # The NRC-13 states, for an ad account. Standard access through app roles is enough.
     if missing:
         return (
             AccountState.PERMISSION_MISSING,
@@ -217,8 +217,8 @@ def capabilities(row: SocialSetAdAccount) -> AdAccountCapabilities:
 
 
 def spend_cap_reached(row: SocialSetAdAccount) -> bool:
-    """The account spending limit set in Meta is used up, as of the last check: Meta pauses every
-    campaign of the account, even an ACTIVE one, until the limit is raised or reset there."""
+    # The account spending limit set in Meta is used up, as of the last check: Meta pauses every
+    # campaign of the account, even an ACTIVE one, until the limit is raised or reset there.
     # Meta reports spend_cap 0 for an account without a limit.
     cap = row.spend_cap
     return cap is not None and cap > 0 and row.amount_spent >= cap
@@ -499,7 +499,7 @@ async def bind_ad_account(
 async def disconnect_ad_account(
     db: AsyncSession, ctx: TenantContext, set_id: UUID
 ) -> SocialSetAdAccountRead:
-    """Unbind the set's ad account and forget its token. Idempotent; ads on Meta are untouched."""
+    # Unbind the set's ad account and forget its token. Idempotent; ads on Meta are untouched.
     row = await _row(db, ctx, set_id, lock=True)
     if row.state is not AccountState.DISCONNECTED:
         now = _now()

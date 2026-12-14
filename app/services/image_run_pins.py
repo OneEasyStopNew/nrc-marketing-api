@@ -27,24 +27,24 @@ type PinColumn[T] = ColumnElement[T] | InstrumentedAttribute[T]
 
 @dataclass(frozen=True, slots=True)
 class ImageRunPin:
-    """One stored image: the asset and the version of its stored object."""
+    # One stored image: the asset and the version of its stored object.
 
     asset_id: UUID
     s3_version_id: str
 
 
 class ImageRunPins(Protocol):
-    """Reads the stored image an image validation run checked."""
+    # Reads the stored image an image validation run checked.
 
     def pinned_to(
         self, asset_id: UUID | PinColumn[UUID], s3_version_id: str | PinColumn[str | None]
     ) -> ColumnElement[bool]:
-        """SQL condition on ValidationRun: the run checked exactly this stored image (a NULL
-        stored version matches no run)."""
+        # SQL condition on ValidationRun: the run checked exactly this stored image (a NULL
+        # stored version matches no run).
         ...
 
     def pin_of(self, run: ValidationRun) -> ImageRunPin | None:
-        """The stored image the run checked, or None when it names none."""
+        # The stored image the run checked, or None when it names none.
         ...
 
 

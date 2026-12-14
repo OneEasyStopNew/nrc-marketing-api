@@ -166,7 +166,7 @@ class Transcript:
 
 
 class VideoJudge(Protocol):
-    """One video model. Implementations hold no per-call state."""
+    # One video model. Implementations hold no per-call state.
 
     @property
     def model_id(self) -> str: ...
@@ -175,19 +175,19 @@ class VideoJudge(Protocol):
     def is_simulated(self) -> bool: ...
 
     def estimate_cost_usd(self, *, duration_ms: int, max_output_tokens: int) -> Decimal:
-        """The most one call for a video of duration_ms can cost, before it is made (the video
-        and an answer of max_output_tokens). The job's cost cap uses it."""
+        # The most one call for a video of duration_ms can cost, before it is made (the video
+        # and an answer of max_output_tokens). The job's cost cap uses it.
         ...
 
     async def judge(
         self, video: VideoLocation, prompt: JudgePrompt, *, duration_ms: int
     ) -> VideoJudgeReply:
-        """The model's reply for one video of duration_ms. Raises a ProviderError subclass."""
+        # The model's reply for one video of duration_ms. Raises a ProviderError subclass.
         ...
 
 
 class Transcriber(Protocol):
-    """One speech-to-text engine. Implementations hold no per-call state."""
+    # One speech-to-text engine. Implementations hold no per-call state.
 
     @property
     def engine_version(self) -> str: ...

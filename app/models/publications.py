@@ -69,9 +69,9 @@ class PublicationState(StrEnum):
 
 
 class PublicationBatch(Base):
-    """NRC-68: one POST /publication-batches, which created one publication per account in one
-    transaction. Insert-only; each publication keeps its own state, attempts and retry.
-    channel_account_ids is the request order, the order the batch lists its publications in."""
+    # NRC-68: one POST /publication-batches, which created one publication per account in one
+    # transaction. Insert-only; each publication keeps its own state, attempts and retry.
+    # channel_account_ids is the request order, the order the batch lists its publications in.
 
     __tablename__ = "publication_batches"
     __table_args__ = (

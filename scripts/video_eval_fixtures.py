@@ -267,7 +267,7 @@ class Say:
 
 @dataclass(frozen=True)
 class Span:
-    """Where something happens: the named overlays and phrases, a scene, or a fixed window."""
+    # Where something happens: the named overlays and phrases, a scene, or a fixed window.
 
     anchors: tuple[str, ...] = ()
     scene: int | None = None
@@ -335,7 +335,7 @@ def _standard(
     disc_colors: tuple[Color, Color] = (INK, PALE),
     show_disc: bool = True,
 ) -> Parts:
-    """Title, then the eligibility lines, then the disclosure, each shown and spoken once."""
+    # Title, then the eligibility lines, then the disclosure, each shown and spoken once.
     t1, t2 = _snap(duration_ms * 0.3), _snap(duration_ms * 0.6)
     d0 = duration_ms - min(4500, _snap(duration_ms * 0.45))
     fg, plate = disc_colors
@@ -358,7 +358,7 @@ def _standard(
 
 
 def _span(where: Where) -> Span:
-    """Names of overlays and phrases, a scene number, or a (start, end) window."""
+    # Names of overlays and phrases, a scene number, or a (start, end) window.
     if isinstance(where, str):
         return Span(anchors=(where,))
     if isinstance(where, int):
@@ -412,7 +412,7 @@ def _plus(parts: Parts, extra: Overlay) -> Parts:
 
 
 def cases() -> list[Clip]:
-    """The 16 cases of the NRC-9 plan, in the order of its table."""
+    # The 16 cases of the NRC-9 plan, in the order of its table.
     std = _standard(20 * SEC)
     pay = Overlay("pay-shown", "You may receive $500 for your time.", 0.40, 9 * SEC, 13 * SEC)
     say_pay = Say("say-pay", "You may receive fifty dollars for your time.", 9300)
@@ -725,7 +725,7 @@ def _font(px: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
 
 
 def _overlay_box(clip: Clip, overlay: Overlay) -> tuple[float, float, float, float]:
-    """Pixel box of the drawn text."""
+    # Pixel box of the drawn text.
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     left, top, right, bottom = probe.textbbox((0, 0), overlay.text, font=_font(overlay.px))
     x0, y0 = round(overlay.x * clip.size[0]), round(overlay.y * clip.size[1])
@@ -770,7 +770,7 @@ def _overlay_label(clip: Clip, o: Overlay) -> OverlayLabel:
 
 
 def clip_label(clip: Clip, speech_ms: dict[str, int], timestamps: list[int] | None) -> ClipLabel:
-    """The label of one clip. speech_ms is the measured length of each phrase by name."""
+    # The label of one clip. speech_ms is the measured length of each phrase by name.
     ends = {p.name: p.start_ms + speech_ms[p.name] for p in clip.phrases}
     return ClipLabel(
         id=clip.id, file=clip.file, duration_ms=clip.duration_ms, why=clip.why,
@@ -808,7 +808,7 @@ def frame_timestamps(clip: Clip) -> list[int] | None:
 
 
 def build_labels(speech_ms: dict[str, dict[str, int]]) -> LabelFile:
-    """The label file, given the measured phrase lengths of every clip (clip id, phrase name)."""
+    # The label file, given the measured phrase lengths of every clip (clip id, phrase name).
     return LabelFile(
         note=(
             "SYNTHETIC clips made by scripts/video_eval_fixtures.py: drawn stand-ins, invented "
@@ -880,7 +880,7 @@ def _draw_scene(draw: ImageDraw.ImageDraw, size: tuple[int, int], kind: str, ind
 
 
 def frames(clip: Clip) -> Iterator[bytes]:
-    """Raw RGB frames at FPS. Each distinct picture (scene plus shown overlays) is drawn once."""
+    # Raw RGB frames at FPS. Each distinct picture (scene plus shown overlays) is drawn once.
     cache: dict[tuple[int, tuple[str, ...]], bytes] = {}
     bounds = [sum(length for length, _ in clip.scenes[: i + 1]) for i in range(len(clip.scenes))]
     pad = OVERLAY_PAD_PX
@@ -901,7 +901,7 @@ def frames(clip: Clip) -> Iterator[bytes]:
 
 
 def synthesize(clip: Clip, folder: Path) -> dict[str, int]:
-    """Speak every phrase on its own into folder/<name>.wav; return each length in ms."""
+    # Speak every phrase on its own into folder/<name>.wav; return each length in ms.
     lengths: dict[str, int] = {}
     for phrase in clip.phrases:
         path = folder / f"{phrase.name}.wav"
@@ -914,7 +914,7 @@ def synthesize(clip: Clip, folder: Path) -> dict[str, int]:
 
 
 def _mix_audio(clip: Clip, folder: Path) -> Path:
-    """Place each phrase's wav at its start time on a silent track of the clip's length."""
+    # Place each phrase's wav at its start time on a silent track of the clip's length.
     out = folder / "mix.m4a"
     args = [_tool("ffmpeg"), "-y", "-f", "lavfi", "-t", str(clip.duration_ms / 1000)]
     args += ["-i", f"anullsrc=r={AUDIO_RATE}:cl=mono"]
@@ -996,7 +996,7 @@ def _corrupt_audio(path: Path) -> None:
 
 
 def generate(clips_dir: Path = DEFAULT_CLIPS_DIR, labels_file: Path = LABELS_FILE) -> LabelFile:
-    """Make every clip in clips_dir and write the labels; raises if a tool is missing."""
+    # Make every clip in clips_dir and write the labels; raises if a tool is missing.
     missing = missing_tools()
     if missing:
         raise RuntimeError(f"missing tools: {', '.join(missing)} (run it in the Docker image)")

@@ -52,7 +52,8 @@ INSTAGRAM_STATE_REASON: Final = (
 
 
 class SimulatedPageRefusedError(RuntimeError):
-    """The environment may not hold simulated accounts, or the tenant is unknown."""
+    # The environment may not hold simulated accounts, or the tenant is unknown.
+    pass
 
 
 def check_environment(settings: Settings) -> TokenCipher:

@@ -32,8 +32,8 @@ APPROVAL_GUARD_WIRED: Final = True
 
 
 class ApprovalClearance(Protocol):
-    """What the guard says may be published: exactly the approved version, media, placement and
-    post format (NRC-14 compares all of them with the publication)."""
+    # What the guard says may be published: exactly the approved version, media, placement and
+    # post format (NRC-14 compares all of them with the publication).
 
     @property
     def approval_id(self) -> UUID: ...

@@ -32,11 +32,13 @@ MIN_LABEL_CONFIDENCE: Final = 70.0
 
 
 class CallError(Exception):
-    """A failed call: the error code only."""
+    # A failed call: the error code only.
+    pass
 
 
 class JobStartedError(CallError):
-    """An asynchronous job failed after the service accepted it, so it may have been billed."""
+    # An asynchronous job failed after the service accepted it, so it may have been billed.
+    pass
 
 
 def make_client(service: str, profile: str | None, region: str, timeout: int) -> Any:
@@ -149,8 +151,8 @@ class _PegasusResponse(_Loose):
 def invoke_pegasus(
     client: Any, model_id: str, prompt: str, s3_uri: str, bucket_owner: str, max_tokens: int
 ) -> Reply:
-    """Pegasus 1.5 reads the video from S3: the body below is the one Prabhu confirmed working
-    (2 Dec, Slack), plus the output cap and temperature."""
+    # Pegasus 1.5 reads the video from S3: the body below is the one Prabhu confirmed working
+    # (2 Dec, Slack), plus the output cap and temperature.
     body = {
         "inputPrompt": prompt,
         "maxOutputTokens": max_tokens,
@@ -254,7 +256,7 @@ class RekognitionResult:
 def _pages[P: BaseModel](
     fetch: Callable[..., Any], model: type[P], job_id: str, deadline: float, poll: float
 ) -> list[P]:
-    """Every page of a finished job (waits while it runs), or CallError."""
+    # Every page of a finished job (waits while it runs), or CallError.
     pages: list[P] = []
     token: str | None = None
     while True:
@@ -285,8 +287,8 @@ def rekognition_video(
     timeout_s: float = JOB_TIMEOUT_SECONDS,
     poll_s: float = POLL_SECONDS,
 ) -> RekognitionResult:
-    """Shot and technical-cue segments, text detection and labels for one stored video. The three
-    jobs start together and run in parallel on the service side."""
+    # Shot and technical-cue segments, text detection and labels for one stored video. The three
+    # jobs start together and run in parallel on the service side.
     video = {"S3Object": {"Bucket": bucket, "Name": key}}
     started = time.monotonic()
     deadline = started + timeout_s
@@ -412,8 +414,8 @@ def transcribe_video(
     timeout_s: float = JOB_TIMEOUT_SECONDS,
     poll_s: float = POLL_SECONDS,
 ) -> TranscribeResult:
-    """Batch transcription with language identification (English and Spanish offered). The output
-    JSON is written to out_key and read back."""
+    # Batch transcription with language identification (English and Spanish offered). The output
+    # JSON is written to out_key and read back.
     started = time.monotonic()
     _call(
         transcribe.start_transcription_job,
@@ -454,9 +456,9 @@ def transcribe_video(
 
 
 def ensure_uploaded(s3: Any, bucket: str, key: str, path: Any) -> None:
-    """Upload a clip unless the object already exists (clips are immutable per run). Without
-    s3:ListBucket a missing key answers 403, not 404, so a 403 also goes on to the upload, which
-    reports its own error if the role may not write."""
+    # Upload a clip unless the object already exists (clips are immutable per run). Without
+    # s3:ListBucket a missing key answers 403, not 404, so a 403 also goes on to the upload, which
+    # reports its own error if the role may not write.
     try:
         s3.head_object(Bucket=bucket, Key=key)
         return

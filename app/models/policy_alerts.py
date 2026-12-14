@@ -69,7 +69,7 @@ class PolicyAlert(Base):
 
 
 class PolicyReviewReminder(Base):
-    """When one login last dismissed the weekly reminder to review Meta's ad rules."""
+    # When one login last dismissed the weekly reminder to review Meta's ad rules.
 
     __tablename__ = "policy_review_reminders"
 

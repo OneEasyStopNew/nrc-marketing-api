@@ -201,8 +201,8 @@ def parse_transcript_details(
 
 
 def parse_transcript_file(data: bytes) -> tuple[str, frozenset[str], tuple[TimedWord, ...]]:
-    """The text, languages and timed words of a Transcribe result file (see
-    parse_transcript_details, which also gives the confidences)."""
+    # The text, languages and timed words of a Transcribe result file (see
+    # parse_transcript_details, which also gives the confidences).
     text, languages, words, _ = parse_transcript_details(data)
     return text, languages, words
 
@@ -334,8 +334,8 @@ class AwsTranscriber:
         raise ProviderRejectedError("The transcription service failed on every try for this video")
 
     def _job_status(self, name: str, media: VideoLocation) -> str | None:
-        """The job's status, or None when no job has this name. Raises when the name belongs to a
-        job for another file."""
+        # The job's status, or None when no job has this name. Raises when the name belongs to a
+        # job for another file.
         response = call_aws(
             self._transcribe.get_transcription_job,
             "The transcription service",

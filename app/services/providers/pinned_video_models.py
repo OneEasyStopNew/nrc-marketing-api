@@ -21,7 +21,7 @@ VIDEO_TEMPLATE_RESERVE_CHARS: Final = 2000
 
 @dataclass(frozen=True, slots=True)
 class DurationRule:
-    """The clip lengths, in whole seconds, a model accepts: a fixed list or a min-to-max range."""
+    # The clip lengths, in whole seconds, a model accepts: a fixed list or a min-to-max range.
 
     fixed: tuple[int, ...] = ()
     min_seconds: int = 0
@@ -61,7 +61,7 @@ class VideoQuality:
 
 @dataclass(frozen=True, slots=True)
 class PinnedVideoModel:
-    """The approved configuration of one video model at one pinned resolution."""
+    # The approved configuration of one video model at one pinned resolution.
 
     label: str
     resolution: str

@@ -34,7 +34,7 @@ AdsMode = Literal["off", "simulator", "live"]
 
 
 class AdSitePreset(BaseModel):
-    """A study site an ad may target by radius. The label must equal a site name of the study."""
+    # A study site an ad may target by radius. The label must equal a site name of the study.
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -48,7 +48,7 @@ MAX_POLICY_REVIEW_LINKS: Final = 10
 
 
 class PolicyReviewLinkSetting(BaseModel):
-    """A page of Meta's rules the weekly review reminder points people to (NRC-70)."""
+    # A page of Meta's rules the weekly review reminder points people to (NRC-70).
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

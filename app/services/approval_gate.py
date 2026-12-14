@@ -272,7 +272,7 @@ class LatestSnapshot:
     recruitment_ends_at: datetime | None
 
     def phase(self, at: datetime) -> RecruitmentPhase:
-        """Where recruitment stands at that moment (NRC-2's reading of status and dates)."""
+        # Where recruitment stands at that moment (NRC-2's reading of status and dates).
         return recruitment_phase(
             self.recruitment_status, self.recruitment_starts_at, self.recruitment_ends_at, at
         )
@@ -424,7 +424,7 @@ class StateLoader:
         }
 
     async def latest_snapshot(self, study_id: UUID) -> LatestSnapshot | None:
-        """The study's latest snapshot (cached per loader), or None when it has none."""
+        # The study's latest snapshot (cached per loader), or None when it has none.
         return (await self._latest_snapshots({study_id}))[study_id]
 
     async def _version_rows(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _VersionRow]:
@@ -984,7 +984,7 @@ def _manifest_run(run: StoredRun, asset_id: UUID | None = None) -> ManifestValid
 
 
 def with_channel_account(state: VersionState, channel_account_id: UUID | None) -> VersionState:
-    """The state with the manifest placed on the channel account the reviewer chose."""
+    # The state with the manifest placed on the channel account the reviewer chose.
     manifest = state.manifest
     placement = ManifestPlacement.model_validate(
         manifest.placement.model_dump() | {"channel_account_id": channel_account_id}
@@ -1027,8 +1027,8 @@ def with_channel_accounts(
 
 
 def placement_blockers(placement: ManifestPlacement) -> list[ApprovalBlocker]:
-    """An approval must name every required placement field (the channel account). A
-    multi-account placement names its accounts in channel_accounts."""
+    # An approval must name every required placement field (the channel account). A
+    # multi-account placement names its accounts in channel_accounts.
     if placement.channel_accounts:
         return []
     if missing_fields(DispatchPlacement.approved(placement)):
@@ -1154,7 +1154,7 @@ def manifest_sha256(manifest: ApprovalManifest) -> str:
 
 
 def evaluate(state: VersionState, now: datetime) -> Evaluation:
-    """What blocks approving this version, and which rule results need an adjudication."""
+    # What blocks approving this version, and which rule results need an adjudication.
     manifest = state.manifest
     blockers: list[ApprovalBlocker] = []
     if manifest.creative.version != state.current_version:
@@ -1303,8 +1303,8 @@ def _report_blocker(code: BlockerCode) -> ApprovalBlocker:
 def media_blockers(
     entries: Iterable[ManifestMediaAuthorization], channel: Channel, now: datetime
 ) -> list[ApprovalBlocker]:
-    """Uploaded media showing a person (or not known not to) needs a current authorization
-    reference that covers the channel."""
+    # Uploaded media showing a person (or not known not to) needs a current authorization
+    # reference that covers the channel.
     blockers: list[ApprovalBlocker] = []
     for entry in entries:
         if entry.authorization_expires_at is not None and entry.authorization_expires_at <= now:
@@ -1610,8 +1610,8 @@ def _result_gate(run: StoredRun) -> Evaluation:
 
 
 def explained_outcome(run: StoredRun) -> Outcome:
-    """The outcome the run's rule results alone give, decided as app.services.rules.outcome_of
-    decides a stored run's outcome."""
+    # The outcome the run's rule results alone give, decided as app.services.rules.outcome_of
+    # decides a stored run's outcome.
     outcome = Outcome.PASS
     for result in run.rule_results:
         if result.result is RuleResultValue.FAIL and result.mandatory:
@@ -1635,8 +1635,8 @@ def uncovered_gaps(run: StoredRun) -> list[CoverageGap]:
 
 
 def gap_id(code: CoverageGapCode, position: int) -> str:
-    """A gap's id within its run: its code and its place in the run's coverage_gaps. A stored run
-    is never changed, so the id stays the same for as long as the run is the current one."""
+    # A gap's id within its run: its code and its place in the run's coverage_gaps. A stored run
+    # is never changed, so the id stays the same for as long as the run is the current one.
     return f"{code.value}:{position}"
 
 

@@ -118,7 +118,7 @@ def _result(
 
 
 class StageStore:
-    """Reads and writes checkpoints through a session bound to the tenant (as the worker role)."""
+    # Reads and writes checkpoints through a session bound to the tenant (as the worker role).
 
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
@@ -151,7 +151,7 @@ class StageStore:
         return None if row is None else _result(row)
 
     async def get(self, key: StageKey) -> StageResult | None:
-        """The stored checkpoint for this key, or None. Opens a transaction; the caller ends it."""
+        # The stored checkpoint for this key, or None. Opens a transaction; the caller ends it.
         self._own(key)
         return await self._read(key)
 

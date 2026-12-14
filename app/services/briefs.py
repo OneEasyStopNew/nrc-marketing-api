@@ -49,7 +49,7 @@ def _spec(channel: Channel, post_format: PostFormat) -> FormatSpec | TextFormatS
 def brief_issues(
     channel: Channel, post_format: PostFormat, values: Mapping[BriefField, object | None]
 ) -> list[BriefIssue]:
-    """The link fields still empty when some are filled, in BriefField order."""
+    # The link fields still empty when some are filled, in BriefField order.
     link_fields = _spec(channel, post_format).link_fields
     if all(values.get(field) is None for field in link_fields):
         return []

@@ -53,7 +53,7 @@ class InsightsFailure(StrEnum):
 
 
 class MetaInsightsError(Exception):
-    """A read Meta refused or didn't answer. message is safe to store (no token, no URL)."""
+    # A read Meta refused or didn't answer. message is safe to store (no token, no URL).
 
     def __init__(self, failure: InsightsFailure, message: str, *, code: int | None = None):
         super().__init__(message)
@@ -168,7 +168,7 @@ def _failure(error: MetaPublishError) -> MetaInsightsError:
 
 
 class HttpMetaInsights:
-    """The live adapter: one GraphCaller, the same one the publishers use."""
+    # The live adapter: one GraphCaller, the same one the publishers use.
 
     def __init__(
         self, http: httpx.AsyncClient, *, graph_base_url: str, version: str, app_secret: SecretStr

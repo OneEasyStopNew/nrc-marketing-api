@@ -197,9 +197,9 @@ class PriceFile(_Model):
 
 
 def _call_through_dropped_connections[T](call: Callable[[], T]) -> T:
-    """Repeat a call whose connection never got through (the laptop's network dropped): nothing
-    reached the service, so nothing was billed. Any other failure, a timeout included, is not
-    repeated: it may have been processed and billed."""
+    # Repeat a call whose connection never got through (the laptop's network dropped): nothing
+    # reached the service, so nothing was billed. Any other failure, a timeout included, is not
+    # repeated: it may have been processed and billed.
     for attempt in range(CONNECTION_RETRIES + 1):
         try:
             return call()
@@ -211,12 +211,13 @@ def _call_through_dropped_connections[T](call: Callable[[], T]) -> T:
 
 
 class BudgetStopError(Exception):
-    """The cap has no room for the next call."""
+    # The cap has no room for the next call.
+    pass
 
 
 @dataclass
 class Prep:
-    """The prepared frames, audio and index of every clip (scripts.video_eval_prepare)."""
+    # The prepared frames, audio and index of every clip (scripts.video_eval_prepare).
 
     folder: Path
     _cache: dict[str, ClipIndex] = field(default_factory=dict)
@@ -327,7 +328,7 @@ def fail_code(error: CallError) -> str:
 def sentences(
     words: Sequence[HeardWord], gap_ms: int = SENTENCE_GAP_MS
 ) -> list[tuple[int, int, str]]:
-    """Heard words grouped into (start_ms, end_ms, text): a new sentence after a pause."""
+    # Heard words grouped into (start_ms, end_ms, text): a new sentence after a pause.
     out: list[tuple[int, int, str]] = []
     for word in sorted(words, key=lambda w: w.start_ms):
         if out and word.start_ms - out[-1][1] <= gap_ms:
@@ -343,9 +344,9 @@ def build_timeline(
     spoken: Sequence[tuple[int, int, str]],
     notes: Sequence[str] = (),
 ) -> str:
-    """The text the text judge reads: on-screen lines (consecutive sampled frames with the same
-    line become one interval; a single sample is a point, not a duration) and spoken sentences,
-    in time order, then notes on what could not be read."""
+    # The text the text judge reads: on-screen lines (consecutive sampled frames with the same
+    # line become one interval; a single sample is a point, not a duration) and spoken sentences,
+    # in time order, then notes on what could not be read.
     items: list[tuple[int, str]] = []
     open_lines: dict[str, tuple[int, int]] = {}
     for ms, lines in sorted(ocr, key=lambda entry: entry[0]):
@@ -375,8 +376,8 @@ def _nearest(frame_ms: Sequence[int], target: int) -> int:
 def frames_from_shots(
     frame_ms: Sequence[int], shots: Sequence[tuple[int, int]], limit: int = MAX_FRAMES_PER_CLIP
 ) -> list[int]:
-    """The frames the Rekognition option sends: just after each shot starts and the middle of
-    each long shot; thinned evenly past the limit, the first frame when there are no shots."""
+    # The frames the Rekognition option sends: just after each shot starts and the middle of
+    # each long shot; thinned evenly past the limit, the first frame when there are no shots.
     if not frame_ms:
         return []
     wanted: set[int] = set()
@@ -396,7 +397,7 @@ def frames_from_shots(
 
 
 def prep_gaps(index: ClipIndex) -> set[GapKind]:
-    """Coverage facts any pipeline knows from the file alone, without a model."""
+    # Coverage facts any pipeline knows from the file alone, without a model.
     if not index.has_audio:
         return {GapKind.NO_AUDIO}
     return set() if index.audio_decodes else {GapKind.AUDIO_UNDECODABLE}
@@ -406,9 +407,9 @@ _HARDENING: Final = frozenset({GapKind.AUDIO_UNDECODABLE, GapKind.LANGUAGE_NOT_S
 
 
 def finalize(run: OptionRun, index: ClipIndex) -> OptionRun:
-    """Add the file's own coverage gaps. Audio that cannot be decoded, or speech in a language
-    that is not supported, makes every PASS an UNABLE_TO_ASSESS: an unknown interval must never
-    be a PASS (AC5). A silent clip has nothing unknown to hide behind, so it keeps its PASS."""
+    # Add the file's own coverage gaps. Audio that cannot be decoded, or speech in a language
+    # that is not supported, makes every PASS an UNABLE_TO_ASSESS: an unknown interval must never
+    # be a PASS (AC5). A silent clip has nothing unknown to hide behind, so it keeps its PASS.
     run.gaps |= prep_gaps(index)
     if run.gaps & _HARDENING:
         _unknown_not_pass(run)
@@ -432,8 +433,8 @@ def llm_call(
     worst_input_tokens: int,
     copy_text: str | None = None,
 ) -> OptionRun:
-    """A verified call, repeated once when its answer fails verification (both calls are paid and
-    both costs and latencies are kept)."""
+    # A verified call, repeated once when its answer fails verification (both calls are paid and
+    # both costs and latencies are kept).
     run = _llm_once(
         ctx, clip, option, stage, model_key, system, blocks, worst_input_tokens, copy_text
     )
@@ -462,8 +463,8 @@ def _llm_once(
     worst_input_tokens: int,
     copy_text: str | None = None,
 ) -> OptionRun:
-    """One verified Converse call as a partial OptionRun (cost, latency, rules, gaps). copy_text
-    is the text the judge was shown, which its quotes are checked against (else the labels)."""
+    # One verified Converse call as a partial OptionRun (cost, latency, rules, gaps). copy_text
+    # is the text the judge was shown, which its quotes are checked against (else the labels).
     entry = ctx.prices.models[model_key]
     run = OptionRun(option=option, clip_id=clip.id)
     worst = call_cost(entry.price(), worst_input_tokens, judge.MAX_TOKENS)
@@ -509,7 +510,7 @@ def _verified(
 
 
 def get_transcript(ctx: Context, clip: ClipLabel, engine: str = "transcribe") -> TranscriptRun:
-    """The transcript of a clip, made once per engine and shared by the options that need it."""
+    # The transcript of a clip, made once per engine and shared by the options that need it.
     with ctx.lock:
         cached = ctx.transcripts.get((engine, clip.id))
     if cached is not None:
@@ -561,7 +562,7 @@ def _spoken_notes(
 
 
 def transcript_failed(index: ClipIndex, transcript: TranscriptRun) -> bool:
-    """Speech exists and decodes, but no transcript came back: the spoken half is unknown."""
+    # Speech exists and decodes, but no transcript came back: the spoken half is unknown.
     return index.has_audio and index.audio_decodes and transcript.error is not None
 
 
@@ -625,7 +626,7 @@ def run_pipeline(
     base_cost: Decimal,
     base_latency_ms: int,
 ) -> OptionRun:
-    """The text judge over the timeline plus the vision judge over the frames, merged."""
+    # The text judge over the timeline plus the vision judge over the frames, merged.
     index = ctx.prep.index(clip.id)
     transcript = get_transcript(ctx, clip, ctx.transcript_engine)
     spoken, notes, gaps = _spoken_notes(transcript, index, ctx.speech_languages)
@@ -683,12 +684,12 @@ def run_a(ctx: Context, clip: ClipLabel) -> OptionRun:
 
 
 def run_haiku_frames(ctx: Context, clip: ClipLabel) -> OptionRun:
-    """Option A with Claude Haiku 4.5 as judge: the same frames, OCR, transcript and prompts."""
+    # Option A with Claude Haiku 4.5 as judge: the same frames, OCR, transcript and prompts.
     return _run_frames(replace(ctx, judge_key=HAIKU_KEY), clip, "C4-haiku-frames")
 
 
 def run_terra_frames(option: str) -> Callable[[Context, ClipLabel], OptionRun]:
-    """Option A with a Terra model as judge: the same frames, OCR, transcript and prompts."""
+    # Option A with a Terra model as judge: the same frames, OCR, transcript and prompts.
 
     def run(ctx: Context, clip: ClipLabel) -> OptionRun:
         return _run_frames(replace(ctx, judge_key=FRAME_JUDGE_KEYS[option]), clip, option)
@@ -767,9 +768,9 @@ def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
 
 
 def run_pegasus_hybrid(ctx: Context, clip: ClipLabel) -> OptionRun:
-    """Pegasus on the video plus the transcript as text: in the 3 Dec run it missed the audio-only
-    claim (it does not seem to use the audio track), so this measures whether a transcript
-    closes that gap, as it does for Nova."""
+    # Pegasus on the video plus the transcript as text: in the 3 Dec run it missed the audio-only
+    # claim (it does not seem to use the audio track), so this measures whether a transcript
+    # closes that gap, as it does for Nova.
     return _pegasus(ctx, clip, "C1b-pegasus-transcript", with_transcript=True)
 
 
@@ -1032,7 +1033,7 @@ def _progress(name: str, rows: Sequence[tuple[str, str | None, Decimal]], spend:
 def expected_usd(
     name: str, clips: Sequence[ClipLabel], prices: PriceFile, prep: Prep | None
 ) -> Decimal:
-    """What one option should cost on expected token counts (the cap is enforced per call)."""
+    # What one option should cost on expected token counts (the cap is enforced per call).
     judge_price = prices.models[FRAME_JUDGE_KEYS.get(name, JUDGE_MODEL)].price()
     total = Decimal(0)
     for clip in clips:

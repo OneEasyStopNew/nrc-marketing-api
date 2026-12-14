@@ -68,8 +68,8 @@ def _sponsor_names(sponsor: str) -> list[str]:
 
 
 def any_needed(flags: Iterable[IrbFlag | None]) -> bool | None:
-    """True when any flag is needed; False only when every one was checked and none is; None
-    otherwise (a run that is not finished, or was stored before the flag existed, is unchecked)."""
+    # True when any flag is needed; False only when every one was checked and none is; None
+    # otherwise (a run that is not finished, or was stored before the flag existed, is unchecked).
     items = list(flags)
     if any(flag is not None and flag.needed for flag in items):
         return True
@@ -80,7 +80,7 @@ def any_needed(flags: Iterable[IrbFlag | None]) -> bool | None:
 
 
 def any_suspected(flags: Iterable[IrbFlag | None]) -> bool:
-    """True when the model suggested a name in any of the flags."""
+    # True when the model suggested a name in any of the flags.
     return any(flag is not None and bool(flag.suspected) for flag in flags)
 
 

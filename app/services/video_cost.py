@@ -47,7 +47,7 @@ def estimated_cost_usd_per_minute(
 def refuse_above_cap(
     *, model_cost_usd: Decimal, duration_ms: int, has_audio: bool, settings: Settings
 ) -> None:
-    """Raise VideoCostAboveLimitError when the estimate is above the cap (equal passes)."""
+    # Raise VideoCostAboveLimitError when the estimate is above the cap (equal passes).
     per_minute = estimated_cost_usd_per_minute(
         model_cost_usd=model_cost_usd,
         duration_ms=duration_ms,

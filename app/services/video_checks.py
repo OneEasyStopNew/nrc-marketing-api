@@ -49,7 +49,8 @@ Box = tuple[float, float, float, float]
 
 
 class VideoCheckInputError(ValueError):
-    """An input to a video check is out of range (NaN, negative, inverted box and so on)."""
+    # An input to a video check is out of range (NaN, negative, inverted box and so on).
+    pass
 
 
 def _fraction(name: str, value: float) -> float:
@@ -72,7 +73,7 @@ def _ratio(name: str, value: float) -> None:
 
 @dataclass(frozen=True, slots=True)
 class TextSighting:
-    """Text an OCR pass read in the frame sampled at `ms`; `box` is x0, y0, x1, y1 as 0..1."""
+    # Text an OCR pass read in the frame sampled at `ms`; `box` is x0, y0, x1, y1 as 0..1.
 
     ms: int
     text: str
@@ -90,7 +91,7 @@ class TextSighting:
 
 @dataclass(frozen=True, slots=True)
 class VideoCheckValues:
-    """The values to check against; None for a readability minimum means it is not checked."""
+    # The values to check against; None for a readability minimum means it is not checked.
 
     min_visible_ms: int
     value_source: ValueSource
@@ -107,7 +108,7 @@ class VideoCheckValues:
 
 @dataclass(frozen=True, slots=True)
 class Appearance:
-    """Consecutive sightings of the required text, with the bounds on how long it was shown."""
+    # Consecutive sightings of the required text, with the bounds on how long it was shown.
 
     first_ms: int
     last_ms: int
@@ -126,7 +127,7 @@ class Appearance:
 
 @dataclass(frozen=True, slots=True)
 class DisclosureCheck:
-    """Everything the caller stores as evidence. `overall` is never NOT_CHECKED."""
+    # Everything the caller stores as evidence. `overall` is never NOT_CHECKED.
 
     values: VideoCheckValues
     sample_interval_ms: int
@@ -140,7 +141,7 @@ class DisclosureCheck:
 
 
 def contrast_ratio(foreground: Rgb, background: Rgb) -> float:
-    """WCAG 2.x contrast ratio between two sRGB colours (channels 0..255), from 1.0 to 21.0."""
+    # WCAG 2.x contrast ratio between two sRGB colours (channels 0..255), from 1.0 to 21.0.
     first, second = (_luminance(colour) for colour in (foreground, background))
     lighter, darker = max(first, second), min(first, second)
     return (lighter + _CONTRAST_OFFSET) / (darker + _CONTRAST_OFFSET)
@@ -269,9 +270,9 @@ def _joined(lines: Sequence[TextSighting]) -> TextSighting:
 
 
 def _matching(sightings: Sequence[TextSighting], pattern: re.Pattern[str]) -> list[TextSighting]:
-    """The sightings that show the wording, one per place it is shown: a line, or the shortest run
-    of consecutive lines of one frame whose joined text holds it (a wrapped caption is several OCR
-    lines)."""
+    # The sightings that show the wording, one per place it is shown: a line, or the shortest run
+    # of consecutive lines of one frame whose joined text holds it (a wrapped caption is several OCR
+    # lines).
     frames: dict[int, list[TextSighting]] = {}
     for item in sightings:
         frames.setdefault(item.ms, []).append(item)
@@ -303,7 +304,7 @@ def check_disclosure(
     values: VideoCheckValues,
     complete_coverage: bool,
 ) -> DisclosureCheck:
-    """Check the required text against `values` using the sampled OCR sightings of one clip."""
+    # Check the required text against `values` using the sampled OCR sightings of one clip.
     _whole_ms("sample_interval_ms", sample_interval_ms, minimum=1)
     _whole_ms("duration_ms", duration_ms, minimum=1)
     pattern = _phrase_pattern(required_text)

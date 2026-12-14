@@ -95,7 +95,8 @@ _Tag = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
 class PolicyGraphImportError(ValueError):
-    """The graph file is inconsistent; nothing was written."""
+    # The graph file is inconsistent; nothing was written.
+    pass
 
 
 class Network(StrEnum):

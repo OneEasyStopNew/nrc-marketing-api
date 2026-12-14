@@ -33,9 +33,9 @@ class PublicationBatchCreate(PublicationRequest):
 
 
 class BatchRefusalReason(StrEnum):
-    """Batch-only values of details.accounts[].reason in 409 PUBLICATION_BATCH_NOT_ALLOWED. Any
-    other value is a publication BlockReason, as in POST /publications (e.g. APPROVAL_NOT_FRESH,
-    MEDIA_NOT_INSTAGRAM_READY, ACCOUNT_TOKEN_INVALID)."""
+    # Batch-only values of details.accounts[].reason in 409 PUBLICATION_BATCH_NOT_ALLOWED. Any
+    # other value is a publication BlockReason, as in POST /publications (e.g. APPROVAL_NOT_FRESH,
+    # MEDIA_NOT_INSTAGRAM_READY, ACCOUNT_TOKEN_INVALID).
 
     # Not found, not connected, or not one the caller may publish to.
     ACCOUNT_NOT_AVAILABLE = "ACCOUNT_NOT_AVAILABLE"
@@ -46,7 +46,7 @@ class BatchRefusalReason(StrEnum):
 
 
 class PublicationBatchRefusal(ApiModel):
-    """One item of details.accounts in 409 PUBLICATION_BATCH_NOT_ALLOWED."""
+    # One item of details.accounts in 409 PUBLICATION_BATCH_NOT_ALLOWED.
 
     channel_account_id: UUID
     reason: str = Field(description="A BatchRefusalReason or a publication BlockReason.")

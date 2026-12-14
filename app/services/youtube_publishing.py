@@ -96,14 +96,15 @@ class PrivacyStatus(StrEnum):
 
 
 class MediaUnavailableError(Exception):
-    """The video bytes cannot be read now (e.g. an expired link). Never carries the link."""
+    # The video bytes cannot be read now (e.g. an expired link). Never carries the link.
+    pass
 
 
 class VideoSource(Protocol):
-    """Reads the approved video's bytes, e.g. ranged GETs on its versioned S3 object."""
+    # Reads the approved video's bytes, e.g. ranged GETs on its versioned S3 object.
 
     async def read(self, offset: int, length: int) -> bytes:
-        """Exactly ``length`` bytes from ``offset``, or MediaUnavailableError."""
+        # Exactly ``length`` bytes from ``offset``, or MediaUnavailableError.
         ...
 
 
@@ -116,7 +117,7 @@ DisplayText = Annotated[str, AfterValidator(_display_text)]
 
 
 class YouTubeMedia(BaseModel):
-    """The validated video file (NRC-3/NRC-9 record), as approved."""
+    # The validated video file (NRC-3/NRC-9 record), as approved.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -156,14 +157,14 @@ class YouTubeVideo(BaseModel):
     media: YouTubeMedia
 
     def fingerprint(self) -> str:
-        """SHA-256 of everything approved, including the media's identity and hash."""
+        # SHA-256 of everything approved, including the media's identity and hash.
         canonical = json.dumps(
             self.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, allow_nan=False
         )
         return hashlib.sha256(canonical.encode()).hexdigest()
 
     def resource(self) -> dict[str, object]:
-        """The video resource for videos.insert. Every audience and disclosure flag is explicit."""
+        # The video resource for videos.insert. Every audience and disclosure flag is explicit.
         snippet: dict[str, object] = {
             "title": self.title,
             "description": self.description,
@@ -187,7 +188,7 @@ class YouTubeVideo(BaseModel):
 
 
 def tags_length(tags: tuple[str, ...]) -> int:
-    """Length as YouTube counts it: commas count, a tag with a space counts its two quotes."""
+    # Length as YouTube counts it: commas count, a tag with a space counts its two quotes.
     if not tags:
         return 0
     return sum(len(tag) + (2 if " " in tag else 0) for tag in tags) + len(tags) - 1
@@ -239,7 +240,7 @@ def _media_problems(video: YouTubeVideo) -> list[str]:
 
 
 def short_eligible(info: VideoInfo) -> bool | None:
-    """Within YouTube's Shorts rules by what YouTube measured; None when it has not said yet."""
+    # Within YouTube's Shorts rules by what YouTube measured; None when it has not said yet.
     if info.duration_ms is None or info.width is None or info.height is None:
         return None
     width, height = info.width, info.height
@@ -262,7 +263,7 @@ class UploadStage(StrEnum):
 
 
 class VideoStatus(StrEnum):
-    """What the UI shows. Only PUBLIC means a publicly visible post."""
+    # What the UI shows. Only PUBLIC means a publicly visible post.
 
     NOT_SENT = "NOT_SENT"
     UPLOADING = "UPLOADING"
@@ -382,7 +383,7 @@ def _session_context(target: YouTubePublishTarget, fingerprint: str) -> str:
 
 
 class YouTubePublisher:
-    """Stateless apart from its collaborators; one instance can serve every publication."""
+    # Stateless apart from its collaborators; one instance can serve every publication.
 
     def __init__(
         self,
@@ -406,7 +407,7 @@ class YouTubePublisher:
         progress: YouTubeUploadProgress,
         source: VideoSource,
     ) -> UploadStep:
-        """Make the next step of one upload. At most one YouTube write per call."""
+        # Make the next step of one upload. At most one YouTube write per call.
         match progress.stage:
             case UploadStage.COMPLETED:
                 # A duplicate command or event: report the stored result, send nothing.
@@ -437,7 +438,7 @@ class YouTubePublisher:
         return await self._send(target, video, progress, source)
 
     async def lookup(self, target: YouTubePublishTarget, video_id: str) -> VideoInfo | None:
-        """Current status and privacy of an uploaded video (1 quota unit)."""
+        # Current status and privacy of an uploaded video (1 quota unit).
         return await self._api.get_video(target.access_token, video_id)
 
     # ---- starting a session
@@ -746,7 +747,7 @@ class YouTubePublisher:
         return UploadStep(StepOutcome.CONTINUE, fresh, error_code=code)
 
     def _on_error(self, progress: YouTubeUploadProgress, exc: YouTubeApiError) -> UploadStep:
-        """A failed call that created nothing (session start, a read, or a refused chunk)."""
+        # A failed call that created nothing (session start, a read, or a refused chunk).
         details: dict[str, object] = {"youtube_reason": exc.reason, "status": exc.status}
         if exc.reason in _DAILY_QUOTA_REASONS:
             return UploadStep(

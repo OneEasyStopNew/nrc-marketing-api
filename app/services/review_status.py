@@ -81,7 +81,7 @@ type Column[T] = ColumnElement[T] | InstrumentedAttribute[T]
 
 @dataclass(frozen=True, slots=True)
 class StatusScope:
-    """Who asks and against what: the caller's visible creatives, the active policy, the time."""
+    # Who asks and against what: the caller's visible creatives, the active policy, the time.
 
     ctx: TenantContext
     policy: PolicySummary | None
@@ -120,8 +120,8 @@ def current_list(
     version: Column[int] | Column[int | None],
     name: str,
 ) -> tuple[type[CreativeMediaItem], ColumnElement[bool]]:
-    """The rows of a version's current image list (NRC-32: its highest revision), as an alias
-    of creative_media_items named name, and the condition that selects them."""
+    # The rows of a version's current image list (NRC-32: its highest revision), as an alias
+    # of creative_media_items named name, and the condition that selects them.
     item = aliased(CreativeMediaItem, name=name)
     newer = aliased(CreativeMediaItem, name=f"{name}_newer")
     return item, and_(
@@ -138,9 +138,9 @@ def current_list(
 
 
 def latest_runs(scope: StatusScope) -> CTE:
-    """Per visible creative version and input kind, the run the gate would pick: the newest
-    succeeded one with an outcome, preferring one against the active policy. For a version
-    with an image list, only runs of the images in its current list count as its image run."""
+    # Per visible creative version and input kind, the run the gate would pick: the newest
+    # succeeded one with an outcome, preferring one against the active policy. For a version
+    # with an image list, only runs of the images in its current list count as its image run.
     on_policy = _on_policy(
         ValidationRun.policy_bundle_id, ValidationRun.policy_bundle_version, scope.policy
     )
@@ -199,9 +199,9 @@ def latest_runs(scope: StatusScope) -> CTE:
 
 
 def version_checks(latest: CTE) -> CTE:
-    """Per visible creative version with at least one finished run (latest: latest_runs): the
-    strictest outcome, whether every chosen run is against the active policy, which kinds have a
-    run, the findings and the run to show (the brief's, else any)."""
+    # Per visible creative version with at least one finished run (latest: latest_runs): the
+    # strictest outcome, whether every chosen run is against the active policy, which kinds have a
+    # run, the findings and the run to show (the brief's, else any).
     kind = latest.c.input_kind
     return (
         select(
@@ -225,8 +225,8 @@ def version_checks(latest: CTE) -> CTE:
 
 
 def study_now(scope: StatusScope) -> CTE:
-    """The latest snapshot of each study the caller may use, and whether it recruits now (NRC-2's
-    recruitment_phase is ACTIVE: not closed, the start not ahead, the end not passed)."""
+    # The latest snapshot of each study the caller may use, and whether it recruits now (NRC-2's
+    # recruitment_phase is ACTIVE: not closed, the start not ahead, the end not passed).
     now = scope.now
     recruiting = and_(
         StudySnapshot.recruitment_status == RecruitmentStatus.RECRUITING,
@@ -255,7 +255,7 @@ def study_now(scope: StatusScope) -> CTE:
 def open_validation(
     creative_id: Column[UUID], version: Column[int], scope: StatusScope
 ) -> ColumnElement[bool]:
-    """A validation job of this version has not stored its run yet."""
+    # A validation job of this version has not stored its run yet.
     return exists().where(
         Job.tenant_id == scope.ctx.tenant_id,
         Job.creative_id == creative_id,
@@ -312,7 +312,7 @@ def listed_image_not_cleared(
 def ready_for_review(
     checks: CTE, studies: CTE, scope: StatusScope, *, running: ColumnElement[bool]
 ) -> ColumnElement[bool]:
-    """The current version (joined as CreativeVersion) waits for a reviewer by itself."""
+    # The current version (joined as CreativeVersion) waits for a reviewer by itself.
     if scope.policy is None:
         return false()
     return func.coalesce(
@@ -510,8 +510,8 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
 
 
 def draft_review(latest: CTE, *, ready: ColumnElement[bool]) -> ColumnElement[str]:
-    """The drafts list's review state from the creative's latest decision (joined as `latest`)
-    and whether its current version waits for review."""
+    # The drafts list's review state from the creative's latest decision (joined as `latest`)
+    # and whether its current version waits for review.
     return case(
         (
             latest.c.approval_id.is_(None),
@@ -530,8 +530,8 @@ def draft_review(latest: CTE, *, ready: ColumnElement[bool]) -> ColumnElement[st
 def authored_by(
     sub: str, creative_id: Column[UUID], version: Column[int], scope: StatusScope
 ) -> ColumnElement[bool]:
-    """sub wrote a version up to this one or generated an image of it: the approval gate's
-    authors, whom separation of duties keeps from approving it."""
+    # sub wrote a version up to this one or generated an image of it: the approval gate's
+    # authors, whom separation of duties keeps from approving it.
     # Its own alias: the caller's query already selects from creative_versions.
     written = aliased(CreativeVersion, name="authored_versions")
     wrote = exists().where(

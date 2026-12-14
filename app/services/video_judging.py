@@ -44,9 +44,9 @@ LANGUAGE_NAMES: Final = {"en": "English", "es": "Spanish"}
 
 
 def speech_language_note(codes: Collection[str]) -> str:
-    """The timeline note naming what the transcription service labelled the speech. Neutral on
-    purpose: the service is only offered the supported languages, so speech in another language
-    can come back as junk under one of those labels, and the judge must still report it."""
+    # The timeline note naming what the transcription service labelled the speech. Neutral on
+    # purpose: the service is only offered the supported languages, so speech in another language
+    # can come back as junk under one of those labels, and the judge must still report it.
     names = ", ".join(sorted(LANGUAGE_NAMES.get(code, code) for code in codes))
     return (
         f"NOTE: the transcription service labelled the speech {names}. Report speech you cannot "
@@ -134,7 +134,7 @@ class NotAssessed(_Answer):
 
 
 class VideoAnswer(_Answer):
-    """The JSON the model must answer with, exactly this shape; untrusted until verify()."""
+    # The JSON the model must answer with, exactly this shape; untrusted until verify().
 
     results: list[VideoRuleAnswer] = Field(min_length=1, max_length=text_judge.MAX_RULES_PER_CALL)
     not_assessed: list[NotAssessed] = Field(default_factory=list, max_length=20)
@@ -159,7 +159,7 @@ class VideoRuleVerdict:
 
 @dataclass(frozen=True, slots=True)
 class VideoGap:
-    """Something the model reports it could not assess; the whole clip when span is None."""
+    # Something the model reports it could not assess; the whole clip when span is None.
 
     kind: VideoGapKind
     span: tuple[int, int] | None
@@ -173,7 +173,7 @@ class VerifiedVideoAnswer:
 
 @dataclass(frozen=True, slots=True)
 class VideoJudgement:
-    """One run of the video judge: verified answers, or why there are none."""
+    # One run of the video judge: verified answers, or why there are none.
 
     answer: VerifiedVideoAnswer | None
     failure: JudgeFailure | None
@@ -188,8 +188,8 @@ class VideoJudgement:
     aimed_at_checker: bool = False
 
     def result_for(self, rule_id: str) -> RuleResultValue:
-        """The rule's result. Without a verified answer (or for a rule it lacks) UNABLE_TO_ASSESS,
-        never PASS."""
+        # The rule's result. Without a verified answer (or for a rule it lacks) UNABLE_TO_ASSESS,
+        # never PASS.
         verdict = None if self.answer is None else self.answer.verdicts.get(rule_id)
         return RuleResultValue.UNABLE_TO_ASSESS if verdict is None else verdict.result
 
@@ -285,8 +285,8 @@ def _check(
 
 
 def _span(start_ms: int | None, end_ms: int | None, duration_ms: int) -> tuple[int, int]:
-    """A time interval inside the clip. A missing end is the start; an overshoot within the slack
-    is clamped to the end of the clip; anything further, or an end before the start, is refused."""
+    # A time interval inside the clip. A missing end is the start; an overshoot within the slack
+    # is clamped to the end of the clip; anything further, or an end before the start, is refused.
     if start_ms is None:
         raise InvalidJudgeAnswerError(JudgeFailure.BAD_SPAN)
     end = start_ms if end_ms is None else end_ms

@@ -352,7 +352,7 @@ def _approved_content_type(
 
 
 def target_of(publication: Publication | PublicationCreate) -> Owner:
-    """The creative version a publication (or a request for one) is for, of either kind."""
+    # The creative version a publication (or a request for one) is for, of either kind.
     if isinstance(publication, PublicationCreate):
         return Owner(
             publication.creative_kind, publication.creative_id, publication.creative_version
@@ -886,7 +886,7 @@ async def media_by_publication(
 
 
 async def media_ids(db: AsyncSession, publication: Publication) -> tuple[UUID, ...]:
-    """One publication's media in the approved order (see media_by_publication)."""
+    # One publication's media in the approved order (see media_by_publication).
     found = await media_by_publication(db, publication.tenant_id, [publication])
     return found[publication.id]
 
@@ -1332,8 +1332,8 @@ async def reconcile(
 
 
 def has_provider_id(attempt: PublicationAttempt) -> bool:
-    """Whether the attempt recorded an id the provider can be asked about (post, media or
-    container), or a Threads, LinkedIn or X step progress its publisher reconciles from."""
+    # Whether the attempt recorded an id the provider can be asked about (post, media or
+    # container), or a Threads, LinkedIn or X step progress its publisher reconciles from.
     return any(
         value is not None
         for value in (
@@ -1395,8 +1395,8 @@ async def set_tenant_pause(
     paused: bool,
     reason: str | None,
 ) -> PublishingControlsRead:
-    """Pause or resume all dispatch for the tenant at once (an upsert, so concurrent calls
-    never fail on the key). Publications keep waiting while paused; nothing is cancelled."""
+    # Pause or resume all dispatch for the tenant at once (an upsert, so concurrent calls
+    # never fail on the key). Publications keep waiting while paused; nothing is cancelled.
     await db.execute(
         pg_insert(TenantPublishingPause)
         .values(

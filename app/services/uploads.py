@@ -570,7 +570,7 @@ async def reissue_upload_url(
     storage: ObjectStorage,
     settings: Settings,
 ) -> UploadRead:
-    """A fresh URL for a pending upload whose URL expired or was lost. Same object and owner."""
+    # A fresh URL for a pending upload whose URL expired or was lost. Same object and owner.
     upload, target = await _reissue(
         db, ctx, asset_id, UploadPurpose.CREATIVE_MEDIA, storage, settings
     )
@@ -681,7 +681,7 @@ async def list_uploads(
     before: datetime | None,
     limit: int,
 ) -> UploadPage:
-    """Uploads the caller can see, newest first, with the same tie-safe cursor as GET /media."""
+    # Uploads the caller can see, newest first, with the same tie-safe cursor as GET /media.
     query = select(MediaUpload).where(*_visible(ctx))
     if statuses:
         query = query.where(MediaUpload.state.in_(statuses))

@@ -77,7 +77,7 @@ def _clean(text: str) -> str:
 
 
 def sentences(transcript: Transcript, gap_ms: int = SENTENCE_GAP_MS) -> list[tuple[int, int, str]]:
-    """The words as (start_ms, end_ms, text): a new sentence after a pause."""
+    # The words as (start_ms, end_ms, text): a new sentence after a pause.
     out: list[tuple[int, int, str]] = []
     for word in sorted(transcript.words, key=lambda item: item.start_ms):
         text = _clean(word.text)
@@ -116,8 +116,8 @@ def _label(first: int, last: int, kind: str) -> str:
 def build_timeline(
     frames: Sequence[FrameText], transcript: Transcript | None, notes: Sequence[str] = ()
 ) -> Timeline:
-    """On-screen intervals and spoken sentences in time order (on-screen first at a tie), then
-    the notes. Empty text when there is nothing at all."""
+    # On-screen intervals and spoken sentences in time order (on-screen first at a tie), then
+    # the notes. Empty text when there is nothing at all.
     items = [(start, 0, end, ON_SCREEN, text) for start, end, text in _screen_intervals(frames)]
     if transcript is not None:
         items += [(start, 1, end, SPOKEN, text) for start, end, text in sentences(transcript)]

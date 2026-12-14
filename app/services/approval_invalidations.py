@@ -36,7 +36,7 @@ async def record(
     findings: Sequence[StaleFinding],
     source: InvalidationSource,
 ) -> int:
-    """Insert one row per finding not recorded yet. Returns how many were new."""
+    # Insert one row per finding not recorded yet. Returns how many were new.
     return await record_many(db, tenant_id, [(approval_id, findings)], source)
 
 
@@ -114,9 +114,9 @@ async def record_content_change(
 
 
 class ClientApprovalInvalidation:
-    """The validation-only edit hook (NRC-40's ContentChangeHook): an edit's new version makes
-    every approval of an older version stale (CONTENT_CHANGED), recorded in the edit's
-    transaction as for generated creatives."""
+    # The validation-only edit hook (NRC-40's ContentChangeHook): an edit's new version makes
+    # every approval of an older version stale (CONTENT_CHANGED), recorded in the edit's
+    # transaction as for generated creatives.
 
     async def content_changed(
         self, db: AsyncSession, tenant_id: UUID, creative_id: UUID, new_version: int
