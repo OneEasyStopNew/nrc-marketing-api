@@ -8,7 +8,7 @@ they now allow it for caption validation too. Only the CHECKs change: each is dr
 again with the wider list, a short lock and a scan (no production data exists yet, as for
 8d3a5c1e7f20). marketing_worker already reads client_creative_versions.
 
-Downgrade deletes the validation-only caption jobs and runs (and their outbox events) before the
+Downgrade deletes the validation-only caption jobs and runs (their outbox events, spend) before the
 narrower CHECKs come back. A report keeps the job and run id of its caption check
 (components[].job_id and validation_run_id), finished or still pending, so first every report
 naming a deleted one is invalidated (invalidated_at, ROLLBACK_REASON) and those ids are cleared
@@ -116,6 +116,11 @@ def downgrade() -> None:
     )
     op.execute(
         "DELETE FROM outbox_events WHERE job_id IN (SELECT id FROM jobs"
+        " WHERE client_creative_id IS NOT NULL AND kind = 'text_validation')"
+    )
+    # Their recorded validation cost (592a551820e3) references the jobs, so it goes with them.
+    op.execute(
+        "DELETE FROM validation_spend WHERE job_id IN (SELECT id FROM jobs"
         " WHERE client_creative_id IS NOT NULL AND kind = 'text_validation')"
     )
     op.execute("DELETE FROM jobs WHERE client_creative_id IS NOT NULL AND kind = 'text_validation'")

@@ -70,7 +70,7 @@ from tests.validation_only_world import (
 )
 
 # The revision before this ticket's migration (validation-only image runs).
-BEFORE_CLIENT_IMAGE_RUNS = "b5d2e8a4c6f1"
+BEFORE_CLIENT_IMAGE_RUNS = "11a8e974180e"
 
 
 @pytest.fixture

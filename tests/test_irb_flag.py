@@ -43,6 +43,18 @@ def test_matching_ignores_case_and_whitespace_runs_and_whole_words_only() -> Non
     assert not irb_flag.detect("Zorvelexa is another word.", BASE, [RULE]).needed
 
 
+def test_matching_ignores_accents_but_keeps_the_writers_text_and_ene_distinct() -> None:
+    # The bundle says terms match accent-insensitively (NRC-4); n and ene stay different letters.
+    rule = irb_flag.IrbRule(rule_id="IRB-01", rule_version=1, phrases=("Zorvélex", "Año Pharma"))
+    text = "Pruebe ZORVELEX hoy."
+    [term] = irb_flag.detect(text, BASE, [rule]).terms
+    assert (term.text, term.span.start, term.span.end) == ("ZORVELEX", 7, 15)
+    accented = irb_flag.detect("Pruebe Zorvélex hoy.", BASE, [rule]).terms
+    assert [t.text for t in accented] == ["Zorvélex"]
+    assert not irb_flag.detect("Ano Pharma patrocina.", BASE, [rule]).needed
+    assert irb_flag.detect("Año Pharma patrocina.", BASE, [rule]).needed
+
+
 def test_the_studys_sponsor_and_own_terms_flag_without_any_rule() -> None:
     facts = _facts(sponsor="Globex Therapeutics", irb_terms=["GX-101"])
     sponsor = irb_flag.detect("Funded by Globex Therapeutics.", facts, [])

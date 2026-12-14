@@ -89,19 +89,15 @@ class ScheduleInput(RequestModel):
         return self
 
 
-class PublicationCreate(ScheduleInput):
-    creative_kind: CreativeKind = Field(
-        default=CreativeKind.CREATIVE,
-        description="client_creative: creative_id is a validation-only creative "
-        "(/client-creatives, NRC-40) approved with creative_kind client_creative.",
-    )
+class PublicationRequest(ScheduleInput):
+    # What one publication and a batch (NRC-68) share: everything but the account field.
+
     creative_id: UUID
     creative_version: int = Field(ge=1)
     approval_id: UUID = Field(description="The NRC-12 approval of this exact version.")
     approval_manifest_hash: ManifestHash = Field(
         description="manifest_sha256 of that approval; dispatch refuses any other."
     )
-    channel_account_id: UUID
     content_type: PublicationContentType | None = Field(
         default=None,
         description="Must be a placement the approval covers: a story_image approval publishes "
@@ -150,6 +146,16 @@ class PublicationCreate(ScheduleInput):
         if self.asset_ids is not None:
             return tuple(self.asset_ids)
         return () if self.asset_id is None else (self.asset_id,)
+
+
+class PublicationCreate(PublicationRequest):
+    channel_account_id: UUID
+    # A batch (NRC-68) is for generated creatives only, so only a single publication takes it.
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="client_creative: creative_id is a validation-only creative "
+        "(/client-creatives, NRC-40) approved with creative_kind client_creative.",
+    )
 
 
 class PublicationReschedule(ScheduleInput):
@@ -225,6 +231,10 @@ class PublicationAttemptRead(ApiModel):
 
 class PublicationSummary(ApiModel):
     publication_id: UUID
+    batch_id: UUID | None = Field(
+        description="NRC-68: the batch it was created in (POST /publication-batches); null for "
+        "a publication created on its own."
+    )
     creative_kind: CreativeKind = Field(
         default=CreativeKind.CREATIVE, description="Which creative creative_id names."
     )

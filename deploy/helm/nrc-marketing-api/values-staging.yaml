@@ -58,6 +58,11 @@ env:
   BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
   IMAGE_VALIDATION_MODE: live
   BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  # Validation spend caps (Prabhu's cost check, 10 Dec): a check estimated above $0.05 isn't
+  # sent (needs review), $15 per tenant per day, and $0.50 per video minute (not enforced yet).
+  VALIDATION_MAX_COST_USD_PER_CHECK: "0.05"
+  VALIDATION_DAILY_BUDGET_USD_PER_TENANT: "15"
+  VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE: "0.50"
   # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
   # expired (blocked before anything is sent) in Monday's demo.
   APPROVAL_VALIDITY_DAYS: "1"
@@ -75,11 +80,23 @@ env:
   # version stays the one pinned in the code (META_GRAPH_VERSION).
   META_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback
   META_APP_MODE: development
+  # NRC-13: the data deletion callbacks answer with a status URL on this base (with the stage
+  # name, as Meta reaches it). The callbacks are served under /webhooks/{meta,threads}/, which
+  # reach the API like the OAuth callback (docs/meta-accounts.md).
+  PUBLIC_API_BASE_URL: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg
   # Ad spend sync (NRC-54, adSpendSync below): on, so the CronJob reads spend and results of the
   # ad accounts bound to social sets, and admins can ask for a sync. Until an ad account is bound
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
   # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
   AD_SPEND_SYNC_ENABLED: "true"
+  # Post insights (NRC-45, postInsights below): on, so the CronJob collects engagement of
+  # confirmed Facebook and Instagram posts. Until accounts grant the insights permissions every
+  # post is recorded as PERMISSION_MISSING without a Graph call.
+  POST_INSIGHTS_ENABLED: "true"
+  # Off until Prabhu has read_insights (Facebook Page/post insights) and instagram_manage_insights
+  # (Instagram media insights) on the Meta app. "true" makes the login ask for both; they are
+  # optional, so connecting works either way.
+  META_INSIGHTS_SCOPES_ENABLED: "false"
   # Ads (NRC-52) in the labelled simulator, for NRC-65's evidence (Prabhu, 10 Dec): nothing is
   # sent to Meta and every run is marked simulated. Live ads wait for #96 and the capped stop-all
   # rehearsal. Doral is the test site from Prabhu (9 Dec); radius and ages are set on each ad.
@@ -95,7 +112,8 @@ env:
 #   marketing-meta       META_APP_ID, META_APP_SECRET, TOKEN_ENCRYPTION_KEY from nrc/stg/meta
 #                        (app_id, app_secret, token_encryption_key). The API runs the connect
 #                        flow and seals the tokens; the connector worker publishes with them and
-#                        the ad spend sync job reads spend with them.
+#                        the ad spend sync job reads spend with them, and the post insights
+#                        job reads engagement with them.
 secrets:
   api: [marketing-db-app, marketing-meta]
   worker: [marketing-db-worker, marketing-meta]
@@ -104,6 +122,8 @@ secrets:
   policyWorker: [marketing-db-worker]
   # The ad spend sync job connects as marketing_worker and opens the sealed Meta tokens.
   adSpend: [marketing-db-worker, marketing-meta]
+  # The post insights job, the same way: marketing_worker and the sealed Page tokens.
+  postInsights: [marketing-db-worker, marketing-meta]
   migrations: [marketing-db-admin]
 
 api:
@@ -182,6 +202,14 @@ policyWorker:
 adSpendSync:
   enabled: true
   name: ad-spend-sync
+
+# Post insights (NRC-45): on, like the ad spend sync and for the same reasons: --wait waits for no
+# CronJob, the migration hook creates post_insights_due() first, and the connector-worker account
+# and both Secrets already exist. With no confirmed post (or no insights permission) a run
+# collects nothing and exits 0.
+postInsights:
+  enabled: true
+  name: post-insights
 
 # Off: the VPC CNI network policy agent is off in nrc-stg (Prabhu, 3 Dec), so policies would be
 # accepted and silently ignored. The CIDRs are set, so turning the agent on is the only step

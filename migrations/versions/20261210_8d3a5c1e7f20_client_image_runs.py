@@ -14,7 +14,7 @@ marketing_worker gets SELECT on client_creative_versions: the image validation w
 version's language, channel, post format and study snapshot, as it reads creative_versions for a
 generated creative. Table-level, read only; RLS (tenant_isolation) applies as on every table.
 
-Downgrade deletes the validation-only image jobs and runs (and their outbox events) before
+Downgrade deletes the validation-only image jobs and runs (and their outbox events and spend) before
 creative_id is made NOT NULL again: those rows can't exist without a creative. A validation
 report keeps the job and run ids of its image checks (components[].media_checks[]), finished or
 still pending, so first every report naming a deleted job or run is invalidated
@@ -22,11 +22,11 @@ still pending, so first every report naming a deleted job or run is invalidated
 storage version, checksum) stay, so the version can be checked again after the upgrade: a new
 report is requested for it, the invalidated one is never refreshed.
 
-Re-pointed: down_revision is main's head at the last merge of main (b5d2e8a4c6f1). Before merge it
+Re-pointed: down_revision is main's head at the last merge of main (11a8e974180e). Before merge it
 is re-pointed to the end of the release chain if another migration lands first.
 
 Revision ID: 8d3a5c1e7f20
-Revises: b5d2e8a4c6f1
+Revises: 11a8e974180e
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -37,7 +37,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "8d3a5c1e7f20"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "11a8e974180e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -143,6 +143,11 @@ def downgrade() -> None:
     op.execute("DELETE FROM validation_runs WHERE client_creative_id IS NOT NULL")
     op.execute(
         "DELETE FROM outbox_events WHERE job_id IN"
+        " (SELECT id FROM jobs WHERE client_creative_id IS NOT NULL)"
+    )
+    # Their recorded validation cost (592a551820e3) references the jobs, so it goes with them.
+    op.execute(
+        "DELETE FROM validation_spend WHERE job_id IN"
         " (SELECT id FROM jobs WHERE client_creative_id IS NOT NULL)"
     )
     op.execute("DELETE FROM jobs WHERE client_creative_id IS NOT NULL")

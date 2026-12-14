@@ -83,6 +83,7 @@ async def create_text_set(
         NotFoundError: no such creative or version visible to the caller.
         NoActivePolicyError: the tenant has no policy to validate against.
         ValidationLimitError: the tenant hasn't room for every job this set queues.
+        ValidationBudgetError: the tenant's daily validation budget would be passed.
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
@@ -117,6 +118,9 @@ async def create_text_set(
     # Every queued field and the suggestion job need a slot; all are admitted or none.
     needed = 1 + sum(reused[kind] is None and in_flight[kind] is None for kind in provided)
     await validations.check_active_limit(db, ctx.tenant_id, settings, needed)
+    await validations.check_daily_budget(
+        db, ctx.tenant_id, settings, needed, live=settings.validation_model_mode == "live"
+    )
 
     fields: list[TextSetFieldAccepted] = []
     for kind in provided:

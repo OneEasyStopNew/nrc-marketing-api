@@ -10,6 +10,10 @@ approval_invalidations by the edit, the next decision, the reconcile and the dis
 The creative is a generated one (creatives) or a validation-only one (client_creatives, NRC-40):
 the same decisions, history, invalidation and dispatch guard cover both. A validation-only
 version is judged on its validation report (app.services.approval_gate_client).
+
+NRC-68: one decision may cover up to 10 channel accounts (approval-manifest-v2). Each must be one
+the reviewer could approve for alone, the draft must fit each account's network, and the active
+policy must have no rule only for a network the draft was not checked against.
 """
 
 from collections import defaultdict
@@ -20,7 +24,7 @@ from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import Capability, TenantContext
@@ -36,7 +40,15 @@ from app.core.errors import (
     NotFoundError,
     SelfApprovalError,
 )
-from app.models import Approval, ApprovalInvalidation, ChannelAccount, ClientCreative, Creative
+from app.models import (
+    Approval,
+    ApprovalInvalidation,
+    ChannelAccount,
+    ClientCreative,
+    Creative,
+    PolicyNode,
+    PolicyRuleRecord,
+)
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import (
     ApprovalDecision,
@@ -71,11 +83,13 @@ from app.services.approval_gate import (
     Evaluation,
     StateLoader,
     VersionState,
+    account_blockers,
+    channel_rule_blocker,
     evaluate,
     manifest_sha256,
     placement_blockers,
     stale_findings,
-    with_channel_account,
+    with_channel_accounts,
 )
 from app.services.approval_gate_client import client_version_state, report_irb_flags
 from app.services.approval_invalidations import StaleFinding, record, record_many
@@ -127,7 +141,10 @@ class DispatchClearance:
     creative_kind: CreativeKind = CreativeKind.CREATIVE
 
     @classmethod
-    def of(cls, approval: Approval, manifest: ApprovalManifest) -> Self:
+    def of(
+        cls, approval: Approval, manifest: ApprovalManifest, account_id: UUID | None = None
+    ) -> Self:
+        # placement is the approved one for account_id (the account the dispatch goes to).
         asset_ids = () if manifest.asset is None else (manifest.asset.asset_id,)
         owner = owner_of(approval)
         return cls(
@@ -138,7 +155,7 @@ class DispatchClearance:
             manifest_sha256=approval.manifest_sha256,
             asset_id=asset_ids[0] if asset_ids else None,
             asset_ids=asset_ids,
-            placement=DispatchPlacement.approved(manifest.placement),
+            placement=DispatchPlacement.approved(manifest.placement, account_id),
             post_format=manifest.placement.post_format,
         )
 
@@ -217,15 +234,15 @@ async def get_manifest(
     version: int | None,
     now: datetime,
     *,
-    channel_account_id: UUID | None = None,
+    channel_account_ids: Sequence[UUID] = (),
     kind: CreativeKind = CreativeKind.CREATIVE,
 ) -> ApprovalManifestRead:
-    """The manifest a reviewer approves for one channel account, its hash, and what blocks
-    approving it (PLACEMENT_MISSING without an account).
+    """The manifest a reviewer approves for the chosen channel accounts (one, or up to 10 with
+    NRC-68), its hash, and what blocks approving it (PLACEMENT_MISSING without an account).
 
     Raises:
         NotFoundError: no such creative or version visible to the caller, or a channel account
-            the caller can't use (see _check_channel_account).
+            the caller can't use (see _channel_accounts).
     """
     creative = await _visible_creative(db, ctx, kind, creative_id)
     state = await _version_state(
@@ -235,9 +252,11 @@ async def get_manifest(
         creative_id,
         creative.current_version if version is None else version,
     )
-    await _check_channel_account(db, ctx, channel_account_id, state.manifest.placement.channel)
-    state = with_channel_account(state, channel_account_id)
-    evaluation = _decision_gate(state, now)
+    accounts = await _channel_accounts(
+        db, ctx, channel_account_ids, state.manifest.placement.channel
+    )
+    state = with_channel_accounts(state, accounts)
+    evaluation = await _decision_gate(db, ctx.tenant_id, state, now)
     latest = await _latest_decision(db, ctx.tenant_id, kind, creative_id)
     # The runs the manifest names, so the notice is about exactly what the reviewer approves.
     irb_flags = (
@@ -282,7 +301,7 @@ async def decide(
 
     Raises:
         NotFoundError: no such creative or version visible to the caller, or a channel account
-            the caller can't use (see _check_channel_account).
+            the caller can't use (see _channel_accounts).
         SelfApprovalError: the approver wrote or generated the content (separation is on).
         ApprovalManifestMismatchError: the manifest changed since the reviewer loaded it.
         DecisionConflictError: another decision was recorded since (expected_sequence).
@@ -307,10 +326,10 @@ async def decide(
     version_state = await _version_state(
         db, StateLoader(db, ctx.tenant_id), kind, body.creative_id, body.creative_version
     )
-    await _check_channel_account(
-        db, ctx, body.channel_account_id, version_state.manifest.placement.channel
+    accounts = await _channel_accounts(
+        db, ctx, body.account_ids, version_state.manifest.placement.channel
     )
-    state = with_channel_account(version_state, body.channel_account_id)
+    state = with_channel_accounts(version_state, accounts)
     approving = body.decision is ApprovalDecision.APPROVE
     if (
         approving
@@ -323,7 +342,7 @@ async def decide(
         raise ApprovalManifestMismatchError(
             details={"manifest_sha256": sha, "current_version": state.current_version}
         )
-    evaluation = _decision_gate(state, now)
+    evaluation = await _decision_gate(db, ctx.tenant_id, state, now)
     latest = await _latest_decision(db, ctx.tenant_id, kind, body.creative_id)
     if latest is not None and await _repeats(db, latest, body, ctx, sha, evaluation, now):
         recorded = _AdDetails.of_row(latest)
@@ -483,7 +502,8 @@ async def assert_dispatch_allowed(
 
     placement is where the dispatch will publish. It must name the channel account and match
     the approved placement exactly (channel, account, audience, site, link); clearance for one
-    account or destination never covers another.
+    account or destination never covers another. An approval covering several accounts
+    (NRC-68) clears a dispatch to any one of them, on that account's own network.
 
     On a stale approval it records the invalidations it found (source dispatch) and commits them,
     since the transaction has nothing else to keep, then raises. A placement refusal records
@@ -525,7 +545,11 @@ async def assert_dispatch_allowed(
         await record(db, tenant_id, approval.id, findings, InvalidationSource.DISPATCH)
         await db.commit()
         raise ApprovalNotFreshError(details={**details, "stale_reasons": reasons})
-    clearance = DispatchClearance.of(approval, ApprovalManifest.model_validate(approval.manifest))
+    clearance = DispatchClearance.of(
+        approval,
+        ApprovalManifest.model_validate(approval.manifest),
+        placement.channel_account_id,
+    )
     _check_placement(approval.id, clearance.placement, placement)
     return clearance
 
@@ -679,13 +703,59 @@ def _check_irb_date(post_for_ad: _AdDetails, now: datetime) -> None:
         )
 
 
-def _decision_gate(state: VersionState, now: datetime) -> Evaluation:
-    # The content gate plus the placement: a decision names the channel account it covers.
+async def _decision_gate(
+    db: AsyncSession, tenant_id: UUID, state: VersionState, now: datetime
+) -> Evaluation:
+    # The content gate plus the placement: a decision names the channel accounts it covers, and
+    # each of them must be able to take this draft (NRC-68).
     evaluation = evaluate(state, now)
+    manifest = state.manifest
     return Evaluation(
-        evaluation.blockers + placement_blockers(state.manifest.placement),
+        evaluation.blockers
+        + placement_blockers(manifest.placement)
+        + account_blockers(manifest, now)
+        + await _channel_rule_blockers(db, tenant_id, manifest, now),
         evaluation.adjudications_required,
     )
+
+
+async def _channel_rule_blockers(
+    db: AsyncSession, tenant_id: UUID, manifest: ApprovalManifest, now: datetime
+) -> list[ApprovalBlocker]:
+    """CHANNEL_RULES_NOT_CHECKED for every covered account on another network than the draft's,
+    per approved rule of the manifest's policy that is scoped to that network but not to the
+    draft's (policy_nodes.channels). Such a rule never ran on the draft. Rules with no channel
+    scope ran on it already. A rule whose window has ended is skipped; one not yet in force is
+    kept, since it may be by the time the post goes out."""
+    placement = manifest.placement
+    others = [a for a in placement.channel_accounts or () if a.channel is not placement.channel]
+    if not others or manifest.policy is None:
+        return []
+    rows = await db.execute(
+        select(PolicyRuleRecord.rule_id, PolicyNode.channels)
+        .join(
+            PolicyNode,
+            (PolicyNode.tenant_id == PolicyRuleRecord.tenant_id)
+            & (PolicyNode.policy_bundle_id == PolicyRuleRecord.policy_bundle_id)
+            & (PolicyNode.id == PolicyRuleRecord.node_id),
+        )
+        .where(
+            PolicyRuleRecord.tenant_id == tenant_id,
+            PolicyRuleRecord.policy_bundle_id == manifest.policy.policy_bundle_id,
+            PolicyNode.approved.is_(True),
+            func.cardinality(PolicyNode.channels) > 0,
+            func.array_position(PolicyNode.channels, placement.channel.value).is_(None),
+            or_(PolicyNode.effective_to.is_(None), PolicyNode.effective_to > now),
+        )
+        .order_by(PolicyRuleRecord.rule_id)
+    )
+    scoped = [(row.rule_id, set(row.channels)) for row in rows]
+    return [
+        channel_rule_blocker(rule_id, account.channel_account_id, account.channel)
+        for account in others
+        for rule_id, channels in scoped
+        if account.channel.value in channels
+    ]
 
 
 async def _repeats(
@@ -784,6 +854,7 @@ async def _reads(
             reasons = _ordered({f.reason for f in live} | set(reasons))
             fresh = not reasons
         owner = owner_of(approval)
+        manifest = ApprovalManifest.model_validate(approval.manifest)
         reads.append(
             ApprovalRead(
                 approval_id=approval.id,
@@ -793,7 +864,8 @@ async def _reads(
                 sequence=approval.sequence,
                 decision=approval.decision,
                 manifest_sha256=approval.manifest_sha256,
-                manifest=ApprovalManifest.model_validate(approval.manifest),
+                manifest=manifest,
+                channel_account_ids=manifest.placement.account_ids,
                 approver_sub=approval.approver_sub,
                 approver_name=names.get(approval.approver_sub),
                 approver_roles=approval.approver_roles,
@@ -886,30 +958,39 @@ async def _version_state(
     return state
 
 
-async def _check_channel_account(
-    db: AsyncSession, ctx: TenantContext, account_id: UUID | None, channel: Channel
-) -> None:
-    """The channel account a reviewer approves for must be one they could publish to: in the
-    tenant, visible to them through NRC-31's groups, connected (CONNECTED, or TEST_ONLY while
-    the Meta app is in development mode) and on the version's channel. No account is checked
-    later (PLACEMENT_MISSING).
+async def _channel_accounts(
+    db: AsyncSession, ctx: TenantContext, account_ids: Sequence[UUID], channel: Channel
+) -> list[tuple[UUID, Channel]]:
+    """The accounts a reviewer approves for, in order, with their networks. Each must be one
+    they could publish to: in the tenant, visible to them through NRC-31's groups and connected
+    (CONNECTED, or TEST_ONLY while the Meta app is in development mode). One account must be on
+    the version's channel; with several (NRC-68) each may be on any network a draft is made for,
+    and the gate decides whether the draft fits it (ACCOUNT_FORMAT_NOT_SUPPORTED). No account is
+    checked later (PLACEMENT_MISSING).
 
     Raises:
         NotFoundError: anything else, so another tenant's or another group's ids look unknown.
     """
-    if account_id is None:
-        return
-    found = await db.scalar(
-        select(ChannelAccount.id).where(
+    if not account_ids:
+        return []
+    networks = (
+        [AccountChannel(channel.value)]
+        if len(account_ids) == 1
+        else [AccountChannel(item.value) for item in Channel]
+    )
+    rows = await db.execute(
+        select(ChannelAccount.id, ChannelAccount.channel).where(
             ChannelAccount.tenant_id == ctx.tenant_id,
-            ChannelAccount.id == account_id,
-            ChannelAccount.channel == AccountChannel(channel.value),
+            ChannelAccount.id.in_(account_ids),
+            ChannelAccount.channel.in_(networks),
             ChannelAccount.state.in_(PUBLISHABLE),
             visible_accounts(ctx),
         )
     )
-    if found is None:
+    found = {row.id: Channel(row.channel.value) for row in rows}
+    if len(found) != len(account_ids):
         raise NotFoundError("Channel account not found.")
+    return [(account_id, found[account_id]) for account_id in account_ids]
 
 
 def _head(kind: CreativeKind) -> type[Creative] | type[ClientCreative]:

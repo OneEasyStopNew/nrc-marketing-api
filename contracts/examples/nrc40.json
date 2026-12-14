@@ -2171,14 +2171,15 @@
           "message": "The validation report failed. Fix the content and check it again.",
           "input_kind": null,
           "validation_run_id": null,
-          "rule_id": null
+          "rule_id": null,
+          "channel_account_id": null
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0,
       "irb_needed": null,
       "irb_suspected": false,
-      "irb_flags": []
+      "irb_flags": [],
+      "latest_sequence": 0
     }
   },
   "client_approved": {
@@ -2281,7 +2282,10 @@
       "stale_reasons": [],
       "invalidations": [],
       "post_for_ad": false,
-      "irb": null
+      "irb": null,
+      "channel_account_ids": [
+        "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7"
+      ]
     }
   },
   "client_publication_published": {
@@ -2345,7 +2349,8 @@
           "resolution_note": null,
           "created_at": "2026-12-02T10:15:00Z"
         }
-      ]
+      ],
+      "batch_id": null
     }
   },
   "client_publication_stale_after_edit": {

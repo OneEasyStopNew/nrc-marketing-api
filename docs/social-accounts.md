@@ -81,11 +81,12 @@ stale. Only Facebook and Instagram are ready today (`PUBLISH_FLOW_NETWORKS` in
 TikTok, LinkedIn and YouTube have publish clients, but nothing routes publications to them yet,
 so they show `not_built` and their connected accounts show `connected`.
 
-X (NRC-31 record, connector NRC-71): `x` is a network and an account channel. Until the X
-developer app and its credentials are approved, the channel is `waiting_for_platform_approval`
-and any X account shows that state and never publishes. NRC-71 removes X from
-`WAITING_FOR_PLATFORM_APPROVAL` when it ships, enables text and single image, and bumps the
-record version.
+X (NRC-31 record, connector NRC-71, see docs/x-accounts.md): `x` is a network and an account
+channel. NRC-71 built the connector and enabled text and text with one image (record
+`x-api-v2-2026-12-10-nrc71`), but NRC's X app has no X API access yet, so the channel stays in
+`WAITING_FOR_PLATFORM_APPROVAL`: any X account shows `waiting_for_platform_approval` and never
+publishes. The one exception is staging with `X_ACCESS_MODE=test_only`: accounts listed in
+`X_TEST_USER_IDS` are `TEST_ONLY` and publish; every other X account still waits.
 
 To see the waiting state on staging, connect a test account while its provider app is in review,
 e.g. Threads with `THREADS_APP_MODE=in_review` or Meta with `META_APP_MODE=in_review`.
@@ -169,7 +170,7 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 | youtube | restricted | restricted | unsupported | supported, built | supported, built | unsupported | unsupported |
 | pinterest | unsupported | supported | supported | supported | supported | unsupported | supported |
 | snapchat | unsupported | restricted | unsupported | restricted | restricted | restricted | restricted |
-| x | supported | supported | supported | supported | supported | unsupported | supported |
+| x | supported, built | supported, built | supported | supported | supported | unsupported | supported |
 <!-- matrix:end -->
 
 Sources and API versions (checked 1 Dec 2026) are in each record's `evidence`, `api_version` and
@@ -194,7 +195,8 @@ length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md. X 
   for the scheduler to call their publishers. The gate itself allows Threads, LinkedIn, TikTok and
   YouTube formats that are `enabled`, but `POST /publications` accepts only Facebook and
   Instagram, so only those show `publishing_available: true`.
-- X connect and publishing: NRC-71, after the X developer app is approved. X analytics are not in
+- X: NRC-71's connector and publish client are built; live posting waits for NRC's X app to get
+  X API access and for the scheduler to call the publisher. X analytics are not in
   `GET /analytics/social` yet.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.

@@ -131,7 +131,7 @@ async def _no_fetch(url: str, *, allowed_hosts: frozenset[str], max_bytes: int) 
 
 def higgsfield(
     fake: FakeHiggsfield,
-    fetcher: OutputFetcher = _no_fetch,
+    fetcher: OutputFetcher[FetchedImage] = _no_fetch,
     output_hosts: frozenset[str] = frozenset(),
 ) -> HiggsfieldProvider:
     return HiggsfieldProvider(

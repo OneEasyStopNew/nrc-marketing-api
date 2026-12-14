@@ -33,6 +33,7 @@ from app.services.providers.higgsfield import (
     missing_live_settings,
 )
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
+from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
 from app.workers.common import WorkerConfigError
 from app.workers.connector import build_providers, close_providers, provider_key
 from tests.conftest import (
@@ -243,14 +244,13 @@ async def test_live_worker_builds_a_provider_for_every_pinned_model() -> None:
 
     providers = build_providers(live)
     try:
-        assert sorted(providers) == sorted(
-            provider_key(HIGGSFIELD_NAME, model) for model in PINNED_MODELS
-        )
-        assert {p.model for p in providers.values()} == set(PINNED_MODELS)
+        # Image and video models alike: a clip accepted before its model was removed from
+        # VIDEO_MODELS still needs its provider to poll, fetch and cancel.
+        every_model = (*PINNED_MODELS, *PINNED_VIDEO_MODELS)
+        assert sorted(providers) == sorted(provider_key(HIGGSFIELD_NAME, m) for m in every_model)
+        assert {p.model for p in providers.values()} == set(every_model)
     finally:
-        for p in providers.values():
-            if isinstance(p, HiggsfieldProvider):
-                await p.aclose()
+        await close_providers(providers)
 
 
 class _CountedClient(httpx.AsyncClient):
@@ -287,9 +287,9 @@ async def test_live_worker_shares_one_api_client_and_one_fetcher_across_models(
     providers = build_providers(live)
     await close_providers(providers)
 
-    assert len(providers) == len(PINNED_MODELS)
-    assert len(built) == 2  # one API client, one fetch client
-    assert [client.closes for client in built] == [1, 1]
+    assert len(providers) == len(PINNED_MODELS) + len(PINNED_VIDEO_MODELS)
+    assert len(built) == 3  # one API client, one image fetcher, one video fetcher
+    assert [client.closes for client in built] == [1, 1, 1]
 
 
 def test_live_worker_refuses_an_unpinned_enabled_model() -> None:

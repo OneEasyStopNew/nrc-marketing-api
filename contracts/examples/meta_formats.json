@@ -6,6 +6,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "batch_id": null,
       "creative_kind": "creative",
       "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
       "creative_version": 2,
@@ -76,6 +77,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "batch_id": null,
       "creative_kind": "creative",
       "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
       "creative_version": 2,
@@ -146,6 +148,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "batch_id": null,
       "creative_kind": "creative",
       "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
       "creative_version": 2,
@@ -216,6 +219,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "7c9d1e3f-5a7b-4c9d-1e3f-5a7b9c1d3e5f",
+      "batch_id": null,
       "creative_kind": "creative",
       "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
       "creative_version": 3,
@@ -284,6 +288,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "6b8c0d2e-4f6a-4b8c-0d2e-4f6a8b0c2d4e",
+      "batch_id": null,
       "creative_kind": "creative",
       "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
       "creative_version": 3,
