@@ -13,6 +13,7 @@ from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
 from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
+    activity,
     ad_accounts,
     ad_runs,
     ad_spend,
@@ -226,6 +227,7 @@ def create_app() -> FastAPI:
     for router in (
         me.router,
         members.router,
+        activity.router,
         studies.router,
         creatives.router,
         policies.router,

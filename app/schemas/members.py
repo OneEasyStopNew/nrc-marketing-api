@@ -8,7 +8,7 @@ from typing import Annotated, Final
 from pydantic import Field, StringConstraints
 
 from app.auth.access import Role
-from app.schemas.common import ApiModel
+from app.schemas.common import ApiModel, RequestModel
 
 MAX_LOOKUP_IDS: Final = 200
 MAX_MEMBERS_PAGE: Final = 100
@@ -16,7 +16,7 @@ MAX_MEMBERS_PAGE: Final = 100
 UserSub = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
-class MemberLookupRequest(ApiModel):
+class MemberLookupRequest(RequestModel):
     user_subs: list[UserSub] = Field(
         min_length=1,
         max_length=MAX_LOOKUP_IDS,
