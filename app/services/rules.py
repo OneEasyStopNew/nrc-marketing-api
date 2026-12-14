@@ -68,7 +68,8 @@ VIOLATION_UNASSESSABLE: Final = (
 # of a NEEDS_REVIEW or ADVISORY rule is never reused.
 # checks-v6 (NRC-9): CTX-01 and FED-11 read the study snapshot; FACT-01 and FACT-02 are checked.
 # checks-v7 (NRC-9): CTRL-01 checks the contacts in the text against the study's contact_url.
-EVALUATION_VERSION: Final = "checks-v7"
+# checks-v8 (NRC-9): FACT-01 also checks the sites a text names; FACT-03 is not applicable to a run.
+EVALUATION_VERSION: Final = "checks-v8"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -216,6 +217,22 @@ CONTACT_RULE_ID: Final = "CTRL-01"
 NO_CONTACT_URL: Final = (
     "The study snapshot records no contact_url, so the contacts in the text can't be checked."
 )
+# Rules the bundle runs on a suggested correction in the suggestion job, not on content: a
+# validation run has nothing of theirs to check, which it says instead of staying unable to assess.
+SUGGESTION_ONLY_RULE_IDS: Final = frozenset({"FACT-03"})
+NOT_A_VALIDATION_RULE: Final = (
+    "Checked on suggested corrections in the suggestion job, not on the content of a run."
+)
+# Places a text names that the study's sites must cover: "Austin, TX" and a named facility. A bare
+# city ("in Austin") is a known miss (no list of places exists to tell it from other words).
+_SITE_PATTERNS: Final = (
+    re.compile(r"\b[A-Z][a-z]+(?:[ -][A-Z][a-z]+)*,\s*[A-Z]{2}\b", re.ASCII),
+    re.compile(
+        r"\b(?:[A-Z][A-Za-z0-9'&.-]*\s+){1,4}(?:Clinic|Hospital|Center|Centre|Institute|University)\b",
+        re.ASCII,
+    ),
+)
+NO_SITES_RECORDED: Final = "but the approved study facts list no site."
 NO_REQUIRED_WORDING: Final = (
     "The study snapshot records no required disclosure, so there is nothing to check the text for."
 )
@@ -452,6 +469,52 @@ def _age_ranges(text: str) -> list[re.Match[str]]:
     return [found[start] for start in sorted(found)]
 
 
+def _site_key(value: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", value).casefold().split())
+
+
+def _site_hits(text: str, facts: StudyFacts) -> list[Hit]:
+    # A place the text names that none of the snapshot's sites covers (either name holds the
+    # other: "Austin, TX" is covered by "Synthetic Clinic, Austin, TX"). It can be a place the
+    # study does not recruit at, or a word that only looks like one, so a person confirms it
+    # (a review hit, never a FAIL).
+    canonical = canonicalise(text)
+    sites = [_site_key(site) for site in facts.sites]
+    hits: list[Hit] = []
+    seen: set[tuple[int, int]] = set()
+    for pattern in _SITE_PATTERNS:
+        for match in pattern.finditer(canonical.text):
+            key = _site_key(match.group())
+            span = (match.start(), match.end())
+            if any(a <= span[0] and span[1] <= b for a, b in seen):
+                continue
+            seen.add(span)
+            # The words before the facility's name may be a sentence's first word ("Visit
+            # Synthetic Clinic"): the mention is covered when its last two or more words are.
+            words = key.split()
+            tails = [" ".join(words[start:]) for start in range(len(words) - 1)]
+            if any(tail in site or site in key for site in sites if site for tail in tails):
+                continue
+            start, end = canonical.source_span(*span)
+            reason = f'Names "{text[start:end]}", which is not one of the approved study sites' + (
+                f" ({', '.join(facts.sites)})." if facts.sites else f", {NO_SITES_RECORDED}"
+            )
+            hits.append(
+                Hit(
+                    reason,
+                    span=TextSpan(start=start, end=end),
+                    excerpt=text[start:end],
+                    review=True,
+                )
+            )
+    return hits
+
+
+def _bundle_facts(text: str, facts: StudyFacts) -> list[Hit]:
+    # FACT-01: ages and payment (as REC-08) and the sites.
+    return [*_study_facts(text, facts), *_site_hits(text, facts)]
+
+
 def _study_facts(text: str, facts: StudyFacts) -> list[Hit]:
     hits = [
         _age_hit(match, facts)
@@ -507,7 +570,7 @@ FACT_CHECKS: Final[Mapping[str, _Check]] = {
     DISCLOSURE_RULE_ID: _disclosure,
     BUNDLE_DISCLOSURE_RULE_ID: _required_wording,
     _FACTS_RULE: _study_facts,
-    BUNDLE_FACTS_RULE_ID: _study_facts,
+    BUNDLE_FACTS_RULE_ID: _bundle_facts,
     CONTACT_RULE_ID: _contact_check,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
@@ -764,6 +827,8 @@ def _check_graph_rule(
     content = rule.content
     if content is None:
         return RULE_NOT_LOADED
+    if rule.rule_id in SUGGESTION_ONLY_RULE_IDS:
+        return _NotApplicable(NOT_A_VALIDATION_RULE)
     if rule.rule_id == CONTACT_RULE_ID and not facts.contact_url:
         return NO_CONTACT_URL
     snapshot_check = _SNAPSHOT_CHECKS.get(rule.rule_id)

@@ -1396,3 +1396,85 @@ def test_ctrl_01_has_a_check_so_it_is_never_not_checked() -> None:
     evaluation = _contacts("Nothing here.")
 
     assert rules.NOT_CHECKED not in [gap.reason for gap in evaluation.coverage_gaps]
+
+
+# ---- FACT-03 (not a validation-run rule) and the sites in FACT-01 -------------------------------
+
+
+def test_fact_03_is_not_applicable_to_a_run_instead_of_unable_to_assess() -> None:
+    rule = _snapshot_rule("FACT-03")
+
+    evaluation = rules.evaluate_graph_rules("Join our research study.", [rule], FACTS)
+
+    assert _result_of(evaluation, "FACT-03") is RuleResultValue.NOT_APPLICABLE
+    assert evaluation.rule_results[0].reason == rules.NOT_A_VALIDATION_RULE
+    assert (evaluation.outcome, evaluation.coverage_gaps) == (Outcome.PASS, [])
+
+
+def _sites(text: str, sites: list[str]) -> rules.Evaluation:
+    rule = _graph_rule("FACT-01", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+    return rules.evaluate_graph_rules(text, [rule], FACTS.model_copy(update={"sites": sites}))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Join us in Austin, TX this fall.",
+        "Visit Synthetic Research Clinic for a visit.",
+        "Study visits take place at Synthetic Research Clinic, Austin, TX.",
+        "No place is named here.",
+        "In January we open. Join in Spanish or English.",
+    ],
+)
+def test_a_place_the_snapshots_sites_cover_or_no_place_is_no_finding(text: str) -> None:
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.PASS
+
+
+@pytest.mark.parametrize(
+    "named",
+    ["Dallas, TX", "Mercy Hospital", "Northside Medical Center", "Rice University"],
+)
+def test_a_site_the_study_does_not_recruit_at_goes_to_a_person_at_its_place(named: str) -> None:
+    text = f"Come to {named} today."
+
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.NEEDS_REVIEW
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == named
+    assert finding.needs_human_decision is True
+
+
+def test_a_wrong_age_still_fails_when_a_site_is_also_unconfirmed() -> None:
+    text = "Adults aged 18 to 80 at Mercy Hospital."
+
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.FAIL
+    assert len(evaluation.findings) == 2
+
+
+def test_a_named_place_when_the_snapshot_lists_no_site_goes_to_a_person() -> None:
+    evaluation = _sites("Join at Mercy Hospital.", [])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.NEEDS_REVIEW
+    assert rules.NO_SITES_RECORDED in evaluation.findings[0].explanation
+
+
+def test_one_place_named_twice_is_found_twice_but_a_facility_in_a_city_is_one_mention() -> None:
+    both = _sites("Mercy Hospital, Dallas, TX is open.", ["Synthetic Clinic"])
+    twice = _sites("Mercy Hospital or Mercy Hospital.", ["Synthetic Clinic"])
+
+    assert len(both.findings) == 2
+    assert len(twice.findings) == 2
+
+
+def test_the_test_graphs_facts_rule_does_not_look_at_sites() -> None:
+    rule = _graph_rule("REC-08", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
+
+    evaluation = rules.evaluate_graph_rules("Join at Mercy Hospital.", [rule], FACTS)
+
+    assert _result_of(evaluation, "REC-08") is RuleResultValue.PASS

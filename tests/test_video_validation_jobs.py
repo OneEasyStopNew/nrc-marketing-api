@@ -3458,10 +3458,8 @@ async def bundle_world(
 real_bundle = pytest.mark.parametrize("seed_graph", [False])
 
 
-# FACT-03 is not a validation-run rule in the bundle's own words (it runs in the suggestion job)
-# yet the manifest selects it, and no check of this job decides it: it holds every run of the
-# real bundle at NEEDS_REVIEW, whatever the video shows. The importer and manifest are NRC-4's.
-UNDECIDED_BY_THE_JOB = {"FACT-03"}
+# FACT-03 is a suggestion-job rule in the bundle's own words; the manifest selects it for a run
+# and the engine answers NOT_APPLICABLE, so no rule of the real bundle is left without a check.
 FINDING = {"findings": [{"start_ms": 2000, "end_ms": 3000, "where": "visual"}]}
 
 
@@ -3498,13 +3496,31 @@ async def test_a_clean_video_settles_the_bundles_disclosure_rule_and_nothing_els
 
     results = _results(done)
     assert {results[rule] for rule in ("FACT-02", "CTX-01", "FED-11")} == {"PASS"}
-    assert {rule for rule, value in results.items() if value == "UNABLE_TO_ASSESS"} == (
-        UNDECIDED_BY_THE_JOB
-    )
-    assert _gap_rules(done) == UNDECIDED_BY_THE_JOB
-    assert done["outcome"] == "NEEDS_REVIEW"
+    assert results["FACT-03"] == "NOT_APPLICABLE"
+    assert "UNABLE_TO_ASSESS" not in results.values()
+    assert done["coverage_gaps"] == []
+    assert done["outcome"] == "PASS"
     assert done["video_coverage"]["disclosure"]["overall"] == "MET"
     assert done["findings"] == []
+
+
+@real_bundle
+async def test_a_site_on_screen_the_snapshot_does_not_list_goes_to_a_person(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = lambda ms: (ELIGIBILITY, DISCLOSURE, "Visits at Mercy Hospital")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert (done["outcome"], _results(done)["FACT-01"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+    finding = _finding(done, "FACT-01")
+    assert finding["offending_excerpt"] == "Mercy Hospital"
+    assert finding["video"]["source"] == "OVERLAY"
 
 
 @real_bundle
@@ -3583,7 +3599,7 @@ async def test_a_snapshot_without_a_contact_leaves_ctx_01_unable_to_assess(
     done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
 
     assert {_results(done)[rule] for rule in ("CTX-01", "CTRL-01")} == {"UNABLE_TO_ASSESS"}
-    assert _gap_rules(done) == {"CTX-01", "CTRL-01", *UNDECIDED_BY_THE_JOB}
+    assert _gap_rules(done) == {"CTX-01", "CTRL-01"}
     assert "contact_url" in _finding(done, "CTX-01")["explanation"]
     assert done["outcome"] == "NEEDS_REVIEW"
 
@@ -3725,9 +3741,9 @@ async def test_a_judged_violation_of_an_advisory_rule_is_kept_and_blocks_nothing
 
     assert _results(done)["FED-09"] == "PASS"
     assert _finding(done, "FED-09")["needs_human_decision"] is True
-    # Only what holds a clean run holds this one too.
-    assert _gap_rules(done) == UNDECIDED_BY_THE_JOB
-    assert done["outcome"] == "NEEDS_REVIEW"
+    # Advice only: the run is as clean as one without the violation.
+    assert done["coverage_gaps"] == []
+    assert done["outcome"] == "PASS"
 
 
 @pytest.fixture
