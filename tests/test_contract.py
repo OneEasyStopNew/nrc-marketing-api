@@ -22,6 +22,7 @@ from app.schemas.ad_runs import (
     AdRunEventList,
     AdRunPage,
     AdRunRead,
+    AdRunResultsRead,
     StudyAdSettingsRead,
 )
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
@@ -80,10 +81,12 @@ from app.schemas.studies import (
     StudySearchPage,
     StudySnapshotPage,
 )
+from app.schemas.study_admin import StudyImportReport, StudyImportRunPage, StudySaved
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
 from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.usage import AttemptPage, Balance, BalanceEntryRead, PriceList
 from app.schemas.validation_only import (
     ClientCreativeRead,
     ClientCreativeVersionRead,
@@ -135,6 +138,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AdRunEventList,
         AdRunPage,
         AdRunRead,
+        AdRunResultsRead,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
         AnalyticsExportDownload,
@@ -144,8 +148,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ApprovalPage,
         ApprovalRead,
         ArchiveState,
+        AttemptPage,
         AssetRead,
         AttachedMedia,
+        Balance,
+        BalanceEntryRead,
         CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
@@ -188,6 +195,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PriceList,
         PublicationBatchRead,
         PublicationPage,
         PublicationRead,
@@ -202,8 +210,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialSetRead,
         SocialSetAdAccountRead,
         StudyAdSettingsRead,
+        StudyImportReport,
+        StudyImportRunPage,
         StudyPage,
         StudyRead,
+        StudySaved,
         StudySearchPage,
         StudySnapshotPage,
         TextSetAccepted,

@@ -231,6 +231,519 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Create a study with its first approved snapshot",
+        "description": "Admins only. The facts must already be approved (approved_by, approved_at). Every active member of the tenant can use the new study. A source id that already has a study is refused: save a new snapshot of that study instead.",
+        "operationId": "create_study",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySaved"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots; details.reason says which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/studies/import": {
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Import studies from an eClinPro CSV export (dry run first)",
+        "description": "Admins only. With commit false (the default) every row is checked and the report says what would happen; nothing is saved. With commit true the file is saved only if no row is refused. Importing the same file again reports its rows unchanged. A file with an unknown or patient-data column is refused (422 STUDY_FILE_REJECTED).",
+        "operationId": "import_studies",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyImportReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "STUDY_FILE_REJECTED or invalid body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/studies/imports": {
+      "get": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Committed CSV imports, newest first",
+        "description": "Admins only. One record per import sent with commit true: who ran it, when, the file's sha256 (the file is not kept) and its row counts. A run refused whole saved nothing; its counts are what the report said. Dry runs are not recorded.",
+        "operationId": "list_study_imports",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyImportRunPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/studies/{study_id}/snapshots": {
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Save edited facts as the study's next snapshot",
+        "description": "Admins only. Earlier snapshots never change: drafts, validation runs and jobs keep the snapshot they were made with. The same facts saved again are reported unchanged (200); a new version answers 201.",
+        "operationId": "add_study_snapshot",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "study_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Study Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudySnapshotWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySaved"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Unchanged: nothing was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySaved"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Study not found or not permitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots; details.reason says which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Approved snapshots of a study, newest first",
+        "description": "Snapshots never change. A draft keeps the snapshot it was created with, so a newer snapshot does not change existing drafts, validation runs or jobs.",
+        "operationId": "list_study_snapshots",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "study_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Study Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySnapshotPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Study not found or not permitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/marketing/studies/search": {
@@ -357,128 +870,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StudyRead"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid or expired access token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Not a member of the tenant, or role not allowed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid fields; see details.fields.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Study not found or not permitted.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/marketing/studies/{study_id}/snapshots": {
-      "get": {
-        "tags": [
-          "studies"
-        ],
-        "summary": "Approved snapshots of a study, newest first",
-        "description": "Snapshots never change. A draft keeps the snapshot it was created with, so a newer snapshot does not change existing drafts, validation runs or jobs.",
-        "operationId": "list_study_snapshots",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "study_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Study Id"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "next_cursor from the last page.",
-              "title": "Cursor"
-            },
-            "description": "next_cursor from the last page."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 50,
-              "minimum": 1,
-              "default": 20,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "X-Tenant-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "Tenant to act in. Access is checked against your current membership.",
-              "title": "X-Tenant-Id"
-            },
-            "description": "Tenant to act in. Access is checked against your current membership."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StudySnapshotPage"
                 }
               }
             }
@@ -8878,7 +9269,7 @@
           "ads"
         ],
         "summary": "Run a published, approved Facebook post as a Meta ad, created PAUSED",
-        "description": "Creates a campaign, ad set, creative (the existing post, object_story_id) and ad on the social set's ad account (NRC-51), all PAUSED: nothing delivers until a second person activates it. Checks first: post PUBLISHED, NRC-12 approval still fresh, study recruiting with an IRB number and monthly cap, ad account manageable, the post's caption, headline and image text (NRC-53), audience (NRC-53: the study's sites and approved ages), budget and dates, cap. A failed or unknown Meta step is returned as state FAILED or UNKNOWN (retry or reconcile). The same Idempotency-Key and body return the original with Idempotent-Replayed: true and call Meta again never.",
+        "description": "Creates a campaign, ad set, creative (the existing post, object_story_id) and ad on the social set's ad account (NRC-51), all PAUSED: nothing delivers until a second person activates it. Checks first: post PUBLISHED, NRC-12 approval still fresh, study recruiting with a monthly spend cap (the IRB number is optional, NRC-65), ad account manageable, the post's caption, headline and image text (NRC-53), audience (NRC-53: the study's sites and approved ages), budget and dates, cap. A failed or unknown Meta step is returned as state FAILED or UNKNOWN (retry or reconcile). The same Idempotency-Key and body return the original with Idempotent-Replayed: true and call Meta again never.",
         "operationId": "create_ad_run",
         "security": [
           {
@@ -9219,6 +9610,97 @@
         }
       }
     },
+    "/v1/marketing/ad-runs/{ad_run_id}/results": {
+      "get": {
+        "tags": [
+          "ads"
+        ],
+        "summary": "What one ad brought in: spend, impressions and clicks from Meta (NRC-63)",
+        "description": "From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). leads stays null until NRC's apply form passes the campaign code through.",
+        "operationId": "get_ad_run_results",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ad_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ad Run Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdRunResultsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ad run not found or not visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/ad-runs/{ad_run_id}/events": {
       "get": {
         "tags": [
@@ -9315,7 +9797,7 @@
           "ads"
         ],
         "summary": "Activate a PAUSED ad (second person, approval:decide)",
-        "description": "Requires If-Match. Not the person who created it (403 SECOND_PERSON_REQUIRED). Re-checks the stop, the approval, the copy and audience rules (NRC-53: 409 AD_NOT_ALLOWED with details.reason AD_COPY_NOT_ALLOWED or AUDIENCE_NOT_ALLOWED, details.rule and details.evidence, as on create), recruitment, IRB number, cap and ad account, then sets ad, ad set and campaign ACTIVE on Meta. Who and when are recorded.",
+        "description": "Requires If-Match. Not the person who created it (403 SECOND_PERSON_REQUIRED). Re-checks the stop, the approval, the copy and audience rules (NRC-53: 409 AD_NOT_ALLOWED with details.reason AD_COPY_NOT_ALLOWED or AUDIENCE_NOT_ALLOWED, details.rule and details.evidence, as on create), recruitment, the spend cap and ad account, then sets ad, ad set and campaign ACTIVE on Meta. Who and when are recorded.",
         "operationId": "activate_ad_run",
         "security": [
           {
@@ -10721,7 +11203,7 @@
         "tags": [
           "ads"
         ],
-        "summary": "A study's IRB number and monthly ad spend cap",
+        "summary": "A study's monthly ad spend cap, optional IRB number and apply page",
         "operationId": "get_study_ad_settings",
         "security": [
           {
@@ -10809,8 +11291,8 @@
         "tags": [
           "ads"
         ],
-        "summary": "Set a study's IRB number and monthly ad spend cap (tenant admin)",
-        "description": "The first write needs no If-Match; changing them needs it. The cap is in the ad account currency's basic unit (cents for USD) per calendar month (UTC).",
+        "summary": "Set a study's monthly ad spend cap, optional IRB number and apply page (tenant admin)",
+        "description": "The first write needs no If-Match; changing them needs it. The cap is in the ad account currency's basic unit (cents for USD) per calendar month (UTC). The IRB number is optional (NRC-65): omit it, or send null or blank, when the study has none; a PUT without it clears a stored one. Ads never wait for it. apply_url is the study's page on NRC's Apply to Study site; its host must be in ADS_APPLY_HOSTS.",
         "operationId": "put_study_ad_settings",
         "security": [
           {
@@ -10912,6 +11394,16 @@
           },
           "404": {
             "description": "Study not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AD_NOT_ALLOWED with details.reason APPLY_LINK_NOT_ALLOWED: the apply page's host is not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11838,6 +12330,257 @@
         "summary": "Decision history and the effective approval state",
         "description": "Newest first. Each decision keeps its manifest, approver, reason and adjudications; an approval also says whether it is still fresh, why not (stale_reasons) and the recorded evidence (invalidations). effective is the state the creative is in now and the next permissible action.",
         "operationId": "list_approvals",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/approval-manifest": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "What a reviewer approves for a validation-only post, and what blocks it",
+        "description": "NRC-40: a client's own post (validation-only creative) is approved like a generated one, on the exact version, for one channel account. Its manifest (approval-manifest-client-v1) has no prompt or brief; its evidence is validation_report, the version's newest valid report that checked exactly what the version holds. Approving needs that report finished, current (active policy) and ready_for_approval (PASS, no blockers): otherwise VALIDATION_MISSING, VALIDATION_STALE, VALIDATION_FAILED, VALIDATION_UNRESOLVED (needs review) or VALIDATION_INCOMPLETE blocks it, never adjudicable. Send it back in POST /approvals with creative_kind client_creative.",
+        "operationId": "get_client_approval_manifest",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the current one.",
+              "title": "Version"
+            },
+            "description": "Defaults to the current one."
+          },
+          {
+            "name": "channel_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The channel account the post goes to.",
+              "title": "Channel Account Id"
+            },
+            "description": "The channel account the post goes to."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalManifestRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative or version not found, or a channel account the caller can't use (not in their groups, not connected, another channel or tenant).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/approvals": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Decision history and effective approval state of a validation-only post",
+        "description": "As GET /creatives/{id}/approvals, for a validation-only creative (NRC-40). An edit (a new version) makes its approval stale (CONTENT_CHANGED), and a new report for the approved version does too (VALIDATION_CHANGED).",
+        "operationId": "list_client_approvals",
         "security": [
           {
             "HTTPBearer": []
@@ -20643,6 +21386,465 @@
         }
       }
     },
+    "/v1/marketing/usage/balance": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Generation balance: last console figure less what was billed since, and reserved",
+        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded.",
+        "operationId": "get_balance",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Balance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/balance-entries": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Recorded console figures and top-ups, newest first (last 50)",
+        "operationId": "list_balance_entries",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceEntryList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Record the balance the provider console shows, or funds added there",
+        "description": "Insert-only and audited (who, when). A SNAPSHOT replaces earlier figures; a TOP_UP adds to the latest snapshot. Nothing is charged or sent to the provider.",
+        "operationId": "record_balance_entry",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BalanceEntryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceEntryRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/attempts": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Paid generation attempts with estimate, bill and refund, newest first",
+        "description": "One row per generation job that was priced and reserved, in your studies. totals cover the whole filtered range. Dates are UTC days, both included.",
+        "operationId": "list_attempts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "name": "creative_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttemptPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/prices": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Price per image of each enabled model (provider estimates)",
+        "description": "The approved models' checked estimates, the same as GET /generation-models. Token-priced models (price_is_fixed false) vary per request; each job is priced exactly before it is sent.",
+        "operationId": "list_prices",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/webhooks/meta/deauthorize": {
       "post": {
         "tags": [
@@ -22112,6 +23314,13 @@
         "title": "AdOperation",
         "description": "A change sent to Meta. Recorded (committed) before the call, cleared on its outcome."
       },
+      "AdOperatorAction": {
+        "type": "string",
+        "enum": [
+          "PAUSE_IN_ADS_MANAGER"
+        ],
+        "title": "AdOperatorAction"
+      },
       "AdPage": {
         "properties": {
           "window": {
@@ -22297,7 +23506,7 @@
               }
             ],
             "title": "Campaign Code",
-            "description": "NRC-63: code added to clicks on the post's apply link (url_tags). Only for a post that carries an allow-listed apply link."
+            "description": "NRC-63: code added to clicks on the apply link (url_tags). Leave it out and the module makes one for a run with an apply link. Refused for a run without one."
           }
         },
         "additionalProperties": false,
@@ -22434,7 +23643,7 @@
               }
             ],
             "title": "State Code",
-            "description": "Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, ACTIVATION_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED."
+            "description": "Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be spending and the worker keeps retrying until Meta confirms (then PAUSED). UNKNOWN with PAUSE_REFUSED: Meta refused the stop for good; the ad may still be spending, state_message has Meta's reason and operator_action says what to do."
           },
           "state_message": {
             "anyOf": [
@@ -22445,7 +23654,8 @@
                 "type": "null"
               }
             ],
-            "title": "State Message"
+            "title": "State Message",
+            "description": "Shown as is to the user."
           },
           "pause_reason": {
             "anyOf": [
@@ -22477,6 +23687,22 @@
                 "type": "null"
               }
             ]
+          },
+          "may_be_spending": {
+            "type": "boolean",
+            "title": "May Be Spending",
+            "description": "True while the ad may be delivering: ACTIVE, or UNKNOWN after an activation or a stop Meta has not confirmed or has refused."
+          },
+          "operator_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdOperatorAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the worker will not fix it alone and a person has to act."
           },
           "version": {
             "type": "integer",
@@ -22525,7 +23751,7 @@
               }
             ],
             "title": "Apply Url",
-            "description": "The post's own apply link (NRC-63), if any."
+            "description": "NRC-63: where the ad sends people (the post's own apply link, else the study's apply page). Null: the run promotes the post for engagement, without a link."
           },
           "campaign_code": {
             "anyOf": [
@@ -22536,7 +23762,8 @@
                 "type": "null"
               }
             ],
-            "title": "Campaign Code"
+            "title": "Campaign Code",
+            "description": "Added to every click on apply_url as ADS_CAMPAIGN_CODE_PARAM (nrc_cc)."
           },
           "pending_budget": {
             "anyOf": [
@@ -22630,6 +23857,8 @@
           "pause_reason",
           "pending_operation",
           "pending_step",
+          "may_be_spending",
+          "operator_action",
           "version",
           "objective",
           "optimization_goal",
@@ -22653,6 +23882,124 @@
           "updated_at"
         ],
         "title": "AdRunRead"
+      },
+      "AdRunResultsRead": {
+        "properties": {
+          "ad_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Ad Run Id"
+          },
+          "publication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Publication Id"
+          },
+          "apply_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Url"
+          },
+          "campaign_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Code"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "spend": {
+            "type": "string",
+            "title": "Spend",
+            "description": "In the ad account currency, e.g. 12.34."
+          },
+          "impressions": {
+            "type": "integer",
+            "title": "Impressions"
+          },
+          "clicks": {
+            "type": "integer",
+            "title": "Clicks",
+            "description": "Clicks as Meta reports them for the ad (NRC-54 sync)."
+          },
+          "days_synced": {
+            "type": "integer",
+            "title": "Days Synced",
+            "description": "Days with figures; 0 before the first sync."
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At",
+            "description": "When Meta's figures for this ad were last read. Null: not synced yet."
+          },
+          "leads": {
+            "type": "null",
+            "title": "Leads",
+            "description": "Leads per campaign code come from NRC's apply form (NRC-54); null until the form passes the code through."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ad_run_id",
+          "publication_id",
+          "apply_url",
+          "campaign_code",
+          "currency",
+          "spend",
+          "impressions",
+          "clicks",
+          "days_synced",
+          "first_day",
+          "last_day",
+          "last_synced_at"
+        ],
+        "title": "AdRunResultsRead",
+        "description": "NRC-63: what one ad brought in, from NRC-54's synced Meta figures for its ad id."
       },
       "AdRunState": {
         "type": "string",
@@ -23528,6 +24875,11 @@
       },
       "ApprovalCreate": {
         "properties": {
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "client_creative: creative_id is a validation-only creative (/client-creatives, NRC-40), approved on its validation report.",
+            "default": "creative"
+          },
           "creative_id": {
             "type": "string",
             "format": "uuid",
@@ -23572,7 +24924,7 @@
               }
             ],
             "title": "Channel Account Ids",
-            "description": "NRC-68, instead of channel_account_id: every account the approval covers, the same list, in the same order, the manifest was loaded with. One id is the same as channel_account_id. Never both."
+            "description": "NRC-68, instead of channel_account_id: every account the approval covers, the same list, in the same order, the manifest was loaded with. One id is the same as channel_account_id. Never both. A client_creative approval takes one account only."
           },
           "decision": {
             "$ref": "#/components/schemas/ApprovalDecision"
@@ -23712,10 +25064,11 @@
             "type": "string",
             "enum": [
               "approval-manifest-v1",
-              "approval-manifest-v2"
+              "approval-manifest-v2",
+              "approval-manifest-client-v1"
             ],
             "title": "Manifest Schema",
-            "description": "approval-manifest-v1 for one account (or none yet); approval-manifest-v2 only when it covers two or more accounts (placement.channel_accounts).",
+            "description": "approval-manifest-v1 for one account (or none yet); approval-manifest-v2 only when it covers two or more accounts (placement.channel_accounts); approval-manifest-client-v1 for a validation-only creative (NRC-40, one account).",
             "default": "approval-manifest-v1"
           },
           "creative": {
@@ -23766,7 +25119,18 @@
             },
             "type": "array",
             "title": "Media Authorizations",
-            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media). Empty for a generated image."
+            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media), or each upload of a validation-only version. Empty for a generated image."
+          },
+          "validation_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManifestValidationReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "approval-manifest-client-v1 only: the report the version is approved on (null while it has none). Absent from approval-manifest-v1."
           }
         },
         "type": "object",
@@ -23785,6 +25149,11 @@
       },
       "ApprovalManifestRead": {
         "properties": {
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
+          },
           "creative_id": {
             "type": "string",
             "format": "uuid",
@@ -24006,7 +25375,7 @@
           "exclude_own": {
             "type": "boolean",
             "title": "Exclude Own",
-            "description": "Leave out versions the caller wrote or generated.",
+            "description": "Leave out versions the caller wrote or generated. A caller acting alone in one-person mode (acts_alone in /context) may approve those, so leaves this off.",
             "default": false
           },
           "due_before": {
@@ -24052,6 +25421,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Approval Id"
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -24324,7 +25698,7 @@
           "is_own": {
             "type": "boolean",
             "title": "Is Own",
-            "description": "The caller wrote a version up to this one or generated its image, so approving it would be refused (SELF_APPROVAL_NOT_ALLOWED)."
+            "description": "The caller wrote a version up to this one or generated its image, so approving it would be refused (SELF_APPROVAL_NOT_ALLOWED), unless the caller acts alone in one-person mode (acts_alone in /context), who may approve their own."
           }
         },
         "type": "object",
@@ -24804,6 +26178,297 @@
         "title": "AttachedMedia",
         "description": "The Instagram-ready copy of an upload, now the version's image.\n\nThis copy is what image validation checks, what the reviewer approves and what is posted,\nbyte for byte. The upload itself is unchanged."
       },
+      "Attempt": {
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Attempt Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "study_title": {
+            "type": "string",
+            "title": "Study Title"
+          },
+          "workflow": {
+            "type": "string",
+            "enum": [
+              "AI_CREATE",
+              "VALIDATION_ONLY"
+            ],
+            "title": "Workflow"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "model_label": {
+            "type": "string",
+            "title": "Model Label"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AttemptSettings"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AttemptStatus"
+          },
+          "estimated": {
+            "type": "string",
+            "title": "Estimated",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed"
+          },
+          "confirmed_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfirmedFrom"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refunded": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded"
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AttemptOutcome"
+          },
+          "requested_by": {
+            "type": "string",
+            "title": "Requested By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt_id",
+          "created_at",
+          "creative_id",
+          "creative_version",
+          "study_title",
+          "workflow",
+          "kind",
+          "model",
+          "model_label",
+          "settings",
+          "status",
+          "estimated",
+          "confirmed",
+          "confirmed_from",
+          "refunded",
+          "reconciled_at",
+          "outcome",
+          "requested_by"
+        ],
+        "title": "Attempt"
+      },
+      "AttemptOutcome": {
+        "type": "string",
+        "enum": [
+          "USED",
+          "REJECTED_BY_VALIDATION",
+          "REPLACED",
+          "DISCARDED",
+          "NO_OUTPUT"
+        ],
+        "title": "AttemptOutcome"
+      },
+      "AttemptPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AttemptTotals",
+            "description": "For the whole filtered range, not only this page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "totals"
+        ],
+        "title": "AttemptPage"
+      },
+      "AttemptSettings": {
+        "properties": {
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "audio": {
+            "type": "boolean",
+            "title": "Audio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resolution",
+          "count",
+          "duration_s",
+          "audio"
+        ],
+        "title": "AttemptSettings"
+      },
+      "AttemptStatus": {
+        "type": "string",
+        "enum": [
+          "RESERVED",
+          "CONFIRMED",
+          "REFUNDED",
+          "FAILED",
+          "UNKNOWN"
+        ],
+        "title": "AttemptStatus"
+      },
+      "AttemptTotals": {
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "estimated": {
+            "type": "string",
+            "title": "Estimated",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "confirmed": {
+            "type": "string",
+            "title": "Confirmed",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "refunded": {
+            "type": "string",
+            "title": "Refunded",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "Attempts whose billed amount is not known yet."
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempts",
+          "estimated",
+          "reserved",
+          "confirmed",
+          "refunded",
+          "unknown"
+        ],
+        "title": "AttemptTotals"
+      },
       "AudioCoverage": {
         "properties": {
           "status": {
@@ -24887,6 +26552,383 @@
         "title": "Availability",
         "description": "One account's publishing availability, most specific reason first.\n\nA channel icon on screen never implies AVAILABLE: only this value (with can_publish) does."
       },
+      "Balance": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "source": {
+            "$ref": "#/components/schemas/BalanceSource"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "Balance now; null when nothing is recorded. Never below zero: the provider refuses requests at zero."
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "Time of the latest figure the amount includes: the console figure, a top-up or a billed generation."
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "Held for this organisation's generations that are running and not billed yet.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "allocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceAllocation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This organisation's share of a shared balance; none is set."
+          },
+          "low_threshold": {
+            "type": "string",
+            "title": "Low Threshold",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "recharge_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recharge Url",
+            "description": "The provider console's billing page. Funds are never added from the module."
+          },
+          "provider_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Tokens",
+            "description": "Only when the provider reports tokens itself; it does not."
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceBasis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "LEDGER: worked out from the recorded console figure and the module's own records, because the provider has no balance API. Null when unavailable."
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceSnapshotRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest console figure the amount starts from."
+          },
+          "billed_since_snapshot": {
+            "type": "string",
+            "title": "Billed Since Snapshot",
+            "description": "Generations billed since that figure (provider-reported cost, else estimate).",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "top_ups_since_snapshot": {
+            "type": "string",
+            "title": "Top Ups Since Snapshot",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "source",
+          "amount",
+          "as_of",
+          "reserved",
+          "low_threshold",
+          "recharge_url",
+          "basis",
+          "snapshot",
+          "billed_since_snapshot",
+          "top_ups_since_snapshot"
+        ],
+        "title": "Balance"
+      },
+      "BalanceAllocation": {
+        "properties": {
+          "allocated": {
+            "type": "string",
+            "title": "Allocated",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "confirmed_used": {
+            "type": "string",
+            "title": "Confirmed Used",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "remaining": {
+            "type": "string",
+            "title": "Remaining",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "allocated",
+          "confirmed_used",
+          "reserved",
+          "remaining"
+        ],
+        "title": "BalanceAllocation"
+      },
+      "BalanceBasis": {
+        "type": "string",
+        "enum": [
+          "LEDGER"
+        ],
+        "title": "BalanceBasis"
+      },
+      "BalanceEntryCreate": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/BalanceEntryKind",
+            "description": "SNAPSHOT: the balance the provider console shows now (replaces earlier figures). TOP_UP: funds added after the latest snapshot."
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "When the console showed it; now when omitted. Not in the future."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "amount"
+        ],
+        "title": "BalanceEntryCreate"
+      },
+      "BalanceEntryKind": {
+        "type": "string",
+        "enum": [
+          "SNAPSHOT",
+          "TOP_UP"
+        ],
+        "title": "BalanceEntryKind"
+      },
+      "BalanceEntryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BalanceEntryRead"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BalanceEntryList"
+      },
+      "BalanceEntryRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BalanceEntryKind"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "recorded_by": {
+            "type": "string",
+            "title": "Recorded By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "kind",
+          "amount",
+          "as_of",
+          "note",
+          "recorded_by",
+          "created_at"
+        ],
+        "title": "BalanceEntryRead"
+      },
+      "BalanceSnapshotRead": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "The figure the provider console showed.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the console showed it."
+          },
+          "recorded_by": {
+            "type": "string",
+            "title": "Recorded By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "as_of",
+          "recorded_by"
+        ],
+        "title": "BalanceSnapshotRead"
+      },
+      "BalanceSource": {
+        "type": "string",
+        "enum": [
+          "LIVE",
+          "SNAPSHOT",
+          "UNAVAILABLE"
+        ],
+        "title": "BalanceSource"
+      },
       "BlockerCode": {
         "type": "string",
         "enum": [
@@ -24901,6 +26943,7 @@
           "VALIDATION_UNRESOLVED",
           "VALIDATION_INCOMPLETE",
           "IMAGE_MISSING",
+          "CAPTION_MISSING",
           "IMAGE_NOT_VALIDATED",
           "MEDIA_AUTHORIZATION_MISSING",
           "MEDIA_AUTHORIZATION_EXPIRED",
@@ -26041,7 +28084,8 @@
             "$ref": "#/components/schemas/ContentStatus"
           },
           "approval_status": {
-            "$ref": "#/components/schemas/ApprovalStatus"
+            "$ref": "#/components/schemas/ApprovalStatus",
+            "description": "Always NOT_REQUESTED: read GET /client-creatives/{id}/approvals (effective) for the approval state of the current version."
           },
           "latest_report": {
             "anyOf": [
@@ -26352,6 +28396,48 @@
             },
             "type": "array",
             "title": "Coverage Gaps"
+          },
+          "media_checks": {
+            "items": {
+              "$ref": "#/components/schemas/MediaCheck"
+            },
+            "type": "array",
+            "title": "Media Checks",
+            "description": "Per media item results (image: one per image, carousel order). The component's outcome is the strictest of them."
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "Caption: the NRC-7 caption validation job that runs the model check of its semantic rules, while it runs or once it stopped. Null when no model check was needed."
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id",
+            "description": "Caption: the stored NRC-7 caption validation run it reports. Set when COMPLETED from a worker run."
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOverride"
+            },
+            "type": "array",
+            "title": "Overrides",
+            "description": "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a disclosure rule approved for the caption or the image, found elsewhere in the content). Each keeps the original result, reason and findings; they no longer count in the outcome."
           }
         },
         "type": "object",
@@ -26380,6 +28466,14 @@
         ],
         "title": "ComponentStatus",
         "description": "Whether a component produced a result. Only COMPLETED carries an outcome."
+      },
+      "ConfirmedFrom": {
+        "type": "string",
+        "enum": [
+          "PROVIDER",
+          "ESTIMATE"
+        ],
+        "title": "ConfirmedFrom"
       },
       "ConnectCandidate": {
         "properties": {
@@ -26646,6 +28740,16 @@
             "type": "array",
             "title": "Capabilities"
           },
+          "one_person_mode": {
+            "type": "boolean",
+            "title": "One Person Mode",
+            "description": "The tenant lets one login holding every capability approve and activate its own work (NRC-65). Off unless an operator turned it on."
+          },
+          "acts_alone": {
+            "type": "boolean",
+            "title": "Acts Alone",
+            "description": "One-person mode is on and this login holds every capability: it may approve its own post, activate or resume its own ads, approve its own budget change and approve and activate its own rule bundle. False means a second person is needed as before."
+          },
           "studies": {
             "items": {
               "$ref": "#/components/schemas/StudySnapshotRead"
@@ -26692,6 +28796,8 @@
           "tenant_name",
           "roles",
           "capabilities",
+          "one_person_mode",
+          "acts_alone",
           "studies",
           "languages",
           "post_formats",
@@ -27414,6 +29520,15 @@
           "kind"
         ],
         "title": "CreativeJobCreate"
+      },
+      "CreativeKind": {
+        "type": "string",
+        "enum": [
+          "creative",
+          "client_creative"
+        ],
+        "title": "CreativeKind",
+        "description": "Which creative an approval or publication is for, and so which table creative_id names."
       },
       "CreativeOrigin": {
         "type": "string",
@@ -28807,6 +30922,7 @@
           "ELIGIBLE",
           "STALE_VERSION",
           "STUDY_CLOSED",
+          "STUDY_NOT_READY",
           "NO_ACTIVE_POLICY",
           "NOT_VALIDATED",
           "VALIDATION_FAILED",
@@ -31172,8 +33288,16 @@
       "ManifestContent": {
         "properties": {
           "prompt": {
-            "type": "string",
-            "title": "Prompt"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt",
+            "description": "The generation prompt; null for a validation-only creative (nothing is generated)."
           },
           "caption": {
             "anyOf": [
@@ -31405,12 +33529,27 @@
             "title": "Study Id"
           },
           "snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Snapshot Id"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id",
+            "description": "The approved snapshot the version was written against. Null only for a validation-only version made while the study had none (it can't be approved)."
           },
           "snapshot_version": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Snapshot Version"
           }
         },
@@ -31421,6 +33560,93 @@
           "snapshot_version"
         ],
         "title": "ManifestStudy"
+      },
+      "ManifestValidationReport": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "content_sha256": {
+            "type": "string",
+            "title": "Content Sha256"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ready_for_approval": {
+            "type": "boolean",
+            "title": "Ready For Approval"
+          },
+          "policy_bundle_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Bundle Id"
+          },
+          "policy_bundle_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Bundle Version"
+          },
+          "study_snapshot_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Snapshot Version"
+          },
+          "validation_run_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Validation Run Ids",
+            "description": "The stored NRC-7 caption and NRC-8 image runs the report used, sorted."
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "content_sha256",
+          "state",
+          "outcome",
+          "ready_for_approval",
+          "policy_bundle_id",
+          "policy_bundle_version",
+          "study_snapshot_version",
+          "validation_run_ids"
+        ],
+        "title": "ManifestValidationReport",
+        "description": "The validation report a validation-only version is approved on (NRC-40): the newest valid\nreport of the version that checked exactly what the version holds (content hash and pins)."
       },
       "ManifestValidationRun": {
         "properties": {
@@ -31656,6 +33882,139 @@
           "identifiable_person"
         ],
         "title": "MediaAuthorizationInput"
+      },
+      "MediaCheck": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "storage_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Version Id",
+            "description": "The stored object version (S3 version id) that is pinned. Null when storage kept no version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComponentStatus"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when status is COMPLETED."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "The NRC-8 image validation job while it runs, or that failed."
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id",
+            "description": "The stored NRC-8 image validation run, pinned to this asset, storage version and checksum. Set when COMPLETED."
+          },
+          "ocr_engine_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Engine Version",
+            "description": "The engine that read the image's text."
+          },
+          "rule_results": {
+            "items": {
+              "$ref": "#/components/schemas/RuleResult"
+            },
+            "type": "array",
+            "title": "Rule Results"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "Text read from the image is evidence here: offending_excerpt, with image_region and region_source ocr (or model_estimate for a vision finding)."
+          },
+          "coverage_gaps": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageGap"
+            },
+            "type": "array",
+            "title": "Coverage Gaps"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOverride"
+            },
+            "type": "array",
+            "title": "Overrides",
+            "description": "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a disclosure rule approved for the caption or the image, found elsewhere in the content). Each keeps the original result, reason and findings; they no longer count in the outcome."
+          }
+        },
+        "type": "object",
+        "required": [
+          "position",
+          "asset_id",
+          "storage_version_id",
+          "checksum_sha256",
+          "status",
+          "outcome"
+        ],
+        "title": "MediaCheck",
+        "description": "One media item's own check inside a component: each image of the content, by position."
       },
       "MediaItem": {
         "properties": {
@@ -33154,6 +35513,18 @@
           "validity_days": {
             "type": "integer",
             "title": "Validity Days"
+          },
+          "one_person_mode": {
+            "type": "boolean",
+            "title": "One Person Mode",
+            "description": "The approver acted alone in one-person mode (NRC-65), so separation was not required of them.",
+            "default": false
+          },
+          "self_approved": {
+            "type": "boolean",
+            "title": "Self Approved",
+            "description": "APPROVE by one of the content's authors: only possible in one-person mode, or where separation is switched off (local and demo).",
+            "default": false
           }
         },
         "type": "object",
@@ -35036,7 +37407,8 @@
         "type": "string",
         "enum": [
           "feed_image",
-          "story_image"
+          "story_image",
+          "text"
         ],
         "title": "PostFormat"
       },
@@ -35048,16 +37420,42 @@
           "post_format": {
             "$ref": "#/components/schemas/PostFormat"
           },
+          "has_image": {
+            "type": "boolean",
+            "title": "Has Image",
+            "description": "False for a text post: the caption is the whole post, with no image to generate or attach, so the image fields below are null."
+          },
           "aspect_ratio": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Aspect Ratio"
           },
           "width_px": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Width Px"
           },
           "height_px": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Height Px"
           },
           "link_fields": {
@@ -35077,15 +37475,23 @@
             "description": "Brief fields this channel has no place for; saving one is refused (422, type not_on_channel). Instagram posts carry no link."
           },
           "mime_type": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mime Type",
-            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only)."
+            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only). Null for a text post."
           }
         },
         "type": "object",
         "required": [
           "channel",
           "post_format",
+          "has_image",
           "aspect_ratio",
           "width_px",
           "height_px",
@@ -35253,6 +37659,113 @@
           "collected_at"
         ],
         "title": "PostMetric"
+      },
+      "Price": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "unit_price": {
+            "type": "string",
+            "title": "Unit Price",
+            "description": "Per image, or per second of video.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "audio_unit_price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Unit Price"
+          },
+          "durations_s": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durations S"
+          },
+          "price_is_fixed": {
+            "type": "boolean",
+            "title": "Price Is Fixed",
+            "description": "False: token-priced, so each request's exact price comes from its estimate."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "label",
+          "kind",
+          "resolution",
+          "unit_price",
+          "audio_unit_price",
+          "durations_s",
+          "price_is_fixed"
+        ],
+        "title": "Price"
+      },
+      "PriceList": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the prices were last checked with the provider."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Price"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "items"
+        ],
+        "title": "PriceList"
       },
       "PrivacyLevel": {
         "type": "string",
@@ -35605,7 +38118,7 @@
                 "type": "null"
               }
             ],
-            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image."
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image, text for text."
           },
           "asset_id": {
             "anyOf": [
@@ -35864,7 +38377,7 @@
                 "type": "null"
               }
             ],
-            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image."
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image, text for text."
           },
           "asset_id": {
             "anyOf": [
@@ -35901,6 +38414,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Channel Account Id"
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "client_creative: creative_id is a validation-only creative (/client-creatives, NRC-40) approved with creative_kind client_creative.",
+            "default": "creative"
           }
         },
         "additionalProperties": false,
@@ -35938,6 +38456,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Publication Id"
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names: client_creative for a validation-only post (NRC-40).",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -36075,6 +38598,11 @@
             ],
             "title": "Batch Id",
             "description": "NRC-68: the batch it was created in (POST /publication-batches); null for a publication created on its own."
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -36636,6 +39164,11 @@
             ],
             "title": "Batch Id",
             "description": "NRC-68: the batch it was created in (POST /publication-batches); null for a publication created on its own."
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -37860,6 +40393,49 @@
         ],
         "title": "RuleIssue"
       },
+      "RuleOverride": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "original_result": {
+            "$ref": "#/components/schemas/RuleResultValue"
+          },
+          "original_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Reason"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "The component's own findings for this rule."
+          },
+          "decision": {
+            "type": "string",
+            "title": "Decision",
+            "description": "The recorded decision, with a link to where it is kept."
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "original_result",
+          "decision"
+        ],
+        "title": "RuleOverride",
+        "description": "A component's own rule result that a recorded product decision overrode, kept as evidence.\n\nThe rule's entry in rule_results holds the result after the override; this holds what the\ncomponent itself reported, with its findings, and the decision that allowed the override."
+      },
       "RuleResult": {
         "properties": {
           "rule_id": {
@@ -38119,6 +40695,141 @@
           "minor"
         ],
         "title": "Severity"
+      },
+      "SnapshotFacts": {
+        "properties": {
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "eligibility_summary": {
+            "type": "string",
+            "title": "Eligibility Summary"
+          },
+          "min_age": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 120.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Age"
+          },
+          "max_age": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 120.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age"
+          },
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Sites"
+          },
+          "approved_claims": {
+            "items": {
+              "$ref": "#/components/schemas/Wording"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Approved Claims",
+            "description": "At least one. Only the CSV import may leave them out: the study is then an internal draft, and image generation, publishing and ads are refused until a later snapshot brings approved claims and required disclosures."
+          },
+          "required_disclosures": {
+            "items": {
+              "$ref": "#/components/schemas/Wording"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Required Disclosures"
+          },
+          "compensation_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compensation Statement"
+          },
+          "contact_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2083,
+                "minLength": 1,
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Url"
+          },
+          "protocol_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Number"
+          },
+          "sponsor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sponsor"
+          },
+          "irb_terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Irb Terms"
+          },
+          "irb_review_every_post": {
+            "type": "boolean",
+            "title": "Irb Review Every Post",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "condition",
+          "eligibility_summary",
+          "sites",
+          "approved_claims",
+          "required_disclosures"
+        ],
+        "title": "SnapshotFacts",
+        "description": "The approved, marketing-safe facts. Same shape as StudyFacts, with stricter checks."
       },
       "SocialAnalytics": {
         "properties": {
@@ -39022,8 +41733,16 @@
             "title": "Study Id"
           },
           "irb_number": {
-            "type": "string",
-            "title": "Irb Number"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irb Number",
+            "description": "Null when the study has no IRB number."
           },
           "monthly_spend_cap": {
             "type": "integer",
@@ -39032,6 +41751,17 @@
           "currency": {
             "type": "string",
             "title": "Currency"
+          },
+          "apply_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Url"
           },
           "version": {
             "type": "integer",
@@ -39053,6 +41783,7 @@
           "irb_number",
           "monthly_spend_cap",
           "currency",
+          "apply_url",
           "version",
           "updated_by",
           "updated_at"
@@ -39062,10 +41793,17 @@
       "StudyAdSettingsWrite": {
         "properties": {
           "irb_number": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./_-]{1,63}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./_-]{1,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Irb Number",
-            "description": "The study's IRB number as on its approval letter."
+            "description": "NRC-65: optional. The study's IRB number as on its approval letter; leave it out (or send null or blank) when the study has none. Ads never wait for it."
           },
           "monthly_spend_cap": {
             "type": "integer",
@@ -39079,12 +41817,26 @@
             "pattern": "^[A-Z]{3}$",
             "title": "Currency",
             "description": "Must be the ad account's currency."
+          },
+          "apply_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1,
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Url",
+            "description": "NRC-63: the study's page on NRC's Apply to Study site (https, host in ADS_APPLY_HOSTS). The study's ads send people there with their campaign code. Leave it out and the study's ads run without a link (engagement)."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "irb_number",
           "monthly_spend_cap",
           "currency"
         ],
@@ -39100,6 +41852,104 @@
           "no_approved_snapshot"
         ],
         "title": "StudyAvailability"
+      },
+      "StudyCreate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "recruitment_status": {
+            "$ref": "#/components/schemas/RecruitmentStatus"
+          },
+          "recruitment_starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Starts At",
+            "description": "Approved start of recruitment; leave out when unknown."
+          },
+          "recruitment_ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Ends At",
+            "description": "Approved end of recruitment; leave out for an open-ended or unknown end."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/SnapshotFacts"
+          },
+          "approved_by": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$",
+            "title": "Approved By",
+            "description": "Who approved these facts (an e-mail address or a record id)."
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved At",
+            "description": "When they were approved; not in the future."
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref",
+            "description": "The source version of these facts. Leave out to let the server derive one from the content, so saving the same facts twice is reported as unchanged."
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*(?: [A-Za-z0-9._:/@-]+)*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref",
+            "description": "The study's protocol number in eClinPro (the key the import matches on). Leave out for a study that is not in eClinPro; the server then gives it one starting with 'app-'."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "recruitment_status",
+          "facts",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "StudyCreate"
       },
       "StudyFacts": {
         "properties": {
@@ -39194,6 +42044,18 @@
             ],
             "title": "Contact Url"
           },
+          "protocol_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Number",
+            "description": "The sponsor's protocol number, as the source gives it."
+          },
           "sponsor": {
             "anyOf": [
               {
@@ -39236,6 +42098,289 @@
         ],
         "title": "StudyFacts",
         "description": "Approved, marketing-safe facts. Validation and generation may only rely on these.\n\napproved_claims and required_disclosures are the plain texts; the *_records lists hold the\nsame texts, in the same order, each with its approval (key, version, hash, who and when)."
+      },
+      "StudyImportReport": {
+        "properties": {
+          "committed": {
+            "type": "boolean",
+            "title": "Committed",
+            "description": "true only when the file was saved."
+          },
+          "file_sha256": {
+            "type": "string",
+            "title": "File Sha256"
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "new_version": {
+            "type": "integer",
+            "title": "New Version"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "internal_drafts": {
+            "type": "integer",
+            "title": "Internal Drafts",
+            "description": "Rows saved (or that a dry run would save) as internal drafts; they are also counted in created, new_version or unchanged."
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/StudyImportRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "committed",
+          "file_sha256",
+          "created",
+          "new_version",
+          "unchanged",
+          "refused",
+          "internal_drafts",
+          "rows"
+        ],
+        "title": "StudyImportReport"
+      },
+      "StudyImportRequest": {
+        "properties": {
+          "csv": {
+            "type": "string",
+            "maxLength": 1000000,
+            "title": "Csv",
+            "description": "The file's text. sites: one per line or separated by ';'. approved_claims and required_disclosures: one per line as 'key: text', the key staying the same across versions. Dates: YYYY-MM-DD (midnight UTC) or an ISO 8601 time with a zone."
+          },
+          "approved_by": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$",
+            "title": "Approved By",
+            "description": "Who at NRC approved the facts in this file."
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved At"
+          },
+          "commit": {
+            "type": "boolean",
+            "title": "Commit",
+            "description": "false (the default) is a dry run: every row is checked and nothing is saved. true saves the file, only when no row is refused; otherwise nothing is saved.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "csv",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "StudyImportRequest",
+        "description": "A CSV exported from eClinPro: one study per row, study facts only.\n\nColumns (header names, any order, case and spaces ignored): external_ref, title,\nrecruitment_status, condition, eligibility_summary and sites are required; approved_claims,\nrequired_disclosures, language, recruitment_starts_at, recruitment_ends_at, min_age, max_age,\ncompensation_statement, contact_url, protocol_number, sponsor and source_ref are optional.\nA row without approved claims or required disclosures is saved as an internal draft: image\ngeneration, publishing and ads are refused (STUDY_NOT_READY) until a later snapshot brings\nboth. Any other column refuses the whole file, and a column that looks like patient data\n(name, birth date, phone, e-mail, address, subject, MRN) is named as such."
+      },
+      "StudyImportRow": {
+        "properties": {
+          "row": {
+            "type": "integer",
+            "title": "Row",
+            "description": "The row's number as a spreadsheet shows it; the header is 1."
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "result": {
+            "$ref": "#/components/schemas/StudyImportRowResult"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "The snapshot version this row is (or would be) saved as; none if refused."
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id",
+            "description": "None for a study a dry run would create, and for a refused row."
+          },
+          "internal_draft": {
+            "type": "boolean",
+            "title": "Internal Draft",
+            "description": "true when the row has no approved claims or no required disclosures: the study is (or would be) saved as an internal draft that cannot generate, publish or advertise yet. false for a refused row."
+          },
+          "missing_wording": {
+            "items": {
+              "$ref": "#/components/schemas/StudyWording"
+            },
+            "type": "array",
+            "title": "Missing Wording",
+            "description": "What an internal draft row lacks; empty otherwise."
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Why the row is refused; empty otherwise."
+          }
+        },
+        "type": "object",
+        "required": [
+          "row",
+          "external_ref",
+          "title",
+          "result",
+          "version",
+          "study_id",
+          "internal_draft",
+          "missing_wording",
+          "reasons"
+        ],
+        "title": "StudyImportRow"
+      },
+      "StudyImportRowResult": {
+        "type": "string",
+        "enum": [
+          "created",
+          "new_version",
+          "unchanged",
+          "refused"
+        ],
+        "title": "StudyImportRowResult"
+      },
+      "StudyImportRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudyImportRunRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as cursor for the next (older) page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "StudyImportRunPage"
+      },
+      "StudyImportRunRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "run_by": {
+            "type": "string",
+            "title": "Run By",
+            "description": "The user id of the admin who ran the import."
+          },
+          "run_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Run At"
+          },
+          "file_sha256": {
+            "type": "string",
+            "title": "File Sha256",
+            "description": "The sha256 of the file's text; the file is not kept."
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "new_version": {
+            "type": "integer",
+            "title": "New Version"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "refused_whole": {
+            "type": "boolean",
+            "title": "Refused Whole",
+            "description": "true when a row was refused, so nothing in the file was saved."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "run_by",
+          "run_at",
+          "file_sha256",
+          "created",
+          "new_version",
+          "unchanged",
+          "refused",
+          "refused_whole"
+        ],
+        "title": "StudyImportRunRead",
+        "description": "One committed CSV import: who ran it, when, the file's sha256 and its row counts."
       },
       "StudyPage": {
         "properties": {
@@ -39304,6 +42449,19 @@
               }
             ],
             "description": "Null until an approved snapshot is imported."
+          },
+          "internal_draft": {
+            "type": "boolean",
+            "title": "Internal Draft",
+            "description": "true while the latest snapshot has no approved claims or no required disclosures (or there is no snapshot). Drafts can be written for it, but image generation, publishing and ads are refused with reason STUDY_NOT_READY until a new snapshot brings both."
+          },
+          "missing_wording": {
+            "items": {
+              "$ref": "#/components/schemas/StudyWording"
+            },
+            "type": "array",
+            "title": "Missing Wording",
+            "description": "What the latest snapshot lacks; empty when the study may advertise."
           }
         },
         "type": "object",
@@ -39312,9 +42470,55 @@
           "title",
           "external_ref",
           "availability",
-          "latest_snapshot"
+          "latest_snapshot",
+          "internal_draft",
+          "missing_wording"
         ],
         "title": "StudyRead"
+      },
+      "StudySaveResult": {
+        "type": "string",
+        "enum": [
+          "created",
+          "new_version",
+          "unchanged"
+        ],
+        "title": "StudySaveResult"
+      },
+      "StudySaved": {
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/StudySaveResult",
+            "description": "unchanged: the latest snapshot already has these facts; nothing was saved."
+          },
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "study_snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Snapshot Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "external_ref": {
+            "type": "string",
+            "title": "External Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "result",
+          "study_id",
+          "study_snapshot_id",
+          "version",
+          "external_ref"
+        ],
+        "title": "StudySaved"
       },
       "StudySearchPage": {
         "properties": {
@@ -39587,6 +42791,98 @@
         ],
         "title": "StudySnapshotRead"
       },
+      "StudySnapshotWrite": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "recruitment_status": {
+            "$ref": "#/components/schemas/RecruitmentStatus"
+          },
+          "recruitment_starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Starts At",
+            "description": "Approved start of recruitment; leave out when unknown."
+          },
+          "recruitment_ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Ends At",
+            "description": "Approved end of recruitment; leave out for an open-ended or unknown end."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/SnapshotFacts"
+          },
+          "approved_by": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$",
+            "title": "Approved By",
+            "description": "Who approved these facts (an e-mail address or a record id)."
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved At",
+            "description": "When they were approved; not in the future."
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref",
+            "description": "The source version of these facts. Leave out to let the server derive one from the content, so saving the same facts twice is reported as unchanged."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "recruitment_status",
+          "facts",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "StudySnapshotWrite",
+        "description": "The approved facts of one snapshot. Saving them never changes an earlier snapshot."
+      },
+      "StudyWording": {
+        "type": "string",
+        "enum": [
+          "approved_claims",
+          "required_disclosures"
+        ],
+        "title": "StudyWording"
+      },
       "StudyWordingSource": {
         "type": "string",
         "enum": [
@@ -39711,6 +43007,16 @@
             },
             "type": "array",
             "title": "Capabilities"
+          },
+          "one_person_mode": {
+            "type": "boolean",
+            "title": "One Person Mode",
+            "description": "The tenant lets one login holding every capability approve and activate its own work (NRC-65). Off unless an operator turned it on."
+          },
+          "acts_alone": {
+            "type": "boolean",
+            "title": "Acts Alone",
+            "description": "One-person mode is on and this login holds every capability: it may approve its own post, activate or resume its own ads, approve its own budget change and approve and activate its own rule bundle. False means a second person is needed as before."
           }
         },
         "type": "object",
@@ -39718,7 +43024,9 @@
           "tenant_id",
           "tenant_name",
           "roles",
-          "capabilities"
+          "capabilities",
+          "one_person_mode",
+          "acts_alone"
         ],
         "title": "TenantMembershipRead"
       },
@@ -42519,6 +45827,28 @@
           "price"
         ],
         "title": "VideoSort"
+      },
+      "Wording": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,49}$",
+            "title": "Key",
+            "description": "Keep the same key for this wording in every source version."
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "text"
+        ],
+        "title": "Wording",
+        "description": "An approved claim or required disclosure in the file."
       },
       "WordingCreate": {
         "properties": {
