@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.core.errors import ApprovalNotFreshError
-from app.models import Job, OutboxEvent, PolicyBundle, StudySnapshot
+from app.models import Job, Membership, OutboxEvent, PolicyBundle, StudySnapshot
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import Channel
 from app.models.publications import PUBLICATION_JOB_KIND
@@ -425,6 +425,63 @@ async def test_an_internal_draft_study_cannot_be_published_until_its_wording_is_
         "missing": ["approved_claims"],
     }
     assert allowed.status_code == 202, allowed.text
+
+
+# Made-up eClinPro rows (never the real export): one study with no approved claims.
+DRAFT_CSV = (
+    "External Ref,Title,Recruitment Status,Condition,Eligibility Summary,Sites,"
+    "Approved Claims,Required Disclosures,Protocol Number,Sponsor,Recruitment Starts At\n"
+    'ECP-309901,Migraine study,Recruiting,migraine,Adults 18 to 65.,"NRC Orlando; NRC Tampa",'
+    ",voluntary: Taking part is voluntary.,MIG-901,Synthetic Pharma,2026-12-01\n"
+)
+
+
+async def test_a_study_imported_from_a_csv_without_claims_cannot_be_published(
+    scene: Scene,
+) -> None:
+    # NRC-72 option B end to end: the committed import makes an internal draft, and a creative
+    # approved for it is refused at scheduling with what the study still lacks.
+    async def add_admin(db: AsyncSession) -> None:
+        db.add(Membership(tenant_id=scene.tenant, user_sub="admin-a", roles=["admin"]))
+
+    await scene.owner(add_admin)
+    admin = scene.auth("admin-a", scene.tenant)
+    imported = await scene.client.post(
+        "/v1/marketing/studies/import",
+        headers=admin,
+        json={
+            "csv": DRAFT_CSV,
+            "approved_by": "irb.office@nrc-research.example",
+            "approved_at": "2026-12-01T15:00:00+00:00",
+            "commit": True,
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    report = imported.json()
+    [row] = report["rows"]
+    study = await scene.client.get(f"/v1/marketing/studies/{row['study_id']}", headers=admin)
+
+    creative = await scene.creative(study_id=UUID(row["study_id"]))
+    refused = await scene.post(scene.body(creative, await scene.approve(creative)))
+
+    assert (report["committed"], report["internal_drafts"]) == (True, 1)
+    assert (row["result"], row["internal_draft"], row["missing_wording"]) == (
+        "created",
+        True,
+        ["approved_claims"],
+    )
+    assert study.status_code == 200, study.text
+    assert (study.json()["internal_draft"], study.json()["missing_wording"]) == (
+        True,
+        ["approved_claims"],
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "PUBLICATION_NOT_ALLOWED"
+    assert refused.json()["details"] == {
+        "reason": "STUDY_NOT_READY",
+        "missing": ["approved_claims"],
+    }
+    assert await _events(scene.connection, scene.world) == []
 
 
 async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> None:
