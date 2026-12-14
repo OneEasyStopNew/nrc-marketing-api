@@ -85,6 +85,17 @@ env:
   # version stays the one pinned in the code (META_GRAPH_VERSION).
   META_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback
   META_APP_MODE: development
+  # Threads (NRC-34), LinkedIn (NRC-36), X (NRC-71): ids and secrets from the optional Secrets
+  # below. Until they exist, connecting answers 501 and posts are BLOCKED (PUBLISHING_DISABLED).
+  # Callbacks go through API Gateway's /webhooks route like Meta's.
+  THREADS_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/threads/oauth/callback
+  THREADS_APP_MODE: development
+  LINKEDIN_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/linkedin/oauth/callback
+  LINKEDIN_APP_MODE: development
+  X_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/x/oauth/callback
+  # test_only: OctavoLab's staging X app and the test account @NRCConnectStg (Prabhu, 10 Dec).
+  # Production runs on NRC's own X app.
+  X_ACCESS_MODE: test_only
   # NRC-13: the data deletion callbacks answer with a status URL on this base (with the stage
   # name, as Meta reaches it). The callbacks are served under /webhooks/{meta,threads}/, which
   # reach the API like the OAuth callback (docs/meta-accounts.md).
@@ -124,9 +135,17 @@ env:
 #                        flow and seals the tokens; the connector worker publishes with them and
 #                        the ad spend sync job reads spend with them, and the post insights
 #                        job reads engagement with them.
+#   marketing-threads    THREADS_APP_ID, THREADS_APP_SECRET from nrc/stg/threads
+#                        (app_id, app_secret)
+#   marketing-linkedin   LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET from nrc/stg/linkedin
+#                        (client_id, client_secret)
+#   marketing-x          X_CLIENT_ID, X_CLIENT_SECRET from nrc/stg/x (client_id, client_secret)
+#                        These three are optional: the deploy skips an entry Secrets Manager
+#                        doesn't have, the pods start without it and that channel stays off.
+#                        The API runs the connect flows, the connector worker publishes.
 secrets:
-  api: [marketing-db-app, marketing-meta]
-  worker: [marketing-db-worker, marketing-meta]
+  api: [marketing-db-app, marketing-meta, marketing-threads, marketing-linkedin, marketing-x]
+  worker: [marketing-db-worker, marketing-meta, marketing-threads, marketing-linkedin, marketing-x]
   # The media and policy workers need no provider credentials.
   mediaWorker: [marketing-db-worker]
   policyWorker: [marketing-db-worker]
@@ -135,6 +154,7 @@ secrets:
   # The post insights job, the same way: marketing_worker and the sealed Page tokens.
   postInsights: [marketing-db-worker, marketing-meta]
   migrations: [marketing-db-admin]
+  optional: [marketing-threads, marketing-linkedin, marketing-x]
 
 api:
   # The ALB's TargetGroupBinding points at Service marketing-api:8000 (target type ip, health

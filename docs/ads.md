@@ -419,6 +419,22 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
   unit), `targeting_automation.advantage_audience == 0`, no `interests`, and the campaign's
   `special_ad_categories == []`; confirm the sandbox accepts a 1-mile and a 15-mile radius.
 
+## Alerts
+
+Defined in `deploy/monitoring/alerts.yaml`; each log line carries the run id.
+
+- `AdRunOutcomeUnknown` (`ad run outcome unknown run=... code=...`): open the run, wait
+  `ADS_IN_FLIGHT_GRACE_SECONDS`, then `POST /ad-runs/{id}/reconcile`. Never retry or activate
+  by hand first; reconcile reads Meta and never resends.
+- `AdPauseUnconfirmed` (the same line with `code=PAUSE_UNCONFIRMED`): the campaign may still
+  spend. Reconcile now; if it stays ACTIVE or UNKNOWN, pause the campaign in Ads Manager and
+  reconcile again so the run shows PAUSED.
+- `AdPauseRefused` (`auto-pause failed run=... code=...` or `re-pause after an overtaken
+  activation unconfirmed run=...`): Meta refused the pause (the run keeps its state with a
+  `state_code` such as `META_REFUSED`, `META_RATE_LIMITED` or `META_TOKEN_INVALID`). The sweep
+  tries again every `ADS_SWEEP_INTERVAL_SECONDS`, but pause the campaign in Ads Manager now,
+  then fix the cause (reconnect the ad account for a token error) and reconcile.
+
 ## Rollback
 
 NRC-54's recruitment results migration `5c2f8e1a9d34` downgrades to `301954e06776` (analytics
