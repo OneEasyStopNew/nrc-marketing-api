@@ -122,7 +122,7 @@ def verify(reply: JudgeReply, text: str, listed: Sequence[TextSpan]) -> tuple[Ir
     if judging.truncated(reply):
         raise judging.InvalidJudgeAnswerError(JudgeFailure.TRUNCATED)
     try:
-        answer = _Answer.model_validate_json(judging.unfenced(reply.raw))
+        answer = _Answer.model_validate_json(judging.unfenced_exact(reply.raw))
     except ValidationError:
         raise judging.InvalidJudgeAnswerError(JudgeFailure.MALFORMED) from None
     found: dict[tuple[int, int], IrbSuspicion] = {}

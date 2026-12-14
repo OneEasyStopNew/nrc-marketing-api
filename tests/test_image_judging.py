@@ -109,6 +109,16 @@ def test_a_valid_answer_is_accepted_even_in_a_code_fence() -> None:
     assert answers["REC-09"].result is RuleResultValue.PASS
 
 
+def test_prose_before_the_fenced_answer_is_skipped() -> None:
+    answers = _verify(f"I looked at the picture first.\n\n```json\n{_answer()}\n```")
+
+    assert set(answers) == {"REC-09", "REC-06"}
+
+
+def test_prose_only_is_malformed_for_an_image() -> None:
+    assert _failure("The picture shows nothing that breaks a rule.") is JudgeFailure.MALFORMED
+
+
 def test_a_fail_may_quote_visible_text_and_give_a_box() -> None:
     raw = _answer(result="FAIL", findings=[{"excerpt": "A cure", "box": [0.1, 0.1, 0.5, 0.2]}])
 
