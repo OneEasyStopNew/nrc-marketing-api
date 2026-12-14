@@ -14,6 +14,7 @@ from app.models.enums import (
     CallToAction,
     Channel,
     Language,
+    MediaKind,
     PostFormat,
     RecruitmentStatus,
     TitleSource,
@@ -197,8 +198,8 @@ class PostFormatOption(ApiModel):
     channel: Channel
     post_format: PostFormat
     has_image: bool = Field(
-        description="False for a text post: the caption is the whole post, with no image to "
-        "generate or attach, so the image fields below are null."
+        description="False for a text post (the caption is the whole post, so the image fields "
+        "below are null) and for a video format (media_kind says video; no image is generated)."
     )
     aspect_ratio: str | None
     width_px: int | None
@@ -212,8 +213,20 @@ class PostFormatOption(ApiModel):
         "(422, type not_on_channel). Instagram posts carry no link."
     )
     mime_type: str | None = Field(
-        description="The type generated images are stored as: image/png, or image/jpeg on "
-        "Instagram (it takes JPEG only). Null for a text post."
+        description="Image formats: the type generated images are stored as (image/png, or "
+        "image/jpeg on Instagram, which takes JPEG only). Video formats: the type the uploaded "
+        "video must be (video/mp4). Null for a text post."
+    )
+    media_kind: MediaKind | None = Field(
+        description="image: the version's image is generated or attached. video: the version "
+        "takes an uploaded video and is never generated. Null for a text post."
+    )
+    min_duration_seconds: int | None = Field(
+        description="Video formats: the shortest video the channel takes. Null otherwise."
+    )
+    max_duration_seconds: int | None = Field(
+        description="Video formats: the longest video the channel takes; uploads have their own "
+        "limit too (GET /assets/upload-limits). Null otherwise."
     )
 
 

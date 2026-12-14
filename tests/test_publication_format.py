@@ -308,6 +308,7 @@ def test_every_post_format_has_its_content_types_and_a_default_it_covers() -> No
         assert default in CONTENT_TYPES_BY_FORMAT[post_format]
         assert approved_content_type(post_format, None) is default
     assert CONTENT_TYPES_BY_FORMAT[PostFormat.STORY_IMAGE] == {ContentType.STORY}
+    assert CONTENT_TYPES_BY_FORMAT[PostFormat.SHORT_VIDEO] == {ContentType.SHORT_VIDEO}
     assert ContentType.STORY not in CONTENT_TYPES_BY_FORMAT[PostFormat.FEED_IMAGE]
     assert approved_content_type(PostFormat.FEED_IMAGE, ContentType.STORY) is None
     assert approved_content_type(PostFormat.STORY_IMAGE, ContentType.IMAGE) is None
