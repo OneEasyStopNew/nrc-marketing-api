@@ -269,7 +269,8 @@ async def decide(
     Raises:
         NotFoundError: no such creative or version visible to the caller, or a channel account
             the caller can't use (see _channel_accounts).
-        SelfApprovalError: the approver wrote or generated the content (separation is on).
+        SelfApprovalError: the approver wrote or generated the content (separation is on and
+            the caller does not act alone in one-person mode).
         ApprovalManifestMismatchError: the manifest changed since the reviewer loaded it.
         DecisionConflictError: another decision was recorded since (expected_sequence).
         ApprovalNotAllowedError: blockers, or missing or invalid adjudications.
@@ -297,11 +298,11 @@ async def decide(
     )
     state = with_channel_accounts(version_state, accounts)
     approving = body.decision is ApprovalDecision.APPROVE
-    if (
-        approving
-        and rules.require_separation
-        and ctx.principal.sub in state.manifest.creative.authors
-    ):
+    own_content = ctx.principal.sub in state.manifest.creative.authors
+    # One-person mode (NRC-65): a login holding every capability approves its own post; the
+    # stored permission policy says so (self_approved).
+    separation_required = rules.require_separation and not ctx.acts_alone
+    if approving and separation_required and own_content:
         raise SelfApprovalError()
     sha = manifest_sha256(state.manifest)
     if sha != body.manifest_sha256:
@@ -355,8 +356,10 @@ async def decide(
         permission_policy=PermissionPolicy(
             capability=Capability.APPROVAL_DECIDE.value,
             approver_roles=sorted(role.value for role in ctx.roles),
-            separation_required=rules.require_separation,
+            separation_required=separation_required,
             validity_days=rules.validity_days,
+            one_person_mode=ctx.acts_alone,
+            self_approved=approving and own_content,
         ).model_dump(mode="json"),
         expires_at=now + timedelta(days=rules.validity_days) if approving else None,
         post_for_ad=post_for_ad.post_for_ad,

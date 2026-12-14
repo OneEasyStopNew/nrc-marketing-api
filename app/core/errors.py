@@ -539,7 +539,7 @@ class FeatureNotAvailableError(AppError):
 
 class AdNotAllowedError(ConflictError):
     # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
-    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,
+    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, SPEND_CAP_MISSING,
     # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED, AD_COPY_NOT_ALLOWED); the audience and copy
     # reasons are AdRefusalReason and add details.rule and details.evidence.
     code = "AD_NOT_ALLOWED"
