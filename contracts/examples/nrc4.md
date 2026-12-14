@@ -50,7 +50,7 @@ All paths are under `/v1/marketing`, tag `policy`.
 | Role | Can do |
 |---|---|
 | `policy_admin` | Read everything, register sources, create bundles, edit, review clause, rule, interpretation and example nodes, their edges and quoted or prohibited wording, `submit`, `return_to_draft`, `build`, `activate`, `rollback`, `retire`, and see proposed rules (`include_proposals=true`) |
-| `policy_approver` | Read everything, see proposed rules (`include_proposals=true`), review exception and disclosure nodes, `except_when` edges and `STUDY_APPROVED_WORDING` pointers, `approve`, `reject`, `return_to_draft` |
+| `policy_approver` | Read everything, see proposed rules (`include_proposals=true`), review exception, disclosure and interpretation nodes, `except_when` edges and `STUDY_APPROVED_WORDING` pointers, `approve`, `reject`, `return_to_draft` |
 | `creator`, `reviewer`, others | No policy routes: `403 FORBIDDEN` |
 
 Approval and activation are separate (policy bundle decision D-16): `policy_admin` cannot

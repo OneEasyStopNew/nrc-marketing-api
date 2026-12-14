@@ -9,7 +9,9 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.models import ChannelAccount
-from app.models.channel_accounts import AccountState
+from app.models.channel_accounts import AccountChannel, AccountState
+from app.services.channel_capabilities import threads as threads_record
+from app.services.channel_capabilities import x as x_record
 from tests.conftest import AuthHeaders, World, bind_test_tenant
 from tests.social_world import (
     API,
@@ -356,15 +358,20 @@ async def test_connections_reconnects_and_state_changes_are_kept_as_history(
 
 
 @pytest.mark.parametrize(
-    ("state", "availability", "can_publish"),
+    ("state", "availability", "connection_state", "can_publish"),
     [
-        (AccountState.CONNECTED, "available", True),
-        (AccountState.TEST_ONLY, "test_only", True),
-        (AccountState.PENDING_APP_REVIEW, "app_review_pending", False),
-        (AccountState.PERMISSION_MISSING, "scope_missing", False),
-        (AccountState.EXPIRED, "expired", False),
-        (AccountState.REVOKED, "revoked", False),
-        (AccountState.DISCONNECTED, "disconnected", False),
+        (AccountState.CONNECTED, "available", "ready", True),
+        (AccountState.TEST_ONLY, "test_only", "test_only", True),
+        (
+            AccountState.PENDING_APP_REVIEW,
+            "app_review_pending",
+            "waiting_for_platform_approval",
+            False,
+        ),
+        (AccountState.PERMISSION_MISSING, "scope_missing", "scope_missing", False),
+        (AccountState.EXPIRED, "expired", "expired", False),
+        (AccountState.REVOKED, "revoked", "revoked", False),
+        (AccountState.DISCONNECTED, "disconnected", "disconnected", False),
     ],
 )
 async def test_account_capabilities_name_each_state(
@@ -374,6 +381,7 @@ async def test_account_capabilities_name_each_state(
     social: SocialWorld,
     state: AccountState,
     availability: str,
+    connection_state: str,
     can_publish: bool,
 ) -> None:
     account = await add_account(connection, api_a.tenant_id, name="Synthetic Page", state=state)
@@ -389,6 +397,9 @@ async def test_account_capabilities_name_each_state(
         availability,
         can_publish,
     )
+    # Facebook is in the publish flow, so publishing_available follows the account state.
+    assert body["connection_state"] == connection_state
+    assert body["publishing_available"] is can_publish
     built = ["text", "image", "multi_image", "short_video", "story"]
     assert body["publishable_content_types"] == (built if can_publish else [])
     assert body["capability_stale"] is False
@@ -426,7 +437,7 @@ async def test_capabilities_flag_an_account_connected_under_an_older_record(
     assert instagram.json()["capability_stale"] is False
 
 
-async def test_registry_lists_all_eight_networks(
+async def test_registry_lists_all_nine_networks(
     client: httpx.AsyncClient, api_a: Api, social: SocialWorld
 ) -> None:
     response = await client.get(f"{API}/channel-capabilities", headers=api_a.headers("creator-a"))
@@ -441,6 +452,7 @@ async def test_registry_lists_all_eight_networks(
         "youtube",
         "pinterest",
         "snapchat",
+        "x",
     ]
 
 
@@ -487,3 +499,123 @@ async def test_new_tables_are_tenant_isolated_with_least_privilege(
         "social_entitlements": {"SELECT"},
         "social_access_events": {"SELECT", "INSERT"},
     }
+
+
+async def test_the_accounts_list_shows_ready_meta_accounts_and_channels_waiting_for_approval(
+    client: httpx.AsyncClient, connection: AsyncConnection, api_a: Api, social: SocialWorld
+) -> None:
+    # NRC-31 done-when: Facebook and Instagram ready; a test channel waiting for approval.
+    threads = await add_account(
+        connection,
+        api_a.tenant_id,
+        name="Synthetic Threads",
+        channel=AccountChannel.THREADS,
+        capability_version=threads_record.RECORD.version,
+    )
+    waiting = await add_account(
+        connection,
+        api_a.tenant_id,
+        name="Synthetic Threads In Review",
+        channel=AccountChannel.THREADS,
+        state=AccountState.PENDING_APP_REVIEW,
+        capability_version=threads_record.RECORD.version,
+    )
+    x_account = await add_account(
+        connection,
+        api_a.tenant_id,
+        name="Synthetic X",
+        channel=AccountChannel.X,
+        capability_version=x_record.RECORD.version,
+    )
+
+    response = await client.get(f"{API}/channel-accounts", headers=api_a.headers("admin-a"))
+
+    assert response.status_code == 200, response.text
+    shown = {
+        item["id"]: (item["connection_state"], item["publishing_available"], item["can_publish"])
+        for item in response.json()["items"]
+    }
+    assert shown[str(social.a_fb)] == ("ready", True, True)
+    assert shown[str(social.a_ig)] == ("ready", True, True)
+    # Connected and the account allows it, but nothing sends Threads publications yet.
+    assert shown[str(threads)] == ("connected", False, True)
+    assert shown[str(waiting)] == ("waiting_for_platform_approval", False, False)
+    # X has no approved developer app: even a CONNECTED row waits and never publishes.
+    assert shown[str(x_account)] == ("waiting_for_platform_approval", False, True)
+
+
+async def test_publishing_to_an_x_account_is_refused_while_waiting_for_platform_approval(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    api_a: Api,
+    social: SocialWorld,
+    world: World,
+) -> None:
+    x_account = await add_account(
+        connection,
+        api_a.tenant_id,
+        name="Synthetic X",
+        channel=AccountChannel.X,
+        capability_version=x_record.RECORD.version,
+    )
+    await api_a.team("Brand X", [x_account], ["publisher-a"], "publish")
+
+    check = await client.post(
+        f"{API}/publish-checks",
+        headers=api_a.headers("publisher-a"),
+        json={
+            "account_id": str(x_account),
+            "content_type": "text",
+            "study_id": str(world.a.study_id),
+        },
+    )
+    capabilities = await client.get(
+        f"{API}/channel-accounts/{x_account}/capabilities", headers=api_a.headers("admin-a")
+    )
+
+    assert check.status_code == 200, check.text
+    assert check.json()["allowed"] is False
+    assert check.json()["reason"] == "ACCOUNT_NOT_PUBLISHABLE"
+    assert check.json()["details"] == {
+        "availability": "app_review_pending",
+        "state": "CONNECTED",
+        "connection_state": "waiting_for_platform_approval",
+    }
+    body = capabilities.json()
+    assert (body["network"], body["connection_state"], body["publishing_available"]) == (
+        "x",
+        "waiting_for_platform_approval",
+        False,
+    )
+    assert body["publishable_content_types"] == []
+
+
+async def test_the_registry_says_which_channels_this_app_publishes_to(
+    client: httpx.AsyncClient, api_a: Api, social: SocialWorld
+) -> None:
+    response = await client.get(f"{API}/channel-capabilities", headers=api_a.headers("admin-a"))
+
+    assert response.status_code == 200, response.text
+    items = {item["network"]: item for item in response.json()["items"]}
+    assert {n: (i["status"], i["publishing_available"]) for n, i in items.items()} == {
+        "facebook": ("ready", True),
+        "instagram": ("ready", True),
+        "threads": ("not_built", False),
+        "tiktok": ("not_built", False),
+        "linkedin": ("not_built", False),
+        "youtube": ("not_built", False),
+        "pinterest": ("not_built", False),
+        "snapchat": ("not_built", False),
+        "x": ("waiting_for_platform_approval", False),
+    }
+    assert items["facebook"]["status_reason"] is None
+    assert items["instagram"]["publishable_content_types"] == [
+        "image",
+        "multi_image",
+        "short_video",
+        "story",
+    ]
+    # Threads formats are built, but publishing is not available, so none are offered.
+    assert items["threads"]["publishable_content_types"] == []
+    assert items["x"]["status_reason"].startswith("Waiting for platform access")
+    assert items["x"]["text_max_chars"] == 280

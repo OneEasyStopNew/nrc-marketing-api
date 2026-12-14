@@ -164,6 +164,7 @@ def _target(subject: ValidationSubject, caption: str) -> validations.Target | No
         channel=subject.channel,
         post_format=subject.post_format,
         facts=subject.study_facts,
+        study_id=subject.study_id,
         snapshot_id=subject.study_snapshot_id,
         snapshot_version=subject.study_snapshot_version,
     )

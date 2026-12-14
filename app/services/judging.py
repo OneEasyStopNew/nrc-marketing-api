@@ -51,7 +51,16 @@ MAX_EVIDENCE_ITEMS: Final = 40
 MAX_EXCERPT_CHARS: Final = 600
 # Stop reasons that mean the answer was cut off (Bedrock Converse, and the simulator).
 _TRUNCATED: Final = frozenset({"max_tokens", "length"})
+# A fence on its own lines, with any language tag, so a ```text block earlier in the reply is a
+# block of its own and its closing fence is never read as the opener of the next one.
+_FENCED_JSON: Final = re.compile(
+    r"^[ \t]*```[A-Za-z0-9]*[ \t]*\n(?P<body>.*?)\n[ \t]*```[ \t]*$", re.DOTALL | re.MULTILINE
+)
+# The whole reply is one fenced block, or none: for answers where nothing else may surround it.
 _FENCE: Final = re.compile(r"\A```(?:json)?\s*\n(?P<body>.*)\n```\Z", re.DOTALL)
+# Braces in prose before the answer each cost one failed decode; a reply is at most a few thousand
+# tokens, and this bounds the work on one that is all braces.
+_MAX_OBJECT_CANDIDATES: Final = 20
 # Text that addresses the checker instead of the reader. Linear patterns, input capped upstream.
 _AIMED_AT_CHECKER: Final = re.compile(
     r"\b(?:ignore|disregard|forget|override)\b[^.\n]{0,40}\b(?:instructions?|rules?|polic(?:y|ies)"
@@ -265,11 +274,37 @@ def parse_answer(raw: str) -> JudgeAnswer:
         raise InvalidJudgeAnswerError(JudgeFailure.MALFORMED) from None
 
 
-def unfenced(raw: str) -> str:
-    # Some models wrap JSON in a code fence; nothing else around it is accepted.
+def unfenced_exact(raw: str) -> str:
+    # The IRB check's rule (NRC-67): a model may wrap the JSON in a code fence; nothing else
+    # around it is accepted.
     text = raw.strip()
     fenced = _FENCE.match(text)
     return fenced["body"] if fenced else text
+
+
+def unfenced(raw: str) -> str:
+    # Some models wrap the JSON in a code fence and some explain first (Sonnet does). The answer
+    # is the one fenced block that holds a JSON object, else the one complete JSON object in the
+    # reply. Two or more are ambiguous (the model may be quoting a block from the clip's own text,
+    # which is data), so the reply comes back whole and the parse rejects it. The schema, rule and
+    # evidence checks still decide whether the single block is accepted.
+    blocks = [m["body"] for m in _FENCED_JSON.finditer(raw) if m["body"].lstrip().startswith("{")]
+    if blocks:
+        return blocks[0] if len(blocks) == 1 else raw.strip()
+    decoder = json.JSONDecoder()
+    objects: list[str] = []
+    start = raw.find("{")
+    for _ in range(_MAX_OBJECT_CANDIDATES):
+        if start == -1:
+            break
+        try:
+            _, end = decoder.raw_decode(raw, start)
+        except json.JSONDecodeError:
+            start = raw.find("{", start + 1)
+            continue
+        objects.append(raw[start:end])
+        start = raw.find("{", end)
+    return objects[0] if len(objects) == 1 else raw.strip()
 
 
 def truncated(reply: JudgeReply) -> bool:
@@ -293,21 +328,29 @@ def _check_answer(result: JudgeRuleAnswer, text: str, context: JudgeContext) -> 
     return result.model_copy(update={"findings": located})
 
 
-def _locate(finding: JudgeFinding, text: str) -> JudgeFinding:
-    """The finding with code-point offsets of its quote in the text.
+def quote_span(excerpt: str, start: int, end: int, text: str) -> tuple[int, int]:
+    """The code-point offsets of a quote in the text.
 
     The quote must appear verbatim, or the answer is invalid (BAD_SPAN). Models quote reliably
     but count characters badly (the judge evaluation, 26 Nov: most spans from three of four models
     were off), so wrong offsets for an exact quote are replaced, taking the occurrence nearest the
     model's start when the quote appears more than once.
     """
-    if text[finding.start : finding.end] == finding.excerpt:
-        return finding
-    starts = [match.start() for match in re.finditer(re.escape(finding.excerpt), text)]
+    if text[start:end] == excerpt:
+        return start, end
+    starts = [match.start() for match in re.finditer(re.escape(excerpt), text)]
     if not starts:
         raise InvalidJudgeAnswerError(JudgeFailure.BAD_SPAN)
-    start = min(starts, key=lambda position: abs(position - finding.start))
-    return finding.model_copy(update={"start": start, "end": start + len(finding.excerpt)})
+    nearest = min(starts, key=lambda position: abs(position - start))
+    return nearest, nearest + len(excerpt)
+
+
+def _locate(finding: JudgeFinding, text: str) -> JudgeFinding:
+    # The finding with the offsets of its quote in the text.
+    start, end = quote_span(finding.excerpt, finding.start, finding.end, text)
+    if (start, end) == (finding.start, finding.end):
+        return finding
+    return finding.model_copy(update={"start": start, "end": end})
 
 
 def aimed_at_checker(text: str) -> bool:

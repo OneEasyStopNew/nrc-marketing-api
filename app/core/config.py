@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal
 
 from pydantic import (
     BaseModel,
@@ -12,9 +12,9 @@ from pydantic import (
     Field,
     HttpUrl,
     SecretStr,
+    UrlConstraints,
     ValidationInfo,
     field_validator,
-    model_validator,
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -28,12 +28,13 @@ MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # A DNS host name, lower case (ADS_APPLY_HOSTS).
 _HOSTNAME: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.ASCII)
-# NRC-52: off (default, nothing is sent), simulator (labelled, local/demo only) or live.
+_WHOLE_WORD_TERM: Final = re.compile(r"\w(?:.*\w)?", re.DOTALL)
+# NRC-52: off (default, nothing is sent), simulator (labelled, never production) or live.
 AdsMode = Literal["off", "simulator", "live"]
 
 
 class AdSitePreset(BaseModel):
-    # A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets).
+    # A study site an ad may target by radius. The label must equal a site name of the study.
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -42,14 +43,53 @@ class AdSitePreset(BaseModel):
     longitude: Decimal = Field(ge=-180, le=180, max_digits=10, decimal_places=6)
 
 
+HttpsUrl = Annotated[HttpUrl, UrlConstraints(max_length=2048, allowed_schemes=["https"])]
+MAX_POLICY_REVIEW_LINKS: Final = 10
+
+
+class PolicyReviewLinkSetting(BaseModel):
+    # A page of Meta's rules the weekly review reminder points people to (NRC-70).
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str = Field(min_length=1, max_length=120)
+    url: HttpsUrl
+
+
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
 LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
 # The types app.services.media can decode (app.core.media_types).
 SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS)
 SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS)
+# A folder prefix in S3 (1 to 200 characters): safe-character segments, each followed by "/".
+_S3_FOLDER_PREFIX: Final = re.compile(r"(?=.{1,200}\Z)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/")
 # YouTube's resumable upload takes chunks in multiples of 256 KiB (all but the last).
 YOUTUBE_CHUNK_UNIT: Final = 262_144
+
+
+_SIMULATOR_SWITCHES: Final = frozenset(
+    {
+        "malware_scan_mode",
+        "publishing_mode",
+        "ads_mode",
+        "validation_model_mode",
+        "image_validation_mode",
+        "video_validation_mode",
+    }
+)
+
+
+def refuse_outside_development(switch: str, info: ValidationInfo) -> None:
+    # A field check, not a model_validator: pydantic echoes a model validator's whole input in its
+    # error, which would print HIGGSFIELD_API_KEY at start-up. APP_ENV is declared before every
+    # switch, so it is already validated (and absent from info.data if it failed).
+    app_env = info.data.get("app_env")
+    if app_env is not None and app_env not in NON_PRODUCTION_ENVS:
+        raise ValueError(
+            f"{switch} cannot be used when APP_ENV={app_env!r}; "
+            "set APP_ENV=local (or demo) for development"
+        )
 
 
 class EmbeddingSettings(BaseSettings):
@@ -77,14 +117,12 @@ class EmbeddingSettings(BaseSettings):
     bedrock_timeout_seconds: float = Field(default=10, gt=0, le=60)
     bedrock_max_retries: int = Field(default=3, ge=0, le=10)
 
-    @model_validator(mode="after")
-    def _simulated_embeddings_only_outside_production(self) -> Self:
-        if self.embedding_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
-            raise ValueError(
-                f"EMBEDDING_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        return self
+    @field_validator("embedding_mode")
+    @classmethod
+    def _simulated_embeddings_only_outside_production(cls, value: str, info: ValidationInfo) -> str:
+        if value == "simulator":
+            refuse_outside_development("EMBEDDING_MODE=simulator", info)
+        return value
 
 
 class RetrievalSettings(EmbeddingSettings):
@@ -200,6 +238,8 @@ class Settings(RetrievalSettings):
     # answers a retryable 503 instead of hanging the request. It becomes lock_timeout in whole
     # milliseconds, where 0 means no timeout at all, so the floor is 1 ms.
     job_cancel_lock_timeout_seconds: float = Field(default=2.0, ge=0.001, le=30)
+    # The same for an operator replay or settle (POST /jobs/{id}/replay, /settle).
+    job_operation_lock_timeout_seconds: float = Field(default=2.0, ge=0.001, le=30)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
     # Retry and poll backoff per event: doubles from the base up to the max, with jitter.
     worker_backoff_base_seconds: float = Field(default=2.0, gt=0, le=60)
@@ -207,8 +247,53 @@ class Settings(RetrievalSettings):
     worker_lease_seconds: int = Field(default=60, ge=LEASE_MIN_SECONDS, le=LEASE_MAX_SECONDS)
     # Events one worker leases and runs, one at a time, before it polls again.
     worker_max_events_per_run: int = Field(default=10, ge=1, le=100)
+    # How many events of one job class may hold a live lease at once, across every connector
+    # worker (NRC-6). Placeholders until the provider quotas are known (Vishnu; Higgsfield Q7):
+    # generation matches GENERATION_MAX_IN_FLIGHT_PER_PROVIDER.
+    generation_max_concurrent_events: int = Field(default=4, ge=1, le=100)
+    validation_max_concurrent_events: int = Field(default=8, ge=1, le=100)
+    publication_max_concurrent_events: int = Field(default=4, ge=1, le=100)
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
+    # Video generation (NRC-10) has its own settings, apart from the image ones above: only
+    # GENERATION_GLOBAL_BUDGET_USD is shared, during development, so testing can't exhaust it
+    # (Firoz, 9 Dec 2026). Remove that sharing when staging has its own video budget.
+    # The default video model, used when a job names none.
+    video_model: str | None = None
+    # Video models a caller may choose, each pinned in PINNED_VIDEO_MODELS, in this order. Empty
+    # means only VIDEO_MODEL (none when that is unset); otherwise it must include VIDEO_MODEL.
+    video_models: Annotated[tuple[str, ...], NoDecode] = ()
+    # Active jobs and daily credits per tenant, and the credits one clip takes. Recommended values
+    # (Firoz, 10 Dec; Vishnu owns the production figures): a clip costs $0.30 to $2.50 against $0.09
+    # at most for an image, so it takes 10 credits and a tenant gets 3 clips a day.
+    video_max_active_jobs_per_tenant: int = Field(default=1, ge=1, le=20)
+    video_daily_credit_ceiling_per_tenant: int = Field(default=30, ge=0, le=1000)
+    video_credits_per_clip: int = Field(default=10, ge=1, le=100)
+    # Clips one provider may run at once, across tenants and workers (like the image setting). A
+    # clip takes minutes and costs up to $2.50, so the default is low until Higgsfield's
+    # concurrency quota is confirmed (follow-ups Q7, owner Prabhu).
+    video_max_in_flight_per_provider: int = Field(default=2, ge=1, le=100)
+    # How long past its deadline an accepted clip may stay queued or in progress at the provider
+    # before it is parked as UNKNOWN for review (the image setting's counterpart).
+    video_accepted_grace_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # A clip is streamed to a temp file (and from it to S3), not held in memory; the worker needs
+    # this much temp disk per clip in flight. 100 MiB is the upload limit.
+    video_max_output_bytes: int = Field(default=104_857_600, ge=1_048_576, le=524_288_000)
+    # Like generation_max_attempts and generation_deadline_seconds, stored on each job when it is
+    # accepted. A clip takes minutes to generate, so the deadline is longer than an image's.
+    video_max_attempts: int = Field(default=3, ge=1, le=10)
+    video_deadline_seconds: int = Field(default=1800, ge=60, le=86_400)
+    # Rollout switch (Firoz, NRC-10): wraps a video brief in video-audio-v1 or video-silent-v1
+    # (app.services.providers.prompt_templates). Off sends the brief as typed. The API and the
+    # worker must get the same value, from the same chart env. Remove once Vishnu has reviewed the
+    # wording in the PR: delete this setting and the gate where the video prompt is built, and keep
+    # the tests of the off path.
+    video_prompt_templates_enabled: bool = False
+    # Per-clip cost cap in USD ($2.50, Firoz, 9 Dec 2026). Admission refuses a clip above it
+    # (COST_ABOVE_LIMIT) from the catalogue rates, and GET /video-models offers only the lengths
+    # that fit. The video job path also checks the live estimate against it before submitting.
+    # Ten dollars bounds a typo.
+    video_max_cost_usd_per_clip: Decimal = Field(default=Decimal("2.50"), gt=0, le=10)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
     # The default image model, used when a job names none.
     higgsfield_model: str | None = None
@@ -267,6 +352,14 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # This API's public base URL as Meta reaches it, with any API Gateway stage path. The data
+    # deletion callbacks (NRC-13) answer with a status URL built from it and answer 501 while it
+    # is unset. Deauthorize needs only the app secret.
+    public_api_base_url: HttpUrl | None = None
+    # Post insights permissions (NRC-45): when on, the organic login also asks for read_insights
+    # and instagram_manage_insights. Optional: an account connects without them, and the post
+    # insights job records PERMISSION_MISSING. Turn on only once the Meta app has them.
+    meta_insights_scopes_enabled: bool = False
     # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
     # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
@@ -297,6 +390,21 @@ class Settings(RetrievalSettings):
     ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
     # Pacing alert: spend at least this many percent above the prorated budget.
     ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
+    # Post insights (NRC-45): engagement of published Facebook Page posts and Instagram media.
+    # Off unless set: the scheduled job (python -m app.workers.post_insights) then exits at once.
+    post_insights_enabled: bool = False
+    # Posts published within this many days are collected; older ones keep their last figures.
+    post_insights_backfill_days: int = Field(default=28, ge=1, le=90)
+    # A post is collected again this long after its last collection (Meta refreshes most post
+    # metrics about once a day).
+    post_insights_interval_seconds: int = Field(default=21_600, ge=900, le=86_400)
+    # Posts one scheduled run collects, one after another.
+    post_insights_batch_size: int = Field(default=200, ge=1, le=1000)
+    # Graph calls one run may make for one connected account; the rest wait for the next run.
+    post_insights_account_call_budget: int = Field(default=60, ge=1, le=1000)
+    # Backoff after a failed collection: doubles from the base up to the max.
+    post_insights_retry_base_seconds: int = Field(default=900, ge=60, le=86_400)
+    post_insights_retry_max_seconds: int = Field(default=86_400, ge=60, le=604_800)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
@@ -418,14 +526,45 @@ class Settings(RetrievalSettings):
     threads_app_mode: Literal["development", "in_review", "live"] = "development"
     threads_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
 
+    # X (NRC-71). OAuth 2.0 client id and secret of NRC's X app (console.x.com, "Web App"
+    # type, a confidential client). Connecting answers 501 until id, secret, callback URL,
+    # WEB_APP_URL and TOKEN_ENCRYPTION_KEY are all set. See docs/x-accounts.md.
+    x_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,128}$")
+    x_client_secret: SecretStr | None = None
+    x_api_base_url: HttpUrl = HttpUrl("https://api.x.com")
+    x_authorize_url: HttpUrl = HttpUrl("https://x.com/i/oauth2/authorize")
+    # This API's /webhooks/x/oauth/callback, exactly as in the X app's callback URLs.
+    x_oauth_redirect_uri: HttpUrl | None = None
+    # waiting: no X platform access yet, accounts show waiting_for_platform_approval and nothing
+    # is published. test_only (staging): only the X accounts in X_TEST_USER_IDS publish. live is
+    # not enabled yet and behaves as waiting until NRC's own X app and release evidence exist.
+    x_access_mode: Literal["waiting", "test_only", "live"] = "waiting"
+    # X user ids (numeric, as X returns them) of the test accounts, comma separated. Only read in
+    # test_only; any other account that connects stays waiting.
+    x_test_user_ids: Annotated[tuple[str, ...], NoDecode] = ()
+    x_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
     # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
     # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
-    # Marketing API in memory (APP_ENV=local or demo only). live: the Marketing API on the social
-    # set's bound ad account.
+    # Marketing API in memory (local, demo and staging; never production). live: the Marketing
+    # API on the social set's bound ad account.
     ads_mode: AdsMode = "off"
     # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
-    # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
+    # ..}}. Empty means no ad can be targeted. A preset's label must equal a site name in the
+    # study's facts, or the preset is refused for that study (NRC-53).
     ads_site_presets: dict[str, AdSitePreset] = Field(default_factory=dict)
+    # Audience bounds (NRC-53). Ages: Meta's range is 13..65 (65 means 65+); NRC allows adults
+    # only. Radius: Meta takes 0.63..50 miles, whole miles here. The database checks `ages` (18..65)
+    # and `radius` (1..50) on ad_runs, so a setting cannot go outside them.
+    ads_audience_min_age: int = Field(default=18, ge=18, le=65)
+    ads_audience_max_age: int = Field(default=65, ge=18, le=65)
+    ads_audience_min_radius_miles: int = Field(default=1, ge=1, le=50)
+    ads_audience_max_radius_miles: int = Field(default=50, ge=1, le=50)
+    # Interest targeting is closed: no interest is accepted until Vishnu supplies the deny list.
+    # When opened, a request interest matching one of the deny terms (whole words, lower case,
+    # comma separated) is still refused.
+    ads_interests_allowed: bool = False
+    ads_interest_deny_terms: Annotated[tuple[str, ...], NoDecode] = ()
     # Hosts an ad's apply link may point to (NRC-63 seam), comma separated, e.g.
     # apply.example.org. Empty: no apply link and no campaign code is accepted.
     ads_apply_hosts: Annotated[tuple[str, ...], NoDecode] = ()
@@ -442,6 +581,25 @@ class Settings(RetrievalSettings):
     # How often the connector worker pauses ads of studies that stopped recruiting, and ads
     # still running in a tenant that pressed the emergency stop.
     ads_sweep_interval_seconds: float = Field(default=300, gt=0, le=86_400)
+
+    # Meta's rule pages the weekly "review Meta's ad rules" reminder links to (JSON list of
+    # {"label", "url"}), and how many days pass before a login that dismissed it is asked again
+    # (NRC-70).
+    meta_policy_review_links: tuple[PolicyReviewLinkSetting, ...] = Field(
+        default=(
+            PolicyReviewLinkSetting(
+                label="Meta's advertising standards",
+                url=HttpUrl("https://transparency.meta.com/policies/ad-standards/"),
+            ),
+            PolicyReviewLinkSetting(
+                label="Meta's community standards",
+                url=HttpUrl("https://transparency.meta.com/policies/community-standards/"),
+            ),
+        ),
+        min_length=1,
+        max_length=MAX_POLICY_REVIEW_LINKS,
+    )
+    policy_review_reminder_interval_days: int = Field(default=7, ge=1, le=90)
 
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
@@ -481,6 +639,55 @@ class Settings(RetrievalSettings):
     # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
     # The default is a placeholder until the product owner sets the real figure.
     image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
+    # Video validation (NRC-9): "off" answers 501; "simulator" (labelled SIMULATED, local and demo
+    # only) and "live" (Amazon Transcribe, Textract and a Bedrock video model, never falling back
+    # to the simulator) admit the request and queue a job. Live needs AWS_S3_BUCKET,
+    # VALIDATION_MODEL_MODE=live and BEDROCK_VIDEO_MODEL_ID (app.services.providers.video).
+    video_validation_mode: Literal["off", "simulator", "live"] = "off"
+    # One of app.services.providers.video.SUPPORTED_BEDROCK_VIDEO_MODEL_IDS.
+    bedrock_video_model_id: str | None = None
+    # Where Amazon Transcribe writes its result JSON, in AWS_S3_BUCKET. Ends with "/".
+    video_transcript_s3_prefix: str = "video-transcripts/"
+    # How long one transcription may take, polling included. A job still running at the deadline
+    # fails retryably, and the retry finds the same Transcribe job by its name.
+    video_transcribe_timeout_seconds: int = Field(default=240, ge=30, le=1800)
+    # The language floor (Vishnu, 10 Dec): Transcribe is offered only English and Spanish, so
+    # speech in another language can come back as English words. The speech counts as clearly in a
+    # supported language only when it has at least this many words, their mean confidence is at
+    # least the second value, and no more than the fourth share of them is below the third. Else a
+    # second Transcribe job with no language restriction names the languages, and the run says
+    # UNABLE_TO_ASSESS when that job names an unsupported one or fails. The defaults are strict on
+    # purpose: they are a first guess until measured on the staging clips (unsupported, mixed,
+    # silent and accented speech). Owner Firoz; each one decides a result, so each is in the
+    # video reuse key and the transcript checkpoint's tool version.
+    video_language_min_words: int = Field(default=5, ge=1, le=1000)
+    video_language_min_mean_confidence: float = Field(default=0.90, gt=0, le=1)
+    video_language_low_word_confidence: float = Field(default=0.50, gt=0, le=1)
+    video_language_max_low_word_share: float = Field(default=0.0, ge=0, lt=1)
+    # Connect and read timeout per video model call (one attempt: the job retries), and the cap on
+    # the answer's tokens. The job renews its lease before the call, so in live mode the timeout
+    # must be below WORKER_LEASE_SECONDS (default 60) or the worker refuses to start; 45 fits.
+    video_model_timeout_seconds: float = Field(default=45, gt=0, le=300)
+    video_model_max_output_tokens: int = Field(default=4000, ge=256, le=8000)
+    # Go-live cost cap (Prabhu's cost check, 10 Dec 2026): a video whose estimated cost per video
+    # minute (model, Textract on every sampled frame, Transcribe) is above this fails the job
+    # before any paid call, with VIDEO_COST_ABOVE_LIMIT and no retry. A clip under a minute is
+    # priced as a whole minute. Production sets it in values-production.
+    video_max_cost_usd_per_minute: Decimal = Field(default=Decimal("0.50"), gt=0, le=100)
+    # Prices the estimate uses for the two services whose adapters report no cost (the model's own
+    # price is in providers.pegasus.PEGASUS_PRICES). On-demand, us-east-1, from the AWS price list
+    # read on 2 Dec 2026 (scripts/data/video_eval_prices.json); Transcribe bills at least 15 s.
+    # Re-check before relying on them for a budget.
+    video_textract_usd_per_page: Decimal = Field(default=Decimal("0.0015"), ge=0, le=1)
+    video_transcribe_usd_per_second: Decimal = Field(default=Decimal("0.0001"), ge=0, le=1)
+    # Video validations queued or running at once per tenant (separate from the image limit: a
+    # video runs ffmpeg, transcription and several model calls, so it is far heavier).
+    # The default is a pilot placeholder until the product owner (Vishnu) sets the real quota.
+    video_validation_max_active_jobs_per_tenant: int = Field(default=2, ge=1, le=20)
+    # Video validations a tenant may queue in 24 hours: each pays for transcription and model
+    # calls, and the active-jobs cap only bounds concurrency. Also a pilot placeholder until
+    # Vishnu sets the real per-tenant quota.
+    video_validation_max_jobs_per_tenant_per_day: int = Field(default=20, ge=1, le=10000)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)
@@ -488,12 +695,28 @@ class Settings(RetrievalSettings):
     # Judge calls per validation when the answer fails verification (provider errors are retried
     # by the job, not here).
     validation_model_max_attempts: int = Field(default=2, ge=1, le=3)
+    # "Check IRB" (NRC-67): one more judge call per checked text, asking for names the IRB lists
+    # miss. Needs VALIDATION_MODEL_MODE on; its result only suggests, never changes an outcome.
+    # Temporary switch: owner Firoz; off until the labelled cases pass, removed after the go-live
+    # review of NRC-67. To undo: delete this setting, the "irb_model" part of reuse_key, the
+    # branch in the validation and image jobs and its tests (the off-path tests stay until then).
+    irb_model_check: bool = False
     # A validation job's tries after throttling or timeouts, and how long it may take in all;
     # after either, the run is stored as needing review (never PASS).
     validation_job_max_attempts: int = Field(default=5, ge=1, le=20)
     validation_job_deadline_seconds: int = Field(default=600, ge=60, le=86_400)
     # Brief and caption validations queued or running at once per tenant; each may call the model.
     validation_max_active_jobs_per_tenant: int = Field(default=20, ge=1, le=200)
+    # Spend caps on policy validation (Prabhu's go-live figures, 10 Dec 2026). A model or OCR
+    # call whose worst-case estimate is above the per-check cap is never made (the run needs
+    # review, VALIDATION_COST_LIMIT). Upper bounds stop a typo (an extra zero) lifting a cap.
+    validation_max_cost_usd_per_check: Decimal = Field(default=Decimal("0.05"), ge=0, le=1)
+    # Recorded validation spend per tenant in the last 24 hours (the generation credit window)
+    # plus the new jobs' worst case; past it a request gets 429 VALIDATION_DAILY_BUDGET_REACHED.
+    validation_daily_budget_usd_per_tenant: Decimal = Field(default=Decimal(15), ge=0, le=1000)
+    # Video validation cap per minute of video. Validated only: nothing enforces it until video
+    # validation (Firoz's #57) is merged and wired to it.
+    video_validation_max_cost_usd_per_minute: Decimal = Field(default=Decimal("0.50"), ge=0, le=10)
     # Client uploads (NRC-3). Final limits come from the product owner; these are the defaults.
     # Presigned upload URLs share the 15-minute S3 cap above.
     upload_url_ttl_seconds: int = Field(default=600, ge=60, le=900)
@@ -530,6 +753,27 @@ class Settings(RetrievalSettings):
     # Address-space limit for each probe or decode child (POSIX workers; ignored on Windows,
     # where local development runs). The pod's own limit stays the outer bound.
     video_tool_memory_bytes: int = Field(default=2_147_483_648, ge=268_435_456, le=17_179_869_184)
+    # Video validation (NRC-9) reads the on-screen text of one frame every this many milliseconds.
+    # 1000 means a disclosure shown for 3 s is seen in about 3 samples; a coarser interval makes
+    # the disclosure-duration check say it cannot tell (never PASS). Every setting here that
+    # decides a result belongs in the video job's reuse key.
+    video_keyframe_interval_ms: int = Field(default=1000, ge=250, le=10_000)
+    # Most frames sampled from one clip. OCR costs one page per frame, so this caps a clip's OCR
+    # spend; a clip longer than count x interval is sampled only up to there, and the sampling
+    # reports that it was cut (the coverage manifest says so).
+    video_keyframe_max_count: int = Field(default=120, ge=1, le=600)
+    # The disclosure rule's values for video (NRC-9). The defaults are DEMO values for the pilot,
+    # not an approved policy: 3 s is the synthetic value of the NRC-9 evaluation and 4.5:1 is the
+    # WCAG AA level for normal text. Below them a result is NEEDS_REVIEW, never FAIL, until the
+    # approved policy bundle carries the value and VIDEO_RULE_VALUE_SOURCE is set to "approved".
+    # Temporary (owner Firoz): drop the demo defaults once the approved bundle carries the values.
+    # Every one of these decides a PASS, so each is in the video job's reuse key
+    # (validations.reuse_key), with VIDEO_RULE_VALUE_SOURCE.
+    video_disclosure_min_visible_ms: int = Field(default=3000, ge=250, le=60_000)
+    video_disclosure_min_contrast: float = Field(default=4.5, ge=1.0, le=21.0)
+    # Smallest text height as a fraction of the frame height; unset (blank) means not checked.
+    video_disclosure_min_height_fraction: float | None = Field(default=None, gt=0, le=1)
+    video_rule_value_source: Literal["demo", "approved"] = "demo"
     # Streaming one object to the worker's temp file must finish within this, so a stalled or
     # trickling connection cannot hold the worker (the upload is retried like any outage).
     media_download_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
@@ -618,12 +862,15 @@ class Settings(RetrievalSettings):
         "cognito_client_ids",
         "cors_origins",
         "ads_apply_hosts",
+        "ads_interest_deny_terms",
         "higgsfield_output_hosts",
         "higgsfield_models",
+        "video_models",
         "upload_image_types",
         "upload_video_types",
         "tiktok_verified_url_prefixes",
         "policy_supported_languages",
+        "x_test_user_ids",
         mode="before",
     )
     @classmethod
@@ -646,6 +893,29 @@ class Settings(RetrievalSettings):
             raise ValueError("HIGGSFIELD_MODELS lists a model twice")
         if "higgsfield_model" in info.data and info.data["higgsfield_model"] not in value:
             raise ValueError("HIGGSFIELD_MODELS must include HIGGSFIELD_MODEL (the default model)")
+        return value
+
+    @field_validator("video_models")
+    @classmethod
+    def _video_models_are_consistent(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # A field check, not a model_validator (it would echo HIGGSFIELD_API_KEY in its error).
+        if len(set(value)) != len(value):
+            raise ValueError("VIDEO_MODELS lists a model twice")
+        if value and "video_model" in info.data and info.data["video_model"] not in (*value, None):
+            raise ValueError("VIDEO_MODELS must include VIDEO_MODEL (the default model)")
+        return value
+
+    @field_validator("meta_policy_review_links")
+    @classmethod
+    def _review_links_are_distinct(
+        cls, value: tuple[PolicyReviewLinkSetting, ...]
+    ) -> tuple[PolicyReviewLinkSetting, ...]:
+        # A field validator, not a model validator, so an error never echoes other settings.
+        urls = [str(link.url) for link in value]
+        if len(set(urls)) != len(urls):
+            raise ValueError("META_POLICY_REVIEW_LINKS lists a URL twice")
         return value
 
     @field_validator("upload_image_types")
@@ -699,6 +969,25 @@ class Settings(RetrievalSettings):
             raise ValueError("upload_video_max_short_edge must not be above the long edge")
         return value
 
+    @field_validator("validation_job_deadline_seconds")
+    @classmethod
+    def _deadline_leaves_time_after_the_transcript(cls, value: int, info: ValidationInfo) -> int:
+        # Video jobs share this deadline. A transcription that takes its whole timeout, then one
+        # video model call, must still fit, or the run is stored as "past its deadline" after the
+        # transcript and OCR were paid. (A field validator on the later field, as above.)
+        transcribe = info.data.get("video_transcribe_timeout_seconds")
+        model = info.data.get("video_model_timeout_seconds")
+        if info.data.get("video_validation_mode") == "off" or transcribe is None or model is None:
+            return value
+        # Twice the transcription: the language check can start a second Transcribe job.
+        if value < 2 * transcribe + model:
+            raise ValueError(
+                "validation_job_deadline_seconds must be at least twice "
+                "video_transcribe_timeout_seconds plus video_model_timeout_seconds while video "
+                "validation is on"
+            )
+        return value
+
     @field_validator("policy_source_bucket", mode="before")
     @classmethod
     def _blank_bucket_means_unset(cls, value: object) -> object:
@@ -710,10 +999,14 @@ class Settings(RetrievalSettings):
     @field_validator(
         "dev_jwks_file",
         "higgsfield_model",
+        "bedrock_video_model_id",
+        "video_disclosure_min_height_fraction",
+        "video_model",
         "otel_exporter_otlp_endpoint",
         "meta_app_id",
         "meta_app_secret",
         "meta_oauth_redirect_uri",
+        "public_api_base_url",
         "web_app_url",
         "token_encryption_key",
         "threads_app_id",
@@ -728,6 +1021,9 @@ class Settings(RetrievalSettings):
         "google_oauth_client_id",
         "google_oauth_client_secret",
         "youtube_oauth_redirect_uri",
+        "x_client_id",
+        "x_client_secret",
+        "x_oauth_redirect_uri",
         mode="before",
     )
     @classmethod
@@ -738,6 +1034,20 @@ class Settings(RetrievalSettings):
         # `OTEL_EXPORTER_OTLP_ENDPOINT=` means tracing off.
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("video_transcript_s3_prefix")
+    @classmethod
+    def _transcript_prefix_is_a_folder(cls, value: str) -> str:
+        # The prefix is joined to a Transcribe job name to make the output key, so it must be a
+        # folder: no leading slash, no empty or dot segments, a trailing slash, safe characters.
+        if not _S3_FOLDER_PREFIX.fullmatch(value) or any(
+            part in {".", ".."} for part in value.split("/")
+        ):
+            raise ValueError(
+                "video_transcript_s3_prefix must be a folder such as 'video-transcripts/': "
+                "letters, digits, '.', '_' and '-', separated by '/', ending with '/'"
+            )
         return value
 
     @field_validator("youtube_upload_chunk_bytes")
@@ -763,40 +1073,64 @@ class Settings(RetrievalSettings):
             )
         return value
 
-    @model_validator(mode="after")
-    def _context_timeout_below_db_timeout(self) -> Self:
+    @field_validator("db_timeout_seconds")
+    @classmethod
+    def _context_timeout_below_db_timeout(cls, value: float, info: ValidationInfo) -> float:
         # Postgres's statement_timeout must fire first: asyncpg's own timeout (DB_TIMEOUT_SECONDS)
         # raises outside SQLAlchemy and would fail the request instead of recording NEEDS_REVIEW.
-        if self.policy_context_timeout_seconds >= self.db_timeout_seconds:
+        # A field check, not a model_validator: pydantic echoes a model validator's whole input in
+        # its error, which would print HIGGSFIELD_API_KEY at start-up. The context timeout is
+        # declared above, so it is already validated (and absent if it failed).
+        context_timeout = info.data.get("policy_context_timeout_seconds")
+        if context_timeout is not None and context_timeout >= value:
             raise ValueError(
                 "POLICY_CONTEXT_TIMEOUT_SECONDS must be below DB_TIMEOUT_SECONDS "
-                f"({self.policy_context_timeout_seconds} >= {self.db_timeout_seconds})"
+                f"({context_timeout} >= {value})"
             )
-        return self
+        return value
 
-    @model_validator(mode="after")
-    def _shortcuts_only_outside_production(self) -> Self:
-        if self.app_env in NON_PRODUCTION_ENVS:
-            return self
-        enabled = [
-            name
-            # EMBEDDING_MODE=simulator is refused by EmbeddingSettings' own validator.
-            for name, on in (
-                ("DEMO_STUBS", self.demo_stubs),
-                ("DEV_JWKS_FILE", self.dev_jwks_file),
-                ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
-                ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
-                ("ADS_MODE=simulator", self.ads_mode == "simulator"),
-                ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
-            )
-            if on
-        ]
-        if enabled:
-            raise ValueError(
-                f"{', '.join(enabled)} cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        return self
+    @field_validator(
+        "demo_stubs",
+        "dev_jwks_file",
+        "malware_scan_mode",
+        "publishing_mode",
+        "ads_mode",
+        "approval_require_separation",
+        "validation_model_mode",
+        "image_validation_mode",
+        "video_validation_mode",
+    )
+    @classmethod
+    def _shortcut_only_outside_production(cls, value: object, info: ValidationInfo) -> object:
+        # One check per switch, so several set together are all reported. Their defaults are the
+        # safe value, so a default never needs checking. EMBEDDING_MODE=simulator is checked in
+        # EmbeddingSettings the same way.
+        name = str(info.field_name).upper()
+        if info.field_name == "approval_require_separation":
+            if not value:
+                refuse_outside_development(f"{name}=false", info)
+        elif info.field_name == "ads_mode":
+            # Staging may simulate ads (Prabhu, 10 Dec, for NRC-65's evidence): nothing reaches Meta
+            # and every run is labelled simulated. Production never does.
+            if value == "simulator" and info.data.get("app_env") == "production":
+                raise ValueError(
+                    f"{name}=simulator cannot be used when APP_ENV='production'; "
+                    "set APP_ENV=local (or demo) for development"
+                )
+        elif info.field_name in _SIMULATOR_SWITCHES:
+            if value == "simulator":
+                refuse_outside_development(f"{name}=simulator", info)
+        elif value:
+            refuse_outside_development(name, info)
+        return value
+
+    @field_validator("x_test_user_ids")
+    @classmethod
+    def _x_test_users_are_ids(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for user_id in value:
+            if not user_id.isascii() or not user_id.isdigit():
+                raise ValueError(f"X_TEST_USER_IDS: {user_id!r} is not an X user id")
+        return value
 
     @field_validator("ads_apply_hosts")
     @classmethod
@@ -807,46 +1141,95 @@ class Settings(RetrievalSettings):
                 raise ValueError(f"ADS_APPLY_HOSTS: {host!r} is not a host name")
         return hosts
 
-    @model_validator(mode="after")
-    def _ad_budget_bounds_in_order(self) -> Self:
-        if self.ads_min_daily_budget > self.ads_max_daily_budget:
-            raise ValueError("ADS_MIN_DAILY_BUDGET must not exceed ADS_MAX_DAILY_BUDGET")
-        return self
+    # Field checks reading the earlier field from info.data, not model validators: pydantic echoes
+    # a model validator's whole input in its error (see _enabled_models_are_consistent).
+    @field_validator("ads_audience_max_age")
+    @classmethod
+    def _audience_ages_in_order(cls, value: int, info: ValidationInfo) -> int:
+        if "ads_audience_min_age" in info.data and info.data["ads_audience_min_age"] > value:
+            raise ValueError("ADS_AUDIENCE_MIN_AGE must not exceed ADS_AUDIENCE_MAX_AGE")
+        return value
 
-    @model_validator(mode="after")
-    def _cleanup_dry_run_in_production(self) -> Self:
+    @field_validator("ads_audience_max_radius_miles")
+    @classmethod
+    def _audience_radii_in_order(cls, value: int, info: ValidationInfo) -> int:
+        if (
+            "ads_audience_min_radius_miles" in info.data
+            and info.data["ads_audience_min_radius_miles"] > value
+        ):
+            raise ValueError(
+                "ADS_AUDIENCE_MIN_RADIUS_MILES must not exceed ADS_AUDIENCE_MAX_RADIUS_MILES"
+            )
+        return value
+
+    @field_validator("ads_interest_deny_terms")
+    @classmethod
+    def _interest_deny_terms_are_clean(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        terms = tuple(term.strip().lower() for term in value)
+        if any(not term for term in terms):
+            raise ValueError("ADS_INTEREST_DENY_TERMS has a blank term")
+        if len(set(terms)) != len(terms):
+            raise ValueError("ADS_INTEREST_DENY_TERMS lists a term twice")
+        # Matched as whole words (\b): a term that starts or ends with a symbol could never match.
+        for term in terms:
+            if not _WHOLE_WORD_TERM.fullmatch(term):
+                raise ValueError(
+                    "ADS_INTEREST_DENY_TERMS: each term must start and end with a letter or digit"
+                )
+        return terms
+
+    @field_validator("ads_max_daily_budget")
+    @classmethod
+    def _ad_budget_bounds_in_order(cls, value: int, info: ValidationInfo) -> int:
+        low = info.data.get("ads_min_daily_budget")
+        if low is not None and low > value:
+            raise ValueError("ADS_MIN_DAILY_BUDGET must not exceed ADS_MAX_DAILY_BUDGET")
+        return value
+
+    @field_validator("upload_cleanup_mode")
+    @classmethod
+    def _cleanup_dry_run_in_production(cls, value: str, info: ValidationInfo) -> str:
         # Temporary: see upload_cleanup_mode.
-        if self.app_env == "production" and self.upload_cleanup_mode == "delete":
+        if info.data.get("app_env") == "production" and value == "delete":
             raise ValueError(
                 "UPLOAD_CLEANUP_MODE=delete cannot be used when APP_ENV='production' until NRC "
                 "confirms the retention policy; leave it unset (dry_run)"
             )
-        return self
+        return value
 
-    @model_validator(mode="after")
-    def _ad_spend_timings_consistent(self) -> Self:
-        if self.ad_spend_retry_max_seconds < self.ad_spend_retry_base_seconds:
+    @field_validator("ad_spend_retry_max_seconds")
+    @classmethod
+    def _ad_spend_retry_max_not_below_base(cls, value: int, info: ValidationInfo) -> int:
+        base = info.data.get("ad_spend_retry_base_seconds")
+        if base is not None and value < base:
             raise ValueError("AD_SPEND_RETRY_MAX_SECONDS must not be below the base")
-        if self.ad_spend_stale_after_seconds < self.ad_spend_sync_interval_seconds:
+        return value
+
+    @field_validator("ad_spend_stale_after_seconds")
+    @classmethod
+    def _ad_spend_stale_not_below_sync_interval(cls, value: int, info: ValidationInfo) -> int:
+        interval = info.data.get("ad_spend_sync_interval_seconds")
+        if interval is not None and value < interval:
             # Otherwise every set would show stale between two on-time syncs.
             raise ValueError(
                 "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
-        return self
+        return value
 
-    @model_validator(mode="after")
-    def _simulated_judge_only_outside_production(self) -> Self:
-        if self.validation_model_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
-            raise ValueError(
-                f"VALIDATION_MODEL_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        if self.image_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
-            raise ValueError(
-                f"IMAGE_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        return self
+    @field_validator("post_insights_retry_max_seconds")
+    @classmethod
+    def _post_insights_retry_max_not_below_base(cls, value: int, info: ValidationInfo) -> int:
+        base = info.data.get("post_insights_retry_base_seconds")
+        if base is not None and value < base:
+            raise ValueError("POST_INSIGHTS_RETRY_MAX_SECONDS must not be below the base")
+        return value
+
+    @property
+    def enabled_video_models(self) -> tuple[str, ...]:
+        # The video models jobs may use, in the configured order (the default is marked, not moved).
+        if self.video_models:
+            return self.video_models
+        return (self.video_model,) if self.video_model else ()
 
     @property
     def enabled_image_models(self) -> tuple[str, ...]:

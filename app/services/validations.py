@@ -17,7 +17,9 @@ versions) is copied instead of checked again.
 Runs are insert-only: a run is written once, finished. Image validation (NRC-8) is admitted here:
 POST pins the exact asset version and queues a job of its own kind with its own per-tenant limit
 (IMAGE_VALIDATION_MODE off answers 501); the worker pipeline that runs it is
-app.services.image_validation_jobs.
+app.services.image_validation_jobs. Video validation (NRC-9) is admitted the same way
+(VIDEO_VALIDATION_MODE off answers 501, its own kind and limits); the worker pipeline is
+app.services.video_validation_jobs.
 """
 
 import hashlib
@@ -30,6 +32,7 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID, uuid4
 
+from pydantic import Field
 from sqlalchemy import ColumnElement, and_, func, literal_column, or_, select
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
@@ -42,9 +45,11 @@ from app.core.errors import (
     NoActivePolicyError,
     NotFoundError,
     PolicyContextUnavailableError,
+    UnsupportedMediaError,
+    ValidationBudgetError,
     ValidationLimitError,
 )
-from app.core.media_types import IMAGE_EXTENSIONS
+from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models import (
     Asset,
     Creative,
@@ -54,9 +59,11 @@ from app.models import (
     OutboxEvent,
     StudySnapshot,
     ValidationRun,
+    ValidationSpend,
 )
 from app.models.enums import (
     Channel,
+    CheckType,
     ExecutionState,
     Language,
     Outcome,
@@ -74,6 +81,8 @@ from app.schemas.validations import (
     CoverageGap,
     Finding,
     GateResult,
+    IrbFlag,
+    IrbModelCheck,
     RuleResult,
     RuleResultValue,
     SourceReference,
@@ -81,8 +90,18 @@ from app.schemas.validations import (
     ValidationCreate,
     ValidationRunRead,
     ValidationRunSummary,
+    VideoCoverage,
 )
-from app.services import idempotency, judging, policies, policy_evidence, rules
+from app.services import (
+    idempotency,
+    irb_flag,
+    irb_judging,
+    irb_rules,
+    judging,
+    policies,
+    policy_evidence,
+    rules,
+)
 from app.services.creatives import visible_to
 from app.services.policy_context import (
     ContextRequest,
@@ -91,9 +110,14 @@ from app.services.policy_context import (
     StoredManifest,
 )
 from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, ContextManifest, Statement
-from app.services.providers.ocr import engine_version_for
+from app.services.providers.ocr import engine_version_for, video_engine_version_for
 from app.services.providers.text_judge import image_judge_model_id, judge_model_id
-from app.services.uploads import authorization_status
+from app.services.providers.video import transcribe_engine_version_for, video_judge_model_id
+from app.services.spend import usd_micros
+from app.services.uploads import REASONS, authorization_status
+from app.services.validation_spend import BUDGET_WINDOW
+from app.services.video_judging import VIDEO_PROMPT_TEMPLATE_VERSION
+from app.services.video_probe import stored_video_refusal
 
 VALIDATE_ROUTE: Final = "POST /validations"
 # Postgres "query_canceled": a statement hit statement_timeout.
@@ -119,6 +143,26 @@ INPUT_BY_JOB_KIND: Final = MappingProxyType({v: k for k, v in JOB_KIND_BY_INPUT.
 # The job kind of an image validation (NRC-8): its own kind, handler and per-tenant limit, never
 # in VALIDATION_JOB_KINDS (the text limit and the text worker handler).
 IMAGE_JOB_KIND: Final = "image_validation"
+# The same for a video validation (NRC-9): its own kind and per-tenant limits.
+VIDEO_JOB_KIND: Final = "video_validation"
+MEDIA_JOB_KIND_BY_INPUT: Final = MappingProxyType(
+    {ValidationInputKind.IMAGE: IMAGE_JOB_KIND, ValidationInputKind.VIDEO: VIDEO_JOB_KIND}
+)
+MEDIA_INPUT_BY_JOB_KIND: Final = MappingProxyType(
+    {v: k for k, v in MEDIA_JOB_KIND_BY_INPUT.items()}
+)
+# Part of a video's reuse key. A change to the pipeline itself (a stage, how the stages' results
+# are combined) that no setting or version in the key's "video" part shows bumps this, so a stored
+# result is never reused across it. v1: the worker pipeline of NRC-9 (frames and OCR, transcript,
+# one video model call, the code checks, the coverage rules). v2: a low-confidence OCR line counts
+# only when it holds a real word; the sound is checked to decode before it is transcribed; a
+# container a little longer than its picture is covered. v3: a verified judge gap about the
+# language or the decoding of the speech makes the speech unchecked, as a transcript in another
+# language does. v4: a quoted finding is placed where the quote is shown or spoken, and each
+# required wording of the study is looked for by itself. v5: speech counts as in a supported
+# language only above the language floor, or when a transcription with no language restriction
+# names the languages; else the speech's language is unverified.
+VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v5"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
@@ -139,6 +183,13 @@ _DEFINITE_NEEDS_REVIEW: Final = and_(
     ~func.jsonb_path_exists(ValidationRun.result, _UNASSESSED_RULE),
 )
 
+# A run whose "Check IRB" model call could not answer (NRC-67) is not copied: the next equal
+# request asks again, so a one-off outage does not pin missing suggestions for the day.
+_IRB_MODEL_ANSWERED: Final = (
+    func.coalesce(ValidationRun.result["irb_flag"]["model_check"].astext, "")
+    != IrbModelCheck.UNAVAILABLE.value
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -148,6 +199,12 @@ class StoredResult(ApiModel):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    # Video runs only; left out of the stored JSON for image and text runs.
+    video_coverage: VideoCoverage | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # None: the run was stored before the IRB flag existed, so it was never checked (not "no").
+    irb_flag: IrbFlag | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +232,7 @@ class Target:
     channel: Channel
     post_format: PostFormat
     facts: StudyFacts
+    study_id: UUID
     snapshot_id: UUID
     snapshot_version: int
     # The words to render inside the image; None when the image has no text.
@@ -196,7 +254,7 @@ class Target:
 
 @dataclass(frozen=True, slots=True)
 class AssetPin:
-    # The exact stored image an image validation checks. Assets are immutable rows, so an edit or
+    # The exact stored image or video a validation checks. Assets are immutable rows, so an edit or
     # an overlay is a new asset with a new hash and never reuses this pin's result.
     asset_id: UUID
     checksum_sha256: str
@@ -274,21 +332,24 @@ async def create_validation(
     idempotency_key: str,
     settings: Settings,
 ) -> tuple[ValidationAccepted, bool]:
-    """Queue a brief or caption for the worker, or reuse an equal finished run. Returns it and
-    whether this was a replay.
+    """Queue a brief, caption, image or video for the worker, or reuse an equal finished run.
+    Returns it and whether this was a replay.
 
     Raises:
-        FeatureNotAvailableError: image input while IMAGE_VALIDATION_MODE is off.
+        FeatureNotAvailableError: image or video input while its mode setting is off.
         NotFoundError: no such creative or version visible to the caller, or an asset that is not
-            visible, not an image, or not this creative's (an upload of its study, or its own
-            generated image).
-        ValidationLimitError: too many image validations queued or running for the tenant.
+            visible, not of the asked kind, or not this creative's (an upload of its study, or
+            its own generated image).
+        UnsupportedMediaError: a video that breaks today's limits (recorded before they changed).
+        ValidationLimitError: too many validations of the kind queued or running for the tenant,
+            or the daily limit of images or videos reached.
+        ValidationBudgetError: the tenant's daily validation budget would be passed.
         NoActivePolicyError: the tenant has no policy to validate against.
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
-    is_image = body.input_kind is ValidationInputKind.IMAGE
-    if is_image and settings.image_validation_mode == "off":
-        raise FeatureNotAvailableError("Image validation is not implemented yet.")
+    kind = body.input_kind
+    is_media = kind in MEDIA_JOB_KIND_BY_INPUT
+    require_enabled(kind, settings)
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
     existing_id = await idempotency.claim(
         db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, fingerprint
@@ -303,16 +364,21 @@ async def create_validation(
     target = await load_target(db, visible_to(ctx), body.creative_id, body.creative_version)
     asset = (
         await load_asset_pin(
-            db, ctx, body.creative_id, body.asset_id, target.channel, datetime.now(tz=UTC)
+            db,
+            ctx,
+            AssetRequest(
+                kind, body.creative_id, body.asset_id, target.channel, datetime.now(tz=UTC)
+            ),
+            settings,
         )
-        if is_image and body.asset_id is not None
+        if is_media and body.asset_id is not None
         else None
     )
     policy = await active_policy(db, ctx)
-    # An image run's content is the asset's pinned hash (in the key), not text.
-    text = "" if is_image else target.text(body.input_kind)
+    # An image or video run's content is the asset's pinned hash (in the key), not text.
+    text = "" if is_media else target.text(kind)
     now = datetime.now(tz=UTC)
-    key = reuse_key(body.input_kind, text, target, policy, settings, now.date(), asset)
+    key = reuse_key(kind, text, target, policy, settings, now.date(), asset)
     reused = await reusable(db, ctx.tenant_id, key)
     if reused is None:
         await admission_lock(db, ctx.tenant_id)
@@ -323,21 +389,22 @@ async def create_validation(
             )
             await db.commit()
             return _accepted(in_flight.id, in_flight.state), False
-        if is_image:
-            await check_active_limit(
-                db,
-                ctx.tenant_id,
-                settings,
-                kinds=(IMAGE_JOB_KIND,),
-                limit=settings.image_validation_max_active_jobs_per_tenant,
+        if is_media:
+            await check_media_limits(db, ctx.tenant_id, settings, kind, now)
+            mode = (
+                settings.video_validation_mode
+                if kind is ValidationInputKind.VIDEO
+                else settings.image_validation_mode
             )
-            await check_daily_image_quota(db, ctx.tenant_id, settings, now)
+            live = mode == "live"
         else:
             await check_active_limit(db, ctx.tenant_id, settings)
+            live = settings.validation_model_mode == "live"
+        await check_daily_budget(db, ctx.tenant_id, settings, live=live)
         run_id = await queue(
             db,
             ctx,
-            job_kind=IMAGE_JOB_KIND if is_image else JOB_KIND_BY_INPUT[body.input_kind],
+            job_kind=MEDIA_JOB_KIND_BY_INPUT[kind] if is_media else JOB_KIND_BY_INPUT[kind],
             asset=asset,
             creative_id=body.creative_id,
             creative_version=body.creative_version,
@@ -407,6 +474,8 @@ async def get_validation(
         rule_results=result.rule_results,
         findings=result.findings,
         coverage_gaps=result.coverage_gaps,
+        video_coverage=result.video_coverage,
+        irb_flag=result.irb_flag,
     )
 
 
@@ -533,6 +602,7 @@ async def load_target(
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
                 StudySnapshot.facts,
+                StudySnapshot.study_id,
                 StudySnapshot.id.label("snapshot_id"),
                 StudySnapshot.version,
             )
@@ -567,35 +637,57 @@ async def load_target(
         channel=row.channel,
         post_format=row.post_format,
         facts=StudyFacts.model_validate(row.facts),
+        study_id=row.study_id,
         snapshot_id=row.snapshot_id,
         snapshot_version=row.version,
     )
 
 
+@dataclass(frozen=True, slots=True)
+class AssetRequest:
+    # Which asset a validation of this creative asks to check, and what kind it must be.
+    kind: ValidationInputKind
+    creative_id: UUID
+    asset_id: UUID
+    channel: Channel
+    now: datetime
+
+
 async def load_asset_pin(
-    db: AsyncSession,
-    ctx: TenantContext,
-    creative_id: UUID,
-    asset_id: UUID,
-    channel: Channel,
-    now: datetime,
+    db: AsyncSession, ctx: TenantContext, request: AssetRequest, settings: Settings
 ) -> AssetPin:
     """The asset to validate, pinned by hash and S3 version.
 
-    It must be an image the caller can see that belongs to this creative: an upload of the
-    creative's own study, an image generated for this creative, or an upload's Instagram copy
-    made for it. Anything else looks like
-    "not found" (another tenant's, another study's, another creative's generated image).
+    It must be an image (for image input) or a video (for video input) the caller can see that
+    belongs to this creative: an upload of the creative's own study, an image generated for this
+    creative, or an upload's Instagram copy made for it. Anything else looks like "not found"
+    (another tenant's, another study's, another creative's generated image, an image asked for as
+    a video or the reverse).
+
+    A video's inspected fields are checked again against today's limits, which may be lower than
+    when it was uploaded.
 
     Raises:
-        NotFoundError: no such asset for this creative.
+        NotFoundError: no such asset of this kind for this creative.
+        UnsupportedMediaError: the video breaks a limit (details.reason is an UploadReasonCode).
     """
+    is_video = request.kind is ValidationInputKind.VIDEO
+    mime_types = tuple(VIDEO_EXTENSIONS if is_video else IMAGE_EXTENSIONS)
     row = (
         await db.execute(
-            select(Asset.id, Asset.checksum_sha256, Asset.s3_version_id, MediaUpload)
+            select(
+                Asset.id,
+                Asset.checksum_sha256,
+                Asset.s3_version_id,
+                Asset.container,
+                Asset.video_codec,
+                Asset.audio_codec,
+                Asset.duration_ms,
+                MediaUpload,
+            )
             .join(
                 Creative,
-                and_(Creative.tenant_id == Asset.tenant_id, Creative.id == creative_id),
+                and_(Creative.tenant_id == Asset.tenant_id, Creative.id == request.creative_id),
             )
             .outerjoin(
                 MediaUpload,
@@ -603,8 +695,8 @@ async def load_asset_pin(
             )
             .where(
                 *visible_to(ctx),
-                Asset.id == asset_id,
-                Asset.mime_type.in_(tuple(IMAGE_EXTENSIONS)),
+                Asset.id == request.asset_id,
+                Asset.mime_type.in_(mime_types),
                 or_(
                     and_(Asset.origin == AssetOrigin.UPLOADED, Asset.study_id == Creative.study_id),
                     and_(Asset.origin == AssetOrigin.GENERATED, Asset.creative_id == Creative.id),
@@ -616,7 +708,17 @@ async def load_asset_pin(
     ).one_or_none()
     if row is None:
         raise NotFoundError("Asset not found.")
-    state = media_authorization_state(row[3], channel, now)
+    if is_video:
+        refusal = stored_video_refusal(
+            container=row.container,
+            video_codec=row.video_codec,
+            audio_codec=row.audio_codec,
+            duration_ms=row.duration_ms,
+            settings=settings,
+        )
+        if refusal is not None:
+            raise UnsupportedMediaError(REASONS[refusal].message, details={"reason": refusal})
+    state = media_authorization_state(row.MediaUpload, request.channel, request.now)
     return AssetPin(
         asset_id=row.id,
         checksum_sha256=row.checksum_sha256,
@@ -655,6 +757,8 @@ def reuse_key(
         "judge": judge_model_id(settings),
         "judge_fallback": settings.bedrock_validation_fallback_model_id,
         "prompt": judging.PROMPT_TEMPLATE_VERSION,
+        # The "Check IRB" suggestions are part of the stored result (NRC-67).
+        "irb_model": irb_judging.IRB_PROMPT_TEMPLATE_VERSION if settings.irb_model_check else None,
         "embedding": f"{settings.embedding_mode}:{settings.bedrock_embedding_model_id}",
         "retrieval": {
             "max_hops": settings.policy_retrieval_max_hops,
@@ -665,15 +769,50 @@ def reuse_key(
         "day": day.isoformat(),
     }
     if asset is not None:
-        # The exact stored image (its hash and S3 version), how it is read (OCR) and judged (the
-        # vision model, its fallback and prompt): an edit or overlay is a new asset with a new
-        # hash, so it never reuses this result. The asset id is not in the key: the same bytes
-        # in another asset row give the same result.
+        # The exact stored image or video (its hash and S3 version): an edit or overlay is a new
+        # asset with a new hash, so it never reuses this result. The asset id is not in the key:
+        # the same bytes in another asset row give the same result. The image's reading (OCR) and
+        # judging, or the video's pipeline, follow below.
         parts["asset"] = {
             "sha256": asset.checksum_sha256,
             "s3_version_id": asset.s3_version_id,
             "authorization": asset.authorization,
         }
+    if kind is ValidationInputKind.VIDEO:
+        # Everything that can change a video's stored result: the model, its prompt and answer
+        # size, the engines, how often frames are read, the confidence below which a run can't
+        # pass, and the disclosure values (with where they come from). A mode's own engine and
+        # model names keep a SIMULATED run from ever being reused as a live one.
+        parts["video"] = {
+            "pipeline": VIDEO_PIPELINE_VERSION,
+            "model": video_judge_model_id(settings),
+            "max_output_tokens": settings.video_model_max_output_tokens,
+            "prompt": VIDEO_PROMPT_TEMPLATE_VERSION,
+            "transcript_engine": transcribe_engine_version_for(settings),
+            # The languages the speech may be in, told to the judge and checked by the coverage: a
+            # PASS stored while Spanish was off must not be reused once it is on, or the reverse.
+            "speech_languages": sorted(
+                language.value for language in settings.policy_supported_languages
+            ),
+            # What decides whether the speech's language is confirmed (video_language.py).
+            "language_floor": [
+                settings.video_language_min_words,
+                settings.video_language_min_mean_confidence,
+                settings.video_language_low_word_confidence,
+                settings.video_language_max_low_word_share,
+            ],
+            "keyframe_interval_ms": settings.video_keyframe_interval_ms,
+            "keyframe_max_count": settings.video_keyframe_max_count,
+            # The frames are shrunk to this, so it changes what the OCR reads.
+            "frame_long_edge_px": settings.upload_video_max_long_edge,
+            "ocr_engine": video_engine_version_for(settings),
+            "ocr_min_word_confidence": settings.ocr_min_word_confidence,
+            "disclosure_min_visible_ms": settings.video_disclosure_min_visible_ms,
+            "disclosure_min_contrast": settings.video_disclosure_min_contrast,
+            "disclosure_min_height_fraction": settings.video_disclosure_min_height_fraction,
+            "value_source": settings.video_rule_value_source,
+        }
+    elif asset is not None:
         # The engine, and the confidence below which a run can't pass: a PASS stored under a
         # looser threshold is never reused under a stricter one.
         parts["ocr"] = {
@@ -774,7 +913,13 @@ async def graph_rules(
 ) -> list[rules.GraphRule]:
     # Exactly the rules the manifest selected (mandatory and optional), read from the graph with
     # the sources the policy evidence endpoint shows. A selected rule with no row is not checked.
-    chosen = [*manifest.required_rules, *manifest.optional_rules]
+    # An irb_flag rule (NRC-67) only raises the "Needs IRB" flag, read by irb_rules: it has no
+    # rule result, so it is not checked here, not sent to the model and gives no coverage gap.
+    chosen = [
+        rule
+        for rule in (*manifest.required_rules, *manifest.optional_rules)
+        if rule.check_type is not CheckType.IRB_FLAG
+    ]
     stored = await policy_evidence.get_bundle_rules(
         db, tenant_id, policy.policy_bundle_id, rule_ids={rule.rule_id for rule in chosen}
     )
@@ -832,6 +977,8 @@ def new_run(
     asset: AssetPin | None = None,
     ocr_engine_version: str | None = None,
     vision: Judged | None = None,
+    video_coverage: VideoCoverage | None = None,
+    irb_flag: IrbFlag | None = None,
 ) -> ValidationRun:
     return ValidationRun(
         id=run_id,
@@ -865,6 +1012,8 @@ def new_run(
             rule_results=evaluation.rule_results,
             findings=evaluation.findings,
             coverage_gaps=[*evaluation.coverage_gaps, *context_gaps],
+            video_coverage=video_coverage,
+            irb_flag=irb_flag,
         ).model_dump(mode="json"),
         created_by=created_by,
         evaluated_at=evaluated_at,
@@ -878,6 +1027,41 @@ def policy_language(language: Language | str) -> PolicyLanguage | None:
         return PolicyLanguage(language)
     except ValueError:
         return None
+
+
+async def irb_flag_of(
+    db: AsyncSession,
+    tenant_id: UUID,
+    policy: PolicyBundleRead,
+    kind: ValidationInputKind,
+    text: str,
+    target: Target,
+    now: datetime,
+) -> IrbFlag:
+    """The "Needs IRB" flag of the checked text (NRC-67): study facts, and the bundle's irb_flag
+    rules for this study, kind and language. It never touches the run's outcome.
+
+    A language the policy has no text for gets no bundle rules; the study's own sponsor, terms
+    and every-post setting still apply.
+    """
+    language = policy_language(target.language)
+    bundle_rules: list[irb_flag.IrbRule] = []
+    if language is not None:
+        scope = ContextScope(
+            # Text read from an image is judged by the rules for text shown in an image: the
+            # IRB rules name image_text, not image (the picture itself has no words to match).
+            input_kind=ValidationInputKind.IMAGE_TEXT
+            if kind is ValidationInputKind.IMAGE
+            else kind,
+            channel=target.channel,
+            post_format=target.post_format,
+            language=language,
+            evaluated_at=now,
+        )
+        bundle_rules = await irb_rules.applicable_irb_rules(
+            db, tenant_id, policy, scope, target.study_id, target.facts
+        )
+    return irb_flag.detect(text, target.facts, bundle_rules)
 
 
 def pinned_policy_version(job: Job) -> int | None:
@@ -973,27 +1157,117 @@ async def check_active_limit(
         raise ValidationLimitError()
 
 
-async def check_daily_image_quota(
-    db: AsyncSession, tenant_id: UUID, settings: Settings, now: datetime
+@dataclass(frozen=True, slots=True)
+class MediaLimits:
+    # The per-tenant limits of one media kind (images and videos each have their own).
+    job_kind: str
+    max_active: int
+    max_per_day: int
+    daily_message: str
+
+
+def media_limits(kind: ValidationInputKind, settings: Settings) -> MediaLimits:
+    if kind is ValidationInputKind.VIDEO:
+        return MediaLimits(
+            VIDEO_JOB_KIND,
+            settings.video_validation_max_active_jobs_per_tenant,
+            settings.video_validation_max_jobs_per_tenant_per_day,
+            "The daily limit of video validations is reached. Try again tomorrow.",
+        )
+    return MediaLimits(
+        IMAGE_JOB_KIND,
+        settings.image_validation_max_active_jobs_per_tenant,
+        settings.image_validation_max_jobs_per_tenant_per_day,
+        "The daily limit of image validations is reached. Try again tomorrow.",
+    )
+
+
+def require_enabled(kind: ValidationInputKind, settings: Settings) -> None:
+    # Image and video validation answer 501 while their mode is off; text kinds are always on.
+    modes = {
+        ValidationInputKind.IMAGE: settings.image_validation_mode,
+        ValidationInputKind.VIDEO: settings.video_validation_mode,
+    }
+    if modes.get(kind) == "off":
+        raise FeatureNotAvailableError(
+            f"{kind.value.capitalize()} validation is not implemented yet."
+        )
+
+
+async def check_media_limits(
+    db: AsyncSession, tenant_id: UUID, settings: Settings, kind: ValidationInputKind, now: datetime
 ) -> None:
-    # Each image job pays for an OCR page and up to two model calls, so a tenant's spend over a
-    # day is bounded, not only how many run at once. Counts the jobs queued in the last 24 hours
-    # whatever their state (a failed job may already have paid); a reused result queues nothing
-    # and is never counted. Called with the admission lock held, so two requests can't both take
-    # the last slot.
+    # Call with the admission lock held (check_active_limit takes it again, a no-op).
+    limits = media_limits(kind, settings)
+    await check_active_limit(
+        db, tenant_id, settings, kinds=(limits.job_kind,), limit=limits.max_active
+    )
+    await check_daily_quota(db, tenant_id, limits, now)
+
+
+async def check_daily_quota(
+    db: AsyncSession, tenant_id: UUID, limits: MediaLimits, now: datetime
+) -> None:
+    # Each image job pays for an OCR page and up to two model calls, each video for transcription
+    # and model calls, so a tenant's spend over a day is bounded, not only how many run at once.
+    # Counts the jobs of the kind queued in the last 24 hours whatever their state (a failed job
+    # may already have paid); a reused result queues nothing and is never counted. Called with
+    # the admission lock held, so two requests can't both take the last slot.
     queued = await db.scalar(
         select(func.count())
         .select_from(Job)
         .where(
             Job.tenant_id == tenant_id,
-            Job.kind == IMAGE_JOB_KIND,
+            Job.kind == limits.job_kind,
             Job.created_at > now - timedelta(days=1),
         )
     )
-    if (queued or 0) >= settings.image_validation_max_jobs_per_tenant_per_day:
-        raise ValidationLimitError(
-            "The daily limit of image validations is reached. Try again tomorrow."
+    if (queued or 0) >= limits.max_per_day:
+        raise ValidationLimitError(limits.daily_message)
+
+
+async def check_daily_budget(
+    db: AsyncSession, tenant_id: UUID, settings: Settings, needed: int = 1, *, live: bool
+) -> None:
+    """Refuse new paid jobs when the tenant's validation spend in the last 24 hours (reserved
+    calls at their worst case), plus the worst case of its queued or running jobs and of the new
+    ones (each priced at VALIDATION_MAX_COST_USD_PER_CHECK), passes
+    VALIDATION_DAILY_BUDGET_USD_PER_TENANT. An early refusal only: the worker reserves every
+    paid call against the same budget before making it (app.services.validation_spend).
+
+    Call under admission_lock, after check_active_limit. `live`: the jobs will call paid models;
+    simulated and model-off runs record nothing and are never capped.
+
+    Raises:
+        ValidationBudgetError: retryable once enough of the window's spend is a day old.
+    """
+    if not live:
+        return
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(ValidationSpend.cost_usd_micros), 0)).where(
+            ValidationSpend.tenant_id == tenant_id,
+            ValidationSpend.created_at >= func.now() - BUDGET_WINDOW,
         )
+    )
+    active = await db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.kind.in_((*VALIDATION_JOB_KINDS, IMAGE_JOB_KIND)),
+            Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
+        )
+    )
+    worst_case = ((active or 0) + needed) * usd_micros(settings.validation_max_cost_usd_per_check)
+    budget = usd_micros(settings.validation_daily_budget_usd_per_tenant)
+    if int(spent or 0) + worst_case > budget:
+        logger.warning(
+            "validation budget reached tenant=%s spent_usd_micros=%s worst_case_usd_micros=%s",
+            tenant_id,
+            spent,
+            worst_case,
+        )
+        raise ValidationBudgetError()
 
 
 async def queue(
@@ -1014,6 +1288,7 @@ async def queue(
     # now, so a policy activated meanwhile doesn't change what this run is checked against.
     # reuse_key lets an equal request join it while it is in flight (none for suggestion jobs).
     run_id = uuid4()
+    is_video = job_kind == VIDEO_JOB_KIND
     db.add(
         Job(
             id=run_id,
@@ -1028,12 +1303,18 @@ async def queue(
             attempt_count=0,
             max_attempts=settings.validation_job_max_attempts,
             deadline_at=now + timedelta(seconds=settings.validation_job_deadline_seconds),
-            model=judge_model_id(settings) if asset is None else image_judge_model_id(settings),
+            # A video job row names no model or OCR engine: the stored run records the ones that
+            # decided it (the video model, and the OCR engine of the frames).
+            model=None
+            if is_video
+            else judge_model_id(settings)
+            if asset is None
+            else image_judge_model_id(settings),
             reuse_key=reuse_key,
             asset_id=None if asset is None else asset.asset_id,
             asset_checksum_sha256=None if asset is None else asset.checksum_sha256,
             asset_s3_version_id=None if asset is None else asset.s3_version_id,
-            ocr_engine_version=None if asset is None else engine_version_for(settings),
+            ocr_engine_version=None if asset is None or is_video else engine_version_for(settings),
             created_by=ctx.principal.sub,
             # The instant the reuse key's day came from: the worker derives the stored run's key
             # from it, so the two can't straddle midnight.
@@ -1063,6 +1344,7 @@ async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun
             ValidationRun.reuse_key == key,
             ValidationRun.state == ExecutionState.SUCCEEDED,
             or_(ValidationRun.outcome.in_(_REUSABLE), _DEFINITE_NEEDS_REVIEW),
+            _IRB_MODEL_ANSWERED,
         )
         .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
         .limit(1)
@@ -1128,15 +1410,14 @@ async def _pending_read(
             .where(
                 *visible_to(ctx),
                 Job.id == job_id,
-                Job.kind.in_((*INPUT_BY_JOB_KIND, IMAGE_JOB_KIND)),
+                Job.kind.in_((*INPUT_BY_JOB_KIND, *MEDIA_INPUT_BY_JOB_KIND)),
             )
         )
     ).one_or_none()
     if row is None:
         raise NotFoundError("Validation run not found.")
     job, current_version = row
-    is_image = job.kind == IMAGE_JOB_KIND
-    kind = ValidationInputKind.IMAGE if is_image else INPUT_BY_JOB_KIND[job.kind]
+    kind = MEDIA_INPUT_BY_JOB_KIND.get(job.kind) or INPUT_BY_JOB_KIND[job.kind]
     target = await load_target(db, visible_to(ctx), job.creative_id, job.creative_version)
     bundle_version = pinned_policy_version(job)
     return ValidationRunRead(

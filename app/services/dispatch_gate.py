@@ -168,6 +168,7 @@ async def evaluate(
             DispatchBlock.ACCOUNT_NOT_PUBLISHABLE,
             availability=availability.value,
             state=account.state.value,
+            connection_state=channel_capabilities.connection_state(account.state, record).value,
         )
     if expected is not None and record.version != expected.capability_version:
         return _blocked(
