@@ -43,6 +43,9 @@ env:
   # While off, a draft with image text is refused with IMAGE_TEXT_NOT_SUPPORTED.
   GENERATION_PROMPT_TEMPLATES_ENABLED: "true"
   HIGGSFIELD_OUTPUT_HOSTS: d3u0tzju9qaucj.cloudfront.net
+  # Usage page Top up link (NRC-62): Higgsfield's API console, where funds are added. The module
+  # never adds funds itself; Higgsfield has no API for it.
+  USAGE_RECHARGE_URL: https://console.higgsfield.ai/
   # The worker reads the key at startup through its Pod Identity role; the API never needs it.
   HIGGSFIELD_SECRET_ID: nrc/stg/higgsfield
   # Off on purpose: policy search stays lexical and bundles are indexed lexical_only. The roles
