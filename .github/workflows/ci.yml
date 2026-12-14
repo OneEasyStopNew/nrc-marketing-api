@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint, types, migrations, tests
+    name: Lint, types, migrations
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -94,6 +94,77 @@ jobs:
           uv run alembic check
           test "$(uv run alembic heads | wc -l)" -eq 1
 
+  # The suite runs as parallel shards: one pytest process used one core of the runner and took
+  # about 20 minutes. Each shard has its own Postgres and SeaweedFS, so shards share no data.
+  # scripts/ci_shard.py decides which test files a shard runs and tests/test_ci_shard.py checks
+  # that every test file lands in exactly one shard (change SHARDS in both places together).
+  tests:
+    name: Tests (shard ${{ matrix.shard }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.1"
+          enable-cache: true
+
+      # Throwaway database passwords, generated per run so none is committed.
+      - name: Configure test database credentials
+        run: |
+          owner="$(openssl rand -hex 24)"
+          app="$(openssl rand -hex 24)"
+          worker="$(openssl rand -hex 24)"
+          echo "::add-mask::$owner"
+          echo "::add-mask::$app"
+          echo "::add-mask::$worker"
+          {
+            echo "POSTGRES_PASSWORD=$owner"
+            echo "APP_DB_PASSWORD=$app"
+            echo "WORKER_DB_PASSWORD=$worker"
+            echo "MIGRATION_DATABASE_URL=postgresql+asyncpg://postgres:$owner@127.0.0.1:5432/marketing"
+            echo "TEST_DATABASE_URL=postgresql+asyncpg://marketing_app:$app@127.0.0.1:5432/marketing_test"
+            echo "TEST_WORKER_DATABASE_URL=postgresql+asyncpg://marketing_worker:$worker@127.0.0.1:5432/marketing_test"
+            echo "TEST_MIGRATION_DATABASE_URL=postgresql+asyncpg://postgres:$owner@127.0.0.1:5432/marketing_test"
+          } >> "$GITHUB_ENV"
+
+      - name: Start Postgres and SeaweedFS
+        run: docker compose up -d --wait
+
+      - name: Wait for the SeaweedFS S3 port
+        run: |
+          for _ in $(seq 1 30); do
+            if curl -s -o /dev/null http://127.0.0.1:8333; then exit 0; fi
+            sleep 2
+          done
+          echo "SeaweedFS S3 did not come up on port 8333" >&2
+          exit 1
+
+      # Local-only dummy values from docker/seaweedfs-s3.json; they open only the CI container.
+      - name: Configure test media storage
+        run: |
+          {
+            echo "AWS_ACCESS_KEY_ID=localdev"
+            echo "AWS_SECRET_ACCESS_KEY=localdev-password"
+            echo "AWS_REGION=us-east-1"
+            echo "AWS_S3_BUCKET=nrc-test-media"
+            echo "AWS_ENDPOINT_URL_S3=http://127.0.0.1:8333"
+            echo "S3_FORCE_PATH_STYLE=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Install dependencies from the lockfile
+        run: uv sync --locked
+
+      - name: Create the versioned test bucket
+        run: uv run python -m scripts.create_local_bucket
+
       # ffprobe reads uploaded videos (the media worker's probe); the video tests need it and
       # ffmpeg, which makes their small synthetic clips. test_video_probe.py fails on CI when
       # either is missing, so these tests can't be skipped silently.
@@ -104,7 +175,11 @@ jobs:
           ffprobe -version | head -n 1
 
       - name: Tests
-        run: uv run pytest
+        run: |
+          files="$(uv run python -m scripts.ci_shard "${{ matrix.shard }}" 4)"
+          # Word splitting is intended: the output is a list of test file paths.
+          # shellcheck disable=SC2086
+          uv run pytest $files
 
   contract-types:
     name: Frontend types compile from the contract

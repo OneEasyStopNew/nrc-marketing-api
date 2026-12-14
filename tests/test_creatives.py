@@ -772,6 +772,7 @@ async def test_story_format_is_offered_and_accepted(
     assert story == {
         "channel": "facebook",
         "post_format": "story_image",
+        "has_image": True,
         "aspect_ratio": "9:16",
         "width_px": 1080,
         "height_px": 1920,

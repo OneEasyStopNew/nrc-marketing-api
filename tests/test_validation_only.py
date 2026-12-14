@@ -18,7 +18,7 @@ from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from app.api.deps import ContextProviderDep, ContextTimeoutDep
+from app.api.deps import ContextProviderDep, ContextTimeoutDep, SettingsDep
 from app.api.routes.client_creatives import get_validation_only_ports
 from app.models import (
     Asset,
@@ -38,6 +38,7 @@ from app.models.validation_only import ComponentKind, ComponentStatus, ProposalT
 from app.schemas.validations import Finding
 from app.services.providers.higgsfield import HiggsfieldProvider
 from app.services.providers.simulator import SimulatedImageProvider
+from app.services.validation_only.captions import CAPTION_JOB_KIND
 from app.services.validation_only.components import default_validators
 from app.services.validation_only.ports import (
     ComponentResult,
@@ -52,7 +53,16 @@ from app.services.validation_only.ports import (
     ValidationOnlyPorts,
     ValidationSubject,
 )
-from tests.conftest import AuthHeaders, World, as_tenant_owner, bind_test_tenant, count_rows
+from app.services.validations import VALIDATION_RUN_EVENT
+from tests.conftest import (
+    AuthHeaders,
+    World,
+    as_tenant_owner,
+    bind_test_tenant,
+    count_rows,
+    store_validations,
+    worker_sessions,
+)
 
 API = "/v1/marketing/client-creatives"
 CLEAN = "Learn about a research study near you. Taking part is voluntary."
@@ -202,9 +212,11 @@ def _media_checks_pass(ports: Ports) -> None:
 @pytest.fixture
 def app_overrides(ports: Ports) -> dict[Callable[..., object], Callable[..., object]]:
     async def build(
-        context_provider: ContextProviderDep, context_timeout: ContextTimeoutDep
+        context_provider: ContextProviderDep,
+        context_timeout: ContextTimeoutDep,
+        settings: SettingsDep,
     ) -> ValidationOnlyPorts:
-        validators = default_validators(context_provider, context_timeout)
+        validators = default_validators(context_provider, context_timeout, settings)
         validators.update(ports.validators)
         return ValidationOnlyPorts(
             validators=validators,
@@ -335,10 +347,42 @@ async def _report(
 
 
 async def _reported(
-    client: httpx.AsyncClient, auth: AuthHeaders, world: World, creative_id: str, version: int = 1
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    creative_id: str,
+    version: int = 1,
+    *,
+    connection: AsyncConnection | None = None,
 ) -> dict[str, Any]:
+    # With connection: settled by the worker's caption job first (see _settled).
     response = await _report(client, auth, world.a.tenant_id, creative_id, version)
     assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    if connection is None:
+        return body
+    return await _settled(client, auth, world, connection, body)
+
+
+async def _settled(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    # A caption is checked by the worker's NRC-7 caption validation job: run the queued jobs on
+    # the worker's sessions, then refresh the report. A settled report is returned as it is.
+    if report["state"] != "RUNNING":
+        return report
+    await store_validations(worker_sessions(connection))
+    response = await _post(
+        client,
+        auth,
+        world,
+        f"{report['creative_id']}/validation-reports/{report['report_id']}/refresh",
+    )
+    assert response.status_code == 200, response.text
     body: dict[str, Any] = response.json()
     return body
 
@@ -392,7 +436,7 @@ async def test_caption_only_passes_without_generation_or_social_account(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
 ) -> None:
     created = await _created(client, auth, world)
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
 
     assert created["origin"] == "CLIENT_UPLOAD"
     assert created["workflow_mode"] == "VALIDATION_ONLY"
@@ -414,10 +458,10 @@ async def test_caption_only_passes_without_generation_or_social_account(
 
 
 async def test_a_passing_report_is_not_an_approval(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
 ) -> None:
     created = await _created(client, auth, world)
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
     creative = await _get(client, auth, world, created["id"])
     # The id is not a generation creative: nothing downstream (generation, export) accepts it.
     as_draft = await client.get(
@@ -432,18 +476,20 @@ async def test_a_passing_report_is_not_an_approval(
     assert as_draft.status_code == 404
 
 
-async def test_uploaded_image_blocks_readiness_until_image_validation_is_wired(
+async def test_uploaded_image_is_not_available_while_image_validation_is_off(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
 ) -> None:
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id)
     created = await _created(client, auth, world, media=[asset])
 
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
 
     components = _components(report)
     assert created["current"]["media"][0]["asset_id"] == str(asset)
+    # IMAGE_VALIDATION_MODE is off by default: the image is never checked, so never passed.
     assert components["image"]["status"] == "NOT_AVAILABLE"
-    assert "NRC-8" in components["image"]["waits_on"]
+    assert "IMAGE_VALIDATION_MODE=off" in components["image"]["detail"]
+    assert components["image"]["media_checks"] == []
     assert components["cross_media"]["status"] == "NOT_AVAILABLE"
     # The caption alone carries the disclosure, so that component still completes.
     assert components["disclosures"]["outcome"] == "PASS"
@@ -461,7 +507,7 @@ async def test_uploaded_video_is_checked_as_video_and_blocks_readiness_until_nrc
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id, mime_type="video/mp4")
     created = await _created(client, auth, world, media=[asset])
 
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
 
     components = _components(report)
     assert created["current"]["media"][0]["kind"] == "video"
@@ -478,6 +524,9 @@ async def test_uploaded_video_is_checked_as_video_and_blocks_readiness_until_nrc
         blockers
     )
     assert ("COMPONENT_NOT_AVAILABLE", "image") not in blockers
+    # Reading a video with the caption needs its transcript: only NRC-9 is waited on.
+    cross = components["cross_media"]
+    assert (cross["status"], cross["waits_on"]) == ("NOT_AVAILABLE", "NRC-9 transcripts (Firoz)")
 
 
 async def test_image_without_caption_cannot_confirm_the_disclosure(
@@ -518,7 +567,7 @@ async def test_extraction_failure_is_visible_and_never_passes(
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id)
     created = await _created(client, auth, world, media=[asset])
 
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
 
     assert _components(report)["image"]["status"] == "EXTRACTION_FAILED"
     assert ("EXTRACTION_FAILED", "image") in _blockers(report)
@@ -547,6 +596,7 @@ async def test_report_waits_for_a_pending_component_and_refresh_completes_it(
 
     running = await _reported(client, auth, world, created["id"])
     checking = await _get(client, auth, world, created["id"])
+    await store_validations(worker_sessions(connection))
     refreshed = await _post(
         client, auth, world, f"{created['id']}/validation-reports/{running['report_id']}/refresh"
     )
@@ -560,8 +610,10 @@ async def test_report_waits_for_a_pending_component_and_refresh_completes_it(
     assert done["state"] == "SUCCEEDED"
     assert done["outcome"] == "PASS"
     assert done["ready_for_approval"] is True
-    # The caption result settled in the first run and was not run again.
+    # The cross-media result settled in the first run and was not run again; the caption's came
+    # from its job.
     assert (image.calls, cross.calls) == (2, 1)
+    assert _components(done)["caption"]["validation_run_id"] is not None
 
 
 async def test_missing_study_context_needs_review(
@@ -588,6 +640,10 @@ async def test_missing_study_context_needs_review(
     assert report["outcome"] == "NEEDS_REVIEW"
     assert ("STUDY_CONTEXT_MISSING", None) in _blockers(report)
     assert report["ready_for_approval"] is False
+    # A job pins the snapshot it checks against: without one, the phrase checks ran here.
+    assert _components(report)["caption"]["job_id"] is None
+    await bind_test_tenant(connection, world.a.tenant_id)
+    assert await count_rows(connection, Job) == 0
 
 
 async def test_missing_rules_are_visible_and_block(
@@ -606,11 +662,11 @@ async def test_missing_rules_are_visible_and_block(
 
 
 async def test_failing_caption_fails_the_combined_report(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
 ) -> None:
     created = await _created(client, auth, world, caption=RISKY)
 
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
 
     assert report["outcome"] == "FAIL"
     assert ("OUTCOME_FAIL", None) in _blockers(report)
@@ -861,7 +917,7 @@ async def test_accepting_a_correction_keeps_the_original_and_revalidates(
     ports.corrections = FakeCorrections(caption_fix)
     created = await _created(client, auth, world, caption=NO_DISCLOSURE)
     creative_id = created["id"]
-    old_report = await _reported(client, auth, world, creative_id)
+    old_report = await _reported(client, auth, world, creative_id, connection=connection)
     proposals = await _post(client, auth, world, f"{creative_id}/correction-proposals")
     assert proposals.status_code == 201, proposals.text
     items = proposals.json()["items"]
@@ -913,7 +969,10 @@ async def test_accepting_a_correction_keeps_the_original_and_revalidates(
     assert body["creative"]["current"]["correction_proposal_id"] == chosen["proposal_id"]
     assert body["creative"]["current"]["caption"] == CLEAN
     assert body["report"]["creative_version"] == 2
-    assert body["report"]["outcome"] == "PASS"
+    # The new version's caption goes to its own caption job; settled, the report passes.
+    assert body["report"]["state"] == "RUNNING"
+    revalidated = await _settled(client, auth, world, connection, body["report"])
+    assert revalidated["outcome"] == "PASS"
     assert body["report"]["content_sha256"] == body["creative"]["current"]["content_sha256"]
     original = await _get(client, auth, world, f"{creative_id}/versions/1")
     assert original["caption"] == NO_DISCLOSURE
@@ -936,12 +995,16 @@ async def test_accepting_a_correction_keeps_the_original_and_revalidates(
 
 
 async def test_rejecting_a_correction_changes_nothing(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, ports: Ports
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    ports: Ports,
+    connection: AsyncConnection,
 ) -> None:
     engine = FakeCorrections(caption_fix)
     ports.corrections = engine
     created = await _created(client, auth, world, caption=NO_DISCLOSURE)
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ]
@@ -990,7 +1053,7 @@ async def test_picture_repair_offers_safe_options_and_changes_nothing(
     ports.corrections = FakeCorrections(repairs)
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id)
     created = await _created(client, auth, world, media=[asset])
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ]
@@ -1038,7 +1101,7 @@ async def test_rendered_overlay_correction_replaces_only_that_media_item(
     )
     ports.corrections = FakeCorrections(overlay_fix, rendered_asset=rendered)
     created = await _created(client, auth, world, media=[original])
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     proposal = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ][0]
@@ -1079,7 +1142,7 @@ async def test_identical_bytes_in_another_upload_are_not_the_checked_content(
         for _ in range(2)
     ]
     created = await _created(client, auth, world, media=[first])
-    first_report = await _reported(client, auth, world, created["id"])
+    first_report = await _reported(client, auth, world, created["id"], connection=connection)
 
     response = await _post(
         client,
@@ -1173,7 +1236,7 @@ async def test_a_passed_report_does_not_clear_another_storage_version(
     _media_checks_pass(ports)
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id, version_id="v-checked")
     created = await _created(client, auth, world, media=[asset])
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
     ready = await _get(client, auth, world, created["id"])
 
     await _repin_media_version(connection, world.a.tenant_id, asset, "v-other")
@@ -1196,7 +1259,7 @@ async def test_media_without_a_storage_version_is_never_ready_for_approval(
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id, versioned=False)
     created = await _created(client, auth, world, media=[asset])
 
-    report = await _reported(client, auth, world, created["id"])
+    report = await _reported(client, auth, world, created["id"], connection=connection)
 
     assert created["current"]["media"][0]["storage_version_id"] is None
     assert report["outcome"] == "NEEDS_REVIEW"
@@ -1218,7 +1281,7 @@ async def test_overlay_correction_applies_only_to_the_pinned_media_item(
     rendered = await _upload(connection, world.a.tenant_id, world.a.study_id)
     ports.corrections = FakeCorrections(overlay_fix, rendered_asset=rendered)
     created = await _created(client, auth, world, media=[original])
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     proposal = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ][0]
@@ -1324,7 +1387,7 @@ async def test_whole_validation_only_flow_makes_no_generation_call_or_job(
     replacement = await _upload(connection, world.a.tenant_id, world.a.study_id)
 
     created = await _created(client, auth, world, caption=NO_DISCLOSURE, media=[asset])
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ]
@@ -1351,8 +1414,11 @@ async def test_whole_validation_only_flow_makes_no_generation_call_or_job(
     assert estimate["available"] is False
     assert calls == []
     await bind_test_tenant(connection, world.a.tenant_id)
-    for model in (Job, OutboxEvent, CreditReservation):
-        assert await count_rows(connection, model) == 0, model.__tablename__
+    # Only NRC-7 caption validation jobs and their events: no generation job, no credits.
+    kinds = set(await connection.scalars(select(Job.kind)))
+    events = set(await connection.scalars(select(OutboxEvent.event_type)))
+    assert (kinds, events) == ({CAPTION_JOB_KIND}, {VALIDATION_RUN_EVENT})
+    assert await count_rows(connection, CreditReservation) == 0
     categories = {category for category, _ in await _usage(connection, world.a.tenant_id)}
     assert categories == {"validation", "correction"}
 
@@ -1444,7 +1510,7 @@ async def test_a_retried_accept_returns_the_version_it_made_after_a_newer_one(
 ) -> None:
     ports.corrections = FakeCorrections(caption_fix)
     created = await _created(client, auth, world, caption=NO_DISCLOSURE)
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ]
@@ -1467,12 +1533,16 @@ async def test_a_retried_accept_returns_the_version_it_made_after_a_newer_one(
 
 
 async def test_a_retried_proposal_request_returns_the_proposals_as_made(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, ports: Ports
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    ports: Ports,
+    connection: AsyncConnection,
 ) -> None:
     engine = FakeCorrections(caption_fix)
     ports.corrections = engine
     created = await _created(client, auth, world, caption=NO_DISCLOSURE)
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     path = f"{created['id']}/correction-proposals"
     first = await _post(client, auth, world, path, key="nrc40-propose-k")
     proposal_id = first.json()["items"][0]["proposal_id"]
@@ -1490,11 +1560,15 @@ async def test_a_retried_proposal_request_returns_the_proposals_as_made(
 
 
 async def test_a_retried_reject_returns_the_decision_as_committed(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, ports: Ports
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    ports: Ports,
+    connection: AsyncConnection,
 ) -> None:
     ports.corrections = FakeCorrections(caption_fix)
     created = await _created(client, auth, world, caption=NO_DISCLOSURE)
-    await _reported(client, auth, world, created["id"])
+    await _reported(client, auth, world, created["id"], connection=connection)
     items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ]
