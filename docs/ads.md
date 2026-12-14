@@ -328,7 +328,7 @@ Defined in `deploy/monitoring/alerts.yaml`; each log line carries the run id.
   spend. Reconcile now; if it stays ACTIVE or UNKNOWN, pause the campaign in Ads Manager and
   reconcile again so the run shows PAUSED.
 - `AdPauseRefused` (`auto-pause failed run=... code=...` or `re-pause after an overtaken
-  activation failed run=...`): Meta refused the pause (the run keeps its state with a
+  activation unconfirmed run=...`): Meta refused the pause (the run keeps its state with a
   `state_code` such as `META_REFUSED`, `META_RATE_LIMITED` or `META_TOKEN_INVALID`). The sweep
   tries again every `ADS_SWEEP_INTERVAL_SECONDS`, but pause the campaign in Ads Manager now,
   then fix the cause (reconnect the ad account for a token error) and reconcile.

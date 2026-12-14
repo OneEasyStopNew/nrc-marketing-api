@@ -151,7 +151,7 @@ alerts:
     severity: critical
     what: The worker's auto-pause (emergency stop, recruitment ended) was refused, or a campaign could not be re-paused after a pause overtook an activation; the ad may still be spending.
     signal:
-      log: '{ $.logger = "app.services.ad_runs" && ($.message = "auto-pause failed run=*" || $.message = "re-pause after an overtaken activation failed run=*") }'
+      log: '{ $.logger = "app.services.ad_runs" && ($.message = "auto-pause failed run=*" || $.message = "re-pause after an overtaken activation unconfirmed run=*") }'
     threshold: "> 0"
     for: 0m
     status: log-line
