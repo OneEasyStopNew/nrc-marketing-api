@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Approval, ApprovalInvalidation
-from app.models.enums import ApprovalDecision, InvalidationSource, StaleReason
+from app.models.enums import ApprovalDecision, CreativeKind, InvalidationSource, StaleReason
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,31 +75,52 @@ async def record_many(
 
 
 async def record_content_change(
-    db: AsyncSession, tenant_id: UUID, creative_id: UUID, new_version: int
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    new_version: int,
+    *,
+    kind: CreativeKind = CreativeKind.CREATIVE,
 ) -> None:
     """CONTENT_CHANGED for every approval of an older version, in the edit's own transaction.
 
     The edit's UPDATE of the creative row waits for an approval decision holding that row (FOR
     UPDATE), and this runs as a later statement, so it also sees an approval committed while the
-    edit waited.
+    edit waited. kind says which creative creative_id names (validation-only: NRC-40).
     """
+    client = kind is CreativeKind.CLIENT_CREATIVE
+    owner = Approval.client_creative_id if client else Approval.creative_id
+    version = Approval.client_creative_version if client else Approval.creative_version
     approvals = select(
         func.gen_random_uuid(),
         Approval.tenant_id,
         Approval.id,
         literal(StaleReason.CONTENT_CHANGED.value),
-        func.jsonb_build_object(
-            "approved_version", Approval.creative_version, "current_version", new_version
-        ).cast(JSONB),
+        func.jsonb_build_object("approved_version", version, "current_version", new_version).cast(
+            JSONB
+        ),
         literal(InvalidationSource.EDIT.value),
     ).where(
         Approval.tenant_id == tenant_id,
-        Approval.creative_id == creative_id,
+        owner == creative_id,
         Approval.decision == ApprovalDecision.APPROVE,
-        Approval.creative_version < new_version,
+        version < new_version,
     )
     await db.execute(
         insert(ApprovalInvalidation)
         .from_select(["id", "tenant_id", "approval_id", "reason", "details", "source"], approvals)
         .on_conflict_do_nothing(index_elements=["tenant_id", "approval_id", "reason"])
     )
+
+
+class ClientApprovalInvalidation:
+    """The validation-only edit hook (NRC-40's ContentChangeHook): an edit's new version makes
+    every approval of an older version stale (CONTENT_CHANGED), recorded in the edit's
+    transaction as for generated creatives."""
+
+    async def content_changed(
+        self, db: AsyncSession, tenant_id: UUID, creative_id: UUID, new_version: int
+    ) -> None:
+        await record_content_change(
+            db, tenant_id, creative_id, new_version, kind=CreativeKind.CLIENT_CREATIVE
+        )

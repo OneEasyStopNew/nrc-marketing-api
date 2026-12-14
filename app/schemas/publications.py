@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import Field, NaiveDatetime, StringConstraints, model_validator
 
 from app.models.channel_accounts import AccountChannel
+from app.models.enums import CreativeKind
 from app.models.publications import (
     GRAPH_ID_PATTERN,
     MAX_PUBLICATION_ITEMS,
@@ -148,6 +149,12 @@ class PublicationRequest(ScheduleInput):
 
 class PublicationCreate(PublicationRequest):
     channel_account_id: UUID
+    # A batch (NRC-68) is for generated creatives only, so only a single publication takes it.
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="client_creative: creative_id is a validation-only creative "
+        "(/client-creatives, NRC-40) approved with creative_kind client_creative.",
+    )
 
 
 class PublicationReschedule(ScheduleInput):
@@ -226,6 +233,9 @@ class PublicationSummary(ApiModel):
     batch_id: UUID | None = Field(
         description="NRC-68: the batch it was created in (POST /publication-batches); null for "
         "a publication created on its own."
+    )
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
     )
     creative_id: UUID
     creative_version: int
