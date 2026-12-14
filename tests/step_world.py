@@ -75,8 +75,10 @@ class Networks:
             authorize_url="https://x.com/i/oauth2/authorize",
             web_app_url=WEB,
             ttl=timedelta(minutes=10),
-            mode="live",
+            # X sends only from a listed test account in test_only (NRC-71, #97).
+            mode="test_only",
             cipher=cipher,
+            test_user_ids=frozenset({fake_x.USER_ID}),
         )
         threads_config = ThreadsConfig(
             app_id=fake_threads.APP_ID,
@@ -196,7 +198,9 @@ async def connect_accounts(scene: Scene, nets: Networks) -> dict[AccountChannel,
                     provider_account_id=provider_id,
                     page_id=provider_id,
                     name=f"Synthetic Clinic {channel.value}",
-                    state=AccountState.CONNECTED,
+                    state=AccountState.TEST_ONLY
+                    if channel is AccountChannel.X
+                    else AccountState.CONNECTED,
                     missing_permissions=[],
                     granted_scopes=scopes,
                     token_encrypted=sealed,
