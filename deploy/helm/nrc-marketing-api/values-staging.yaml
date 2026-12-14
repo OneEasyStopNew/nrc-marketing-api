@@ -20,8 +20,10 @@ env:
   # The web app's public client (code + PKCE, scopes openid email profile marketing/api).
   COGNITO_CLIENT_IDS: 6tmb5fjbpqgj44tqd29k1hrpuq
   REQUIRED_SCOPE: marketing/api
-  CORS_ORIGINS: https://dh15flv1jiy9v.cloudfront.net
-  WEB_APP_URL: https://dh15flv1jiy9v.cloudfront.net
+  # Web app on staging.nationalresearchcenters.com (Route 53 + ACM, 14 Dec 2026). The CloudFront
+  # default URL stays allowed so open tabs keep working during the switch.
+  CORS_ORIGINS: https://staging.nationalresearchcenters.com,https://dh15flv1jiy9v.cloudfront.net
+  WEB_APP_URL: https://staging.nationalresearchcenters.com
   AWS_REGION: us-east-1
   AWS_S3_BUCKET: nrc-stg-media-694702802041
   # Policy source files (NRC-4): their own bucket. The API signs the upload URLs and reads the
