@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from app.models.enums import ValidationInputKind
+from app.schemas.tenancy import StudyFacts
 from scripts.import_policy_bundle import (
     BUNDLE_V1_1_PATH,
     BUNDLE_V1_2_PATH,
@@ -75,6 +76,20 @@ def test_v1_2_adds_video_to_the_decided_rules_and_changes_nothing_else() -> None
             # Only its implemented_by link to the removed rule goes.
             assert new["relations"]["implemented_by"] == []
             new["relations"]["implemented_by"] = old["relations"]["implemented_by"]
+        if old["rule_id"] == "CTX-01":
+            # Only its contact field changes: contact_url, not approved_contacts (see the test
+            # below), with the rule version one higher.
+            assert new["rule_version"] == old["rule_version"] + 1
+            new["rule_version"] = old["rule_version"]
+            for holder, key in (
+                (new["applicability"], "requires_context"),
+                (new["check"], "reads_snapshot_fields"),
+            ):
+                assert "study.contact_url" in holder[key]
+                holder[key] = [
+                    "study.approved_contacts" if f == "study.contact_url" else f
+                    for f in holder[key]
+                ]
         if old["rule_id"] in VIDEO_RULES:
             assert new["check"]["inputs"] == [*old["check"]["inputs"], "video"]
             assert new["rule_version"] == old["rule_version"] + 1
@@ -88,7 +103,8 @@ def test_v1_2_adds_video_to_the_decided_rules_and_changes_nothing_else() -> None
 
 def test_v1_2_records_the_decision_and_the_change() -> None:
     decision = next(d for d in V1_2["decisions"] if d["decision_id"] == "D-20")
-    assert set(decision["affects"]) == VIDEO_RULES
+    assert set(decision["affects"]) == VIDEO_RULES | {"CTX-01"}
+    assert "contact_url" in decision["decision"]
     assert decision["status"] == "DECIDED"
     assert "Needs confirmation" in decision["rationale"]
     assert [d["decision_id"] for d in V1_2["decisions"]] == [
@@ -108,7 +124,32 @@ def test_v1_2_records_the_decision_and_the_change() -> None:
         "evaluation_contract",
         "retired_rules",
         "language_artifacts",
+        "study_context_schema",
     }
+
+
+def test_the_study_contact_is_contact_url_and_names_a_real_study_fact() -> None:
+    # A snapshot field named in the bundle must exist on the model it points into, so the
+    # pointer resolves (the importer's study pointers are checked the same way).
+    assert "contact_url" in StudyFacts.model_fields
+    assert "approved_contacts" not in StudyFacts.model_fields
+    assert "approved_contacts" not in V1_2["study_context_schema"]
+    assert "contact_url" in V1_2["study_context_schema"]
+    ctx = rule_of(V1_2, "CTX-01")
+    for fields in (ctx["applicability"]["requires_context"], ctx["check"]["reads_snapshot_fields"]):
+        assert "study.contact_url" in fields
+        assert "study.approved_contacts" not in fields
+    slots = V1_2["language_artifacts"]["correction_phrase_library"]["slots"]
+    assert next(s for s in slots if s["slot_id"] == "approved_contact")["source"] == (
+        "study_snapshot.contact_url"
+    )
+    # What still says approved_contacts is the record of the earlier decision (D-08) and v1.1.0.
+    scrubbed = copy.deepcopy(V1_2)
+    scrubbed["decisions"] = [d for d in scrubbed["decisions"] if d["decision_id"] != "D-08"]
+    for key in ("changelog_1_2",):
+        scrubbed.pop(key)
+    scrubbed["decisions"] = [d for d in scrubbed["decisions"] if d["decision_id"] != "D-20"]
+    assert "approved_contacts" not in json.dumps(scrubbed, ensure_ascii=False)
 
 
 def test_ctrl_01_is_gone_from_v1_2_and_nothing_but_history_names_it() -> None:
