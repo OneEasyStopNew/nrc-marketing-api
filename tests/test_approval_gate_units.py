@@ -771,3 +771,47 @@ def test_a_generated_post_is_not_cleared_by_a_report() -> None:
     findings = stale_findings(manifest, NOW + DAY, state, NOW)
 
     assert [finding.reason for finding in findings] == [StaleReason.IMAGE_NOT_VALIDATED]
+
+
+# ---- The gap text a creator reads when words could not be read clearly (NRC-12).
+
+
+def test_one_word_is_singular() -> None:
+    reason = low_confidence_reason(1)
+
+    assert reason.startswith("1 word could not be read clearly.")
+    assert "for that word." in reason
+    assert "1 words" not in reason
+    assert "those words" not in reason
+
+
+@pytest.mark.parametrize("count", [2, 7, 120])
+def test_more_words_are_plural(count: int) -> None:
+    reason = low_confidence_reason(count)
+
+    assert reason.startswith(f"{count} words could not be read clearly.")
+    assert "for those words." in reason
+    assert "that word" not in reason
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_the_text_says_what_it_is_and_what_to_do(count: int) -> None:
+    reason = low_confidence_reason(count)
+
+    assert "small, blurred or background text" in reason
+    assert "clothing, screens or signs" in reason
+    assert "the checks could not be completed" in reason
+    assert (
+        "says nothing about the study, who can join, results or payment, send it for review"
+        in reason
+    )
+    assert "If it could say something that matters, regenerate the image." in reason
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_the_text_is_not_developer_wording(count: int) -> None:
+    reason = low_confidence_reason(count).lower()
+
+    assert "ocr" not in reason
+    assert "confidence" not in reason
+    assert "word(s)" not in reason
