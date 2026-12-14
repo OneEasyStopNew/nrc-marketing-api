@@ -169,11 +169,14 @@ _REVIEW_MODELS: Final[
     ReviewItemKind.EDGE: PolicyEdge,
     ReviewItemKind.WORDING: PolicyRuleWording,
 }
-# D-16: the policy owner approves exceptions and disclosures (policy:approve), including the
+# D-16: the policy owner approves exceptions, disclosures and interpretations (the meaning NRC
+# gives a rule; policy:approve), including the
 # except_when edges that attach an exception to a rule: approving the link is what turns the
 # exception on. Every other item is reviewed by the policy administrator who drafts the bundle
 # (policy:manage). Creating and editing any item stays policy:manage.
-OWNER_REVIEWED_NODES: Final = frozenset({PolicyNodeType.EXCEPTION, PolicyNodeType.DISCLOSURE})
+OWNER_REVIEWED_NODES: Final = frozenset(
+    {PolicyNodeType.EXCEPTION, PolicyNodeType.DISCLOSURE, PolicyNodeType.INTERPRETATION}
+)
 OWNER_REVIEWED_EDGES: Final = frozenset({PolicyEdgeType.EXCEPT_WHEN})
 
 

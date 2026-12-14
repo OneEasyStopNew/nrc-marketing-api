@@ -319,7 +319,7 @@ async def build_reports(db: AsyncSession, export: AnalyticsExport) -> ExportRepo
     return ExportReports(
         generation=await generation.generation_analytics(db, scope),
         validation=await validation.validation_analytics(db, scope),
-        social=social.social_analytics(scope),
+        social=await social.social_analytics(db, scope),
     )
 
 
