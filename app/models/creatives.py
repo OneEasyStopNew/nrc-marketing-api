@@ -40,7 +40,13 @@ class CreativeVersion(Base):
             ["tenant_id", "study_snapshot_id"],
             ["study_snapshots.tenant_id", "study_snapshots.id"],
         ),
-        ForeignKeyConstraint(["tenant_id", "video_asset_id"], ["assets.tenant_id", "assets.id"]),
+        # use_alter: assets and jobs lead back to creative_versions, so this key is added last.
+        ForeignKeyConstraint(
+            ["tenant_id", "video_asset_id"],
+            ["assets.tenant_id", "assets.id"],
+            name="fk_creative_versions_tenant_id_assets",
+            use_alter=True,
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
