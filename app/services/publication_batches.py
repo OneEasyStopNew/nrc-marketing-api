@@ -29,6 +29,7 @@ from app.core.errors import (
 from app.models import Approval, ChannelAccount, Creative, Publication, PublicationBatch
 from app.models.publications import PublicationState
 from app.schemas.approvals import ManifestPlacement
+from app.schemas.channel_capabilities import ContentType
 from app.schemas.publication_batches import (
     BatchRefusalReason,
     PublicationBatchCreate,
@@ -173,7 +174,7 @@ async def create_batch(
     targets = {account_id: _for_account(data, account_id) for account_id in order}
     covered = await _covered_accounts(db, ctx.tenant_id, data.approval_id)
     refusals: dict[UUID, PublicationBatchRefusal] = {}
-    cleared: dict[UUID, tuple[ChannelAccount, PublicationBlockedError | None]] = {}
+    cleared: dict[UUID, tuple[ChannelAccount, PublicationBlockedError | None, ContentType]] = {}
     approval_refused: PublicationNotAllowedError | None = None
     # Reads and the guard only until every account passed: a stale approval commits evidence.
     for account_id, target in targets.items():
@@ -184,14 +185,16 @@ async def create_batch(
                 continue
             if approval_refused is not None:
                 raise approval_refused
-            blocked_by = await clear_approval(db, ctx, target, account, guard=guard, now=now)
+            blocked_by, content_type = await clear_approval(
+                db, ctx, target, account, guard=guard, now=now
+            )
         except (NotFoundError, PublicationNotAllowedError) as error:
             refusals[account_id] = _refusal(account_id, error)
             reason = (error.details or {}).get("reason")
             if isinstance(error, PublicationNotAllowedError) and reason in _APPROVAL_WIDE:
                 approval_refused = error
             continue
-        cleared[account_id] = (account, blocked_by)
+        cleared[account_id] = (account, blocked_by, content_type)
     if not cleared:
         if replay := await _replay_after_wait(db, ctx, idempotency_key, fingerprint):
             return replay, True
@@ -201,9 +204,11 @@ async def create_batch(
     dispatch_at = resolve_dispatch_at(data, settings, now)
     planned: list[NewPublication] = []
     batch_id = uuid4()
-    for account_id, (account, blocked_by) in cleared.items():
+    for account_id, (account, blocked_by, content_type) in cleared.items():
         try:
-            authorization = await check_target(db, ctx, targets[account_id], account, now)
+            authorization = await check_target(
+                db, ctx, targets[account_id], account, content_type, now
+            )
         except (PublicationNotAllowedError, PublicationExistsError) as error:
             refusals[account_id] = _refusal(account_id, error)
             continue
@@ -211,6 +216,7 @@ async def create_batch(
             NewPublication(
                 targets[account_id],
                 account,
+                content_type,
                 authorization,
                 blocked_by,
                 dispatch_at,

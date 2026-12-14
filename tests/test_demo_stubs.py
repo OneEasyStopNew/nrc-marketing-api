@@ -135,6 +135,27 @@ async def _generate(
     )
 
 
+async def test_a_video_request_is_not_answered_with_an_image_job(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _creative(client, auth, world)
+
+    response = await client.post(
+        f"{API}/creative-jobs",
+        headers=auth("creator-a", world.a.tenant_id, **_key()),
+        json={
+            "creative_id": creative["id"],
+            "creative_version": creative["version"],
+            "kind": "video_generation",
+            "duration_seconds": 5,
+            "aspect_ratio": "16:9",
+        },
+    )
+
+    # The stubs only make images; a clip request says so instead of returning an image job.
+    assert (response.status_code, response.json()["code"]) == (501, "NOT_IMPLEMENTED")
+
+
 async def test_image_validation_runs_then_finishes(
     sessions: Sessions, client: httpx.AsyncClient, world: World, auth: AuthHeaders, clock: FakeClock
 ) -> None:
@@ -411,6 +432,36 @@ async def test_media_of_another_tenant_is_not_listed(
 
     assert response.status_code == 200
     assert response.json() == {"items": [], "next_cursor": None}
+
+
+async def test_media_creative_filter_lists_only_that_drafts_images(
+    sessions: Sessions, client: httpx.AsyncClient, world: World, auth: AuthHeaders, clock: FakeClock
+) -> None:
+    wanted = await _generated_image(sessions, client, auth, world, clock)
+    other = await _generated_image(
+        sessions, client, auth, world, clock, f"{CLEAN_PROMPT} Ask your doctor."
+    )
+    headers = auth("creator-a", world.a.tenant_id)
+    everything = (await client.get(f"{API}/media", headers=headers)).json()["items"]
+    creative_id = next(item["creative_id"] for item in everything if item["asset_id"] == wanted)
+
+    mine = await client.get(f"{API}/media", params={"creative_id": creative_id}, headers=headers)
+    later = await client.get(
+        f"{API}/media",
+        params={"creative_id": creative_id, "creative_version": 2},
+        headers=headers,
+    )
+    foreign = await client.get(
+        f"{API}/media",
+        params={"creative_id": creative_id},
+        headers=auth("creator-b", world.b.tenant_id),
+    )
+
+    assert mine.status_code == 200, mine.text
+    assert [item["asset_id"] for item in mine.json()["items"]] == [wanted]
+    assert other not in {item["asset_id"] for item in mine.json()["items"]}
+    assert later.json() == {"items": [], "next_cursor": None}
+    assert foreign.json() == {"items": [], "next_cursor": None}
 
 
 async def test_media_cursor_must_carry_a_time_zone(

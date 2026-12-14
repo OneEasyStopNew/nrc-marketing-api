@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from pydantic import AwareDatetime
 
 from app.api.deps import (
@@ -241,7 +242,9 @@ async def get_asset(
     "uploads still in progress are in GET /assets/uploads. Files removed from the library are "
     "left out unless include_archived=true (needs media:archive). download_url is "
     "short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all "
-    "images tied at its last timestamp, so it may exceed limit.",
+    "images tied at its last timestamp, so it may exceed limit. creative_id lists only one "
+    "draft's files (generated for it or uploaded for it); a creative the caller can't see gives "
+    "an empty page. creative_version narrows that to the images generated for one version.",
     responses={
         403: {"model": ErrorBody, "description": "include_archived without media:archive."},
         503: {
@@ -267,14 +270,39 @@ async def list_media(
         MediaKind,
         Query(description="image (default) or video. Videos are listed only when asked for."),
     ] = MediaKind.IMAGE,
+    creative_id: Annotated[
+        UUID | None,
+        Query(description="Only files generated or uploaded for this creative."),
+    ] = None,
+    creative_version: Annotated[
+        int | None,
+        Query(ge=1, description="With creative_id: only images generated for this version."),
+    ] = None,
 ) -> MediaPage:
+    if creative_version is not None and creative_id is None:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("query", "creative_version"),
+                    "msg": "creative_version needs creative_id",
+                    "type": "value_error",
+                }
+            ]
+        )
     # Checked before the demo stubs too, so the permission is the same in every mode.
     assets.check_include_archived(ctx, include_archived)
     if stubs is not None:
         if kind is MediaKind.VIDEO:
             # The demo stubs have no videos.
             return MediaPage(items=[], next_cursor=None)
-        return await stubs.list_media(db, ctx, before=cursor, limit=limit)
+        return await stubs.list_media(
+            db,
+            ctx,
+            before=cursor,
+            limit=limit,
+            creative_id=creative_id,
+            creative_version=creative_version,
+        )
     return await assets.list_media(
         db,
         ctx,
@@ -284,4 +312,6 @@ async def list_media(
         limit=limit,
         include_archived=include_archived,
         kind=kind,
+        creative_id=creative_id,
+        creative_version=creative_version,
     )

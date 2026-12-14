@@ -10,11 +10,6 @@
 Same tenant pattern as the other tables: RLS ENABLE + FORCE with the tenant_isolation policy.
 The new table is empty, so nothing is rewritten.
 
-BEFORE MERGE: down_revision points at b5c2e8f41a07 (NRC-34/36/71's publication step progress)
-only on the multi-image branch, which merges NRC-32 into the publish wiring, so its local chain
-has a single head. NRC-32's own branch stacks it on 3d8bbc19d42b. The real order is set with
-the release chain.
-
 Revision ID: 768b63092bd8
 Revises: b5c2e8f41a07
 Create Date: 2026-12-10 18:00:00.000000

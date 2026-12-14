@@ -29,7 +29,9 @@ from app.api.routes import (
     me,
     policies,
     policy_admin,
+    policy_alerts,
     policy_uploads,
+    provider_callbacks,
     publication_batches,
     publications,
     social_access,
@@ -58,6 +60,7 @@ from app.services.linkedin_api import HttpLinkedInApi
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
 from app.services.providers.meta_ads_api import build_meta_ads_api
+from app.services.providers.pinned_video_models import unpinned_video_models
 from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
 from app.services.threads_accounts import threads_config
@@ -78,6 +81,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    if unknown := unpinned_video_models(settings.enabled_video_models):
+        raise ValueError(f"VIDEO_MODELS names models that are not pinned: {', '.join(unknown)}")
     configure_pillow(settings)
     engine = create_engine(settings)
     tracer_provider = app.state.tracer_provider
@@ -235,6 +240,7 @@ def create_app() -> FastAPI:
         publication_batches.router,
         policy_uploads.router,
         policy_admin.router,
+        policy_alerts.router,
         threads.router,
         youtube.router,
         x_accounts.router,
@@ -242,6 +248,8 @@ def create_app() -> FastAPI:
         client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
+    # Public, signed by Meta (NRC-13): under /webhooks like the OAuth callbacks, outside /v1.
+    app.include_router(provider_callbacks.router)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
     app.include_router(threads.callback_router)

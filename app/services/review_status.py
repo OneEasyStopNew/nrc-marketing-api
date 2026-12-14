@@ -357,7 +357,7 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
     latest decision, of its current version, not expired, with no recorded invalidation, under the
     active policy, with the study still recruiting on the approved snapshot, the version's newest
     image the approved one (with an image list: the same list in order), and every run the gate
-    would pick now one the approval recorded.
+    would pick now, of a kind the approval recorded, one the approval recorded.
     """
     ranked = (
         select(
@@ -440,9 +440,16 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
             # version's newest image.
             ranked.c.approved_list.is_not_distinct_from(current_ids),
             or_(current_ids.is_not(None), ranked.c.asset_id.is_not_distinct_from(newest_image)),
+            # Only the kinds the approval recorded: the gate leaves the others out of the
+            # manifest (image_text), so a run of one of those says nothing about the approval.
             ~exists().where(
                 latest.c.creative_id == ranked.c.creative_id,
                 latest.c.creative_version == ranked.c.creative_version,
+                ranked.c.approved_runs.contains(
+                    func.jsonb_build_array(
+                        func.jsonb_build_object("input_kind", cast(latest.c.input_kind, String))
+                    )
+                ),
                 ~ranked.c.approved_runs.contains(
                     func.jsonb_build_array(
                         func.jsonb_build_object("validation_run_id", latest.c.run_id)

@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import (
     ExportNotReadyError,
+    FeatureNotAvailableError,
     IdempotencyKeyReusedError,
     NoActivePolicyError,
     NotFoundError,
@@ -233,7 +234,11 @@ class DemoStubs:
             ValidationNotPassedError: no passing brief validation of this version against the
                 active policy; details.validation_run_id and details.status.
             IdempotencyKeyReusedError: the key was used before with a different body.
+            FeatureNotAvailableError: a video job (the stubs make images only).
         """
+        if body.kind is JobKind.VIDEO_GENERATION:
+            # The stubs only know image jobs: a clip request would come back as an image job.
+            raise FeatureNotAvailableError("Video generation is not available in demo stub mode.")
         fingerprint = idempotency.request_hash(ctx.principal.sub, body)
         replayed = self._replayed_job(ctx, idempotency_key, fingerprint)
         if replayed is not None:
@@ -283,12 +288,20 @@ class DemoStubs:
         return self._asset_view(record)
 
     async def list_media(
-        self, db: AsyncSession, ctx: TenantContext, *, before: datetime | None, limit: int
+        self,
+        db: AsyncSession,
+        ctx: TenantContext,
+        *,
+        before: datetime | None,
+        limit: int,
+        creative_id: UUID | None = None,
+        creative_version: int | None = None,
     ) -> MediaPage:
         """Finished generated images in the caller's studies, newest first.
 
         Pass the returned next_cursor as `before` to page back. Studies the caller cannot use
-        hide their images, the same as GET /assets/{asset_id}.
+        hide their images, the same as GET /assets/{asset_id}. creative_id and creative_version
+        filter like the real list, so another tenant's creative gives an empty page.
         """
         visible = sorted(
             (
@@ -298,6 +311,8 @@ class DemoStubs:
                 and record.study_id in ctx.study_ids
                 and self._is_done(record.started, self._timings.generation_seconds)
                 and (before is None or record.asset.created_at < before)
+                and (creative_id is None or record.creative_id == creative_id)
+                and (creative_version is None or record.creative_version == creative_version)
             ),
             key=lambda record: record.asset.created_at,
             reverse=True,
