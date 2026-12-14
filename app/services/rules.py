@@ -229,13 +229,21 @@ NOT_A_VALIDATION_RULE: Final = (
 )
 # Places a text names that the study's sites must cover: "Austin, TX" and a named facility. A bare
 # city ("in Austin") is a known miss (no list of places exists to tell it from other words).
+_NAME_LETTERS: Final = "a-zà-öø-ÿ"  # lower case, accented letters included
 _SITE_PATTERNS: Final = (
-    re.compile(r"\b[A-Z][a-z]+(?:[ -][A-Z][a-z]+)*,\s*[A-Z]{2}\b", re.ASCII),
+    re.compile(rf"\b[A-Z][{_NAME_LETTERS}]+(?:[ -][A-Z][{_NAME_LETTERS}]+)*,\s*[A-Z]{{2}}\b"),
     re.compile(
-        r"\b(?:[A-Z][A-Za-z0-9'&.-]*\s+){1,4}(?:Clinic|Hospital|Center|Centre|Institute|University)\b",
-        re.ASCII,
+        rf"\b(?:[A-Z][A-Za-z0-9{_NAME_LETTERS}'&.-]*\s+){{1,4}}"
+        r"(?:Clinic|Hospital|Center|Centre|Institute|University)\b"
     ),
 )
+# "Dr. Jane Smith, MD" is a person with a credential, not a place: a title before the name, or a
+# credential that is no US state code, ends the match as a non-site. (MD and PA are states too, so
+# "Smith, MD" without a title is still taken for Maryland.)
+_PERSON_TITLE: Final = re.compile(
+    r"\b(?:Dr|Prof|Nurse|Mr|Mrs|Ms)\.?\s+(?:[A-Z][\w'-]*\s+){0,2}[A-Z][\w'-]*$"
+)
+_CREDENTIALS: Final = frozenset({"DO", "RN", "NP"})
 NO_SITES_RECORDED: Final = "but the approved study facts list no site."
 NO_REQUIRED_WORDING: Final = (
     "The study snapshot records no required disclosure, so there is nothing to check the text for."
@@ -365,24 +373,36 @@ def _required_wording(text: str, facts: StudyFacts) -> list[Hit]:
     # Each required wording of the snapshot, verbatim up to whitespace (the bundle's FACT-02). The
     # snapshot's records hold the approved text with its hash, and the wordings are those of its
     # language, so one hit per wording that is missing, each with the wording as its correction.
-    flat = " ".join(text.split())
+    # Both sides are canonical (full-width and look-alike forms, format characters as in the
+    # phrase rules) and composed (NFC), so accents typed decomposed never make wording "missing".
+    def flatten(value: str) -> str:
+        return " ".join(unicodedata.normalize("NFC", canonicalise(value).text).split())
+
+    flat = flatten(text)
     return [
         Hit(f'Does not include the required disclosure "{wording}".', correction=wording)
         for wording in facts.required_disclosures
-        if wording.strip() and " ".join(wording.split()) not in flat
+        if wording.strip() and flatten(wording) not in flat
     ]
 
 
 def _contacts(canonical_text: str) -> list[re.Match[str]]:
     # Every contact once, in text order.
-    found: list[re.Match[str]] = []
-    for pattern in _CONTACT_PATTERNS:
-        for match in pattern.finditer(canonical_text):
-            if not any(
-                item.start() <= match.start() and match.end() <= item.end() for item in found
-            ):
-                found.append(match)
-    return sorted(found, key=lambda item: item.start())
+    # A match inside a longer one is part of it (an email in a link's query, a domain in an
+    # email); of two equal matches the first pattern's stands.
+    found = [match for pattern in _CONTACT_PATTERNS for match in pattern.finditer(canonical_text)]
+    kept = [
+        match
+        for index, match in enumerate(found)
+        if not any(
+            other.start() <= match.start()
+            and match.end() <= other.end()
+            and (other.end() - other.start() > match.end() - match.start() or other_index < index)
+            for other_index, other in enumerate(found)
+            if other_index != index
+        )
+    ]
+    return sorted(kept, key=lambda item: item.start())
 
 
 def _contact_check(text: str, facts: StudyFacts) -> list[Hit]:
@@ -443,7 +463,10 @@ def _post_language(facts: StudyFacts, post: PostContext | None) -> list[Hit] | s
     if post.language not in post.enabled_languages:
         enabled = ", ".join(sorted(post.enabled_languages))
         hits.append(Hit(f"The policy does not enable the language {post.language} ({enabled})."))
-    lacking = [record.key for record in records if record.language.value != post.language]
+    # A disclosure lacks the post's language when none of its records is in it (a study may hold
+    # the same disclosure in more than one language).
+    in_post_language = {record.key for record in records if record.language.value == post.language}
+    lacking = sorted({record.key for record in records} - in_post_language)
     if lacking:
         hits.append(
             Hit(
@@ -493,6 +516,13 @@ def _site_hits(text: str, facts: StudyFacts) -> list[Hit]:
             if any(a <= span[0] and span[1] <= b for a, b in seen):
                 continue
             seen.add(span)
+            if pattern is _SITE_PATTERNS[0] and (
+                match.group()[-2:] in _CREDENTIALS
+                or _PERSON_TITLE.search(
+                    canonical.text[: match.start()] + match.group().rsplit(",", 1)[0]
+                )
+            ):
+                continue
             # The words before the facility's name may be a sentence's first word ("Visit
             # Synthetic Clinic"): the mention is covered when its last two or more words are.
             words = key.split()

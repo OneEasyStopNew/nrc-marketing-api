@@ -1448,6 +1448,45 @@ def test_a_site_the_study_does_not_recruit_at_goes_to_a_person_at_its_place(name
     assert finding.needs_human_decision is True
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ask Dr. Jane Smith, MD about the study.",
+        "Ask Dr Jane Smith, MD about the study.",
+        "Led by Prof. Ana Lee, DO at the clinic.",
+        "Our nurse Mary Jones, RN will call.",
+    ],
+)
+def test_a_person_with_a_credential_is_not_a_place(text: str) -> None:
+    evaluation = _sites(text, ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.PASS
+
+
+def test_an_accented_city_is_found_like_any_other() -> None:
+    evaluation = _sites("Unase en San José, CA hoy.", ["Synthetic Research Clinic, Austin, TX"])
+
+    assert _result_of(evaluation, "FACT-01") is RuleResultValue.NEEDS_REVIEW
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "San José, CA"
+
+
+def test_a_required_wording_with_decomposed_accents_is_found() -> None:
+    wording = "Participación voluntaria."
+    text = "Estudio. Participación voluntaria."
+
+    evaluation = rules.evaluate_graph_rules(text, [_wording_rule()], _with_wordings(wording))
+
+    assert _result_of(evaluation, "FACT-02") is RuleResultValue.PASS
+
+
+def test_an_email_inside_the_study_link_is_part_of_it() -> None:
+    evaluation = _contacts(f"Go to {CONTACT}?ref=nurse@clinic.com now")
+
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == f"{CONTACT}?ref=nurse@clinic.com"
+
+
 def test_a_wrong_age_still_fails_when_a_site_is_also_unconfirmed() -> None:
     text = "Adults aged 18 to 80 at Mercy Hospital."
 
