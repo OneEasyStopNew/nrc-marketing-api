@@ -886,7 +886,10 @@
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "ad_details_conflict": {
