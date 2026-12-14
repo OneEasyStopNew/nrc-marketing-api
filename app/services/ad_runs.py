@@ -106,6 +106,7 @@ from app.services.ad_audience import (
 )
 from app.services.ad_budget import RunBudget, cap_breach
 from app.services.ad_copy import check_ad_copy
+from app.services.creative_owners import owner_of
 from app.services.paging import newest_first_page
 from app.services.providers.meta_ads_api import (
     AdSetSpec,
@@ -641,16 +642,19 @@ async def _link_copy(db: AsyncSession, publication: Publication, now: datetime) 
     """
     if publication.content_type not in (ContentType.TEXT, ContentType.IMAGE):
         return None
+    # A client post (NRC-40) is owned by its validation-only creative, not a generated one.
+    owner = owner_of(publication)
     try:
         content = await check_content(
             db,
             ContentTarget(
                 publication.tenant_id,
-                publication.creative_id,
-                publication.creative_version,
+                owner.creative_id,
+                owner.version,
                 publication.content_type,
                 await publications.media_ids(db, publication),
                 Network(publication.channel.value),
+                owner.kind,
             ),
             now,
         )
