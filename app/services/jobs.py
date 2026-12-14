@@ -42,7 +42,7 @@ from app.schemas.jobs import (
     JobKind,
     JobRead,
 )
-from app.services import generation_checks, idempotency, video_jobs
+from app.services import allocations, generation_checks, idempotency, video_jobs
 from app.services.providers.base import HIGGSFIELD_NAME
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.services.providers.prompt_templates import (
@@ -226,6 +226,9 @@ async def _admit_image(
     await _serialise_and_check_limits(
         db, ctx.tenant_id, JobKind.IMAGE_GENERATION, _image_limits(settings)
     )
+    await allocations.check_admission(
+        db, ctx.tenant_id, provider, model, settings, datetime.now(UTC)
+    )
     return eligible, _Admission(
         provider=provider,
         model=model,
@@ -251,9 +254,14 @@ async def _admit_video(
     )
     # Live mode never falls back to the simulator; the simulator runs whichever model was chosen.
     simulated = settings.generation_mode == "simulator"
+    provider = SIMULATOR_NAME if simulated else HIGGSFIELD_NAME
+    model = SIMULATOR_VIDEO_MODEL if simulated else chosen
+    await allocations.check_admission(
+        db, ctx.tenant_id, provider, model, settings, datetime.now(UTC)
+    )
     return eligible, _Admission(
-        provider=SIMULATOR_NAME if simulated else HIGGSFIELD_NAME,
-        model=SIMULATOR_VIDEO_MODEL if simulated else chosen,
+        provider=provider,
+        model=model,
         max_attempts=settings.video_max_attempts,
         deadline_seconds=settings.video_deadline_seconds,
         credits=settings.video_credits_per_clip,
