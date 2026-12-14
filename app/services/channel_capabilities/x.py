@@ -1,6 +1,8 @@
-# X (formerly Twitter) accounts, checked against X API v2 on 9 Dec 2026 (pages in `evidence`).
-# Nothing is enabled: no connector until NRC-71, and X waits for platform approval
-# (WAITING_FOR_PLATFORM_APPROVAL). NRC-71 plans text and text with a single image first.
+# X (formerly Twitter) accounts, checked against X API v2 on 10 Dec 2026 (pages in `evidence`).
+# Connector: NRC-71 (OAuth 2.0 with PKCE, token refresh and revoke, app.services.x_publishing).
+# Enabled content types are the ones that publisher builds and the fake X tests prove: text, and
+# text with one JPEG or PNG. X still waits for platform approval (WAITING_FOR_PLATFORM_APPROVAL)
+# until NRC's X app has API access, and NRC-14 does not route X publications yet.
 
 from datetime import date
 from typing import Final
@@ -17,6 +19,8 @@ from app.schemas.channel_capabilities import (
 from app.services.channel_capabilities.facebook import MB
 
 IMAGE_MIME_TYPES: Final = ("image/jpeg", "image/png", "image/gif", "image/webp")
+# What NRC-71 sends: one still image through the one-request media upload.
+UPLOAD_IMAGE_MIME_TYPES: Final = ("image/jpeg", "image/png")
 VIDEO_MIME_TYPES: Final = ("video/mp4",)
 # Accounts without X Premium; Premium accounts can post longer text.
 TEXT_MAX_CHARS: Final = 280
@@ -26,13 +30,13 @@ IMAGES_MAX_ITEMS: Final = 20
 RECORD: Final = CapabilityRecord(
     network=Network.X,
     display_name="X account",
-    version="x-api-v2-2026-12-09-nrc31",
+    version="x-api-v2-2026-12-10-nrc71",
     api_version="X API v2",
-    verified_on=date(2026, 12, 9),
+    verified_on=date(2026, 12, 10),
     account_types=("x_user",),
-    scopes=("tweet.read", "tweet.write", "users.read", "media", "offline.access"),
-    # The authorize step takes code_challenge (S256 or plain), but the docs do not mark it required.
-    pkce=PkceSupport.NOT_DOCUMENTED,
+    scopes=("tweet.read", "tweet.write", "users.read", "media.write", "offline.access"),
+    # X's authorization code flow requires code_challenge; NRC-71 always sends S256.
+    pkce=PkceSupport.REQUIRED,
     access_expiry="OAuth 2.0 user access token lasts 2 h; offline.access issues a refresh token "
     "so the app renews it without asking the user again.",
     text_max_chars=TEXT_MAX_CHARS,
@@ -41,18 +45,19 @@ RECORD: Final = CapabilityRecord(
         FormatRule(
             content_type=ContentType.TEXT,
             support=Support.SUPPORTED,
-            enabled=False,
-            note="Up to 280 characters unless the account has X Premium; a link counts as 23.",
+            enabled=True,
+            note="Up to 280 characters unless the account has X Premium; a link counts as 23 and "
+            "CJK characters and emoji count as 2. Longer text is refused, never shortened.",
         ),
         FormatRule(
             content_type=ContentType.IMAGE,
             support=Support.SUPPORTED,
-            enabled=False,
+            enabled=True,
             max_items=1,
-            mime_types=IMAGE_MIME_TYPES,
+            mime_types=UPLOAD_IMAGE_MIME_TYPES,
             max_bytes=IMAGE_MAX_BYTES,
-            note="Text plus one image is the first format NRC-71 enables. Animated GIF up to "
-            "15 MB (chunked upload), one per post.",
+            note="Text plus one JPEG or PNG (NRC-71). X also takes GIF and WEBP, and an animated "
+            "GIF up to 15 MB through the chunked upload; those are not built.",
         ),
         FormatRule(
             content_type=ContentType.MULTI_IMAGE,

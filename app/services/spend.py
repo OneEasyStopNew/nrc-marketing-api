@@ -79,6 +79,26 @@ async def reserve(
     return True
 
 
+async def settle_for_operator(
+    db: AsyncSession, job_id: UUID, *, billed: bool, actual_usd_micros: int | None
+) -> bool:
+    """Settle an operator-settled job's spend as the API's role, once. Returns whether anything
+    was reserved.
+
+    marketing_app can't update provider_spend; settle_operator_spend() (migration c7a3e91f5b20)
+    does it for exactly this job, in the bound tenant, and only while the job is UNKNOWN or
+    CANCELLED with HELD credits, so call it before the job or its reservation moves on.
+    """
+    settled = await db.scalar(select(func.settle_operator_spend(job_id, billed, actual_usd_micros)))
+    if settled:
+        logger.info(
+            "provider spend %s job=%s by=operator",
+            (SpendState.COMMITTED if billed else SpendState.RELEASED).value.lower(),
+            job_id,
+        )
+    return bool(settled)
+
+
 async def settle(
     db: AsyncSession, job_id: UUID, *, billed: bool, actual_usd_micros: int | None = None
 ) -> None:
