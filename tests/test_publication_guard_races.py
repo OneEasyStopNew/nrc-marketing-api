@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from fastapi import FastAPI
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -36,6 +37,7 @@ from app.models import (
     MembershipStudy,
     Publication,
     PublicationAttempt,
+    PublicationBatch,
     SocialSet,
     SocialSetAccount,
 )
@@ -57,6 +59,7 @@ from tests.approval_flow import (
     image_run,
     validate,
 )
+from tests.batch_world import BATCHES
 from tests.conftest import AuthHeaders, IntegrationEnv, SeededTenant, StaticKeys
 from tests.publication_world import CIPHER, PAGE_TOKEN, PUBLICATIONS, FakeMedia, FakeMeta
 
@@ -202,16 +205,23 @@ async def _until_waiting(test_env: IntegrationEnv, sessions: int) -> None:
         await engine.dispose()
 
 
-async def _scheduled_image_post(
+@dataclass(frozen=True)
+class ApprovedImage:
+    creative_id: str
+    asset_id: UUID
+    approval_id: UUID
+    manifest_sha256: str
+
+
+async def _approved_image(
     http: httpx.AsyncClient,
     auth: AuthHeaders,
     tenant: SeededTenant,
     owner_engine: AsyncEngine,
     worker: async_sessionmaker[AsyncSession],
     page: UUID,
-) -> tuple[UUID, UUID, datetime]:
-    """Validated, approved for page and scheduled to publish now. The approval is made to expire
-    in five minutes. Returns the publication, the creative and the approval's expiry."""
+) -> ApprovedImage:
+    # A creative with brief, caption and image validated, approved for page. Committed.
     creative = await create_creative(http, auth, tenant)
     for kind in ("brief", "text"):
         await validate(http, auth, tenant.tenant_id, creative["id"], 1, kind, worker)
@@ -223,7 +233,35 @@ async def _scheduled_image_post(
     view = await get_manifest(http, auth, tenant.tenant_id, creative["id"], account=page)
     decided = await decide(http, auth, tenant.tenant_id, view)
     assert decided.status_code == 201, decided.text
-    approval_id = UUID(decided.json()["approval_id"])
+    return ApprovedImage(
+        creative["id"], asset_id, UUID(decided.json()["approval_id"]), view["manifest_sha256"]
+    )
+
+
+async def _hold_creative(blocker: AsyncConnection, tenant_id: UUID, creative_id: object) -> None:
+    # An edit (or any writer) holds the creative's row lock until blocker commits.
+    await blocker.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)}
+    )
+    await blocker.execute(
+        text("SELECT 1 FROM creatives WHERE id = :c FOR UPDATE"), {"c": creative_id}
+    )
+
+
+async def _scheduled_image_post(
+    http: httpx.AsyncClient,
+    auth: AuthHeaders,
+    tenant: SeededTenant,
+    owner_engine: AsyncEngine,
+    worker: async_sessionmaker[AsyncSession],
+    page: UUID,
+) -> tuple[UUID, UUID, datetime]:
+    """Validated, approved for page and scheduled to publish now. The approval is made to expire
+    in five minutes. Returns the publication, the creative and the approval's expiry."""
+    approved = await _approved_image(http, auth, tenant, owner_engine, worker, page)
+    creative = {"id": approved.creative_id}
+    asset_id, approval_id = approved.asset_id, approved.approval_id
+    view = {"manifest_sha256": approved.manifest_sha256}
     expires_at = datetime.now(UTC) + timedelta(minutes=5)
     async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
         await bind_tenant(db, tenant.tenant_id)
@@ -276,13 +314,7 @@ async def test_an_approval_expiring_while_dispatch_waits_for_the_creative_lock_b
     )
 
     async with owner_engine.connect() as blocker:
-        # An edit (or any writer) holds the creative's row lock.
-        await blocker.execute(
-            text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant.tenant_id)}
-        )
-        await blocker.execute(
-            text("SELECT 1 FROM creatives WHERE id = :c FOR UPDATE"), {"c": creative_id}
-        )
+        await _hold_creative(blocker, tenant.tenant_id, creative_id)
         async with asyncio.TaskGroup() as group:
             dispatch = group.create_task(
                 run_once(
@@ -319,3 +351,66 @@ async def test_an_approval_expiring_while_dispatch_waits_for_the_creative_lock_b
         ("BLOCKED", None, None)
     ]
     assert meta.calls == []
+
+
+async def test_two_batch_requests_with_one_key_at_once_make_one_batch(
+    http: httpx.AsyncClient,
+    committed_tenant: SeededTenant,
+    page: UUID,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+    owner_engine: AsyncEngine,
+    worker_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    # NRC-68: a retry sent while the first request still waits on the approval locks finds no
+    # replay, then sees the first one's publications. It must get that batch back, not a 409.
+    tenant = committed_tenant
+    auth = AuthHeaders(signing_key)
+    approved = await _approved_image(http, auth, tenant, owner_engine, worker_sessions, page)
+    headers = auth("publisher-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex})
+    body = {
+        "creative_id": approved.creative_id,
+        "creative_version": 1,
+        "approval_id": str(approved.approval_id),
+        "approval_manifest_hash": approved.manifest_sha256,
+        "channel_account_ids": [str(page)],
+        "content_type": "image",
+        "asset_id": str(approved.asset_id),
+        "publish_now": True,
+    }
+
+    async with owner_engine.connect() as blocker:
+        await _hold_creative(blocker, tenant.tenant_id, approved.creative_id)
+        async with asyncio.TaskGroup() as group:
+            sent = [
+                group.create_task(http.post(BATCHES, headers=headers, json=body)) for _ in range(2)
+            ]
+            # Both passed the replay check and wait on the creative behind the edit.
+            await _until_waiting(test_env, 2)
+            await blocker.commit()
+
+    responses = [task.result() for task in sent]
+    assert [response.status_code for response in responses] == [202, 202], [
+        response.text for response in responses
+    ]
+    assert len({response.json()["batch_id"] for response in responses}) == 1
+    assert sorted(response.headers.get("Idempotent-Replayed", "") for response in responses) == [
+        "",
+        "true",
+    ]
+    async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
+        await bind_tenant(db, tenant.tenant_id)
+        batches = list(
+            await db.scalars(
+                select(PublicationBatch.id).where(
+                    PublicationBatch.creative_id == UUID(approved.creative_id)
+                )
+            )
+        )
+        publications = list(
+            await db.scalars(
+                select(Publication.id).where(Publication.creative_id == UUID(approved.creative_id))
+            )
+        )
+    assert [str(batch_id) for batch_id in batches] == [responses[0].json()["batch_id"]]
+    assert len(publications) == 1
