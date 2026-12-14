@@ -33,7 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import ValidationLimitError
+from app.core.errors import ValidationBudgetError, ValidationLimitError
 from app.models import Job, ValidationRun
 from app.models.enums import ExecutionState, Outcome, PolicyContextReason, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus
@@ -55,8 +55,8 @@ STUDY_CONTEXT_GAP: Final = CoverageGap(
 )
 WAITING_DETAIL: Final = "Waiting for the worker's NRC-7 caption validation job."
 WAITING_FOR_SLOT_DETAIL: Final = (
-    "The tenant's validation limit is reached; refresh the report later to queue the caption's "
-    "validation job."
+    "The tenant's validation limit or daily budget is reached; refresh the report later to queue "
+    "the caption's validation job."
 )
 JOB_STOPPED_GAP: Final = (
     "The caption validation job did not finish ({reason}), so only the code checks ran here and "
@@ -202,7 +202,14 @@ class CaptionRulesValidator:
             return _waiting(joined.id)
         try:
             await validations.check_active_limit(db, subject.tenant_id, self.settings)
-        except ValidationLimitError:
+            # The same early budget refusal as a generated caption's check (#115).
+            await validations.check_daily_budget(
+                db,
+                subject.tenant_id,
+                self.settings,
+                live=self.settings.validation_model_mode == "live",
+            )
+        except ValidationLimitError, ValidationBudgetError:
             # The limit is only enforced here, at admission: the worker runs every queued job.
             return _waiting(None)
         job_id = await validations.queue_job(

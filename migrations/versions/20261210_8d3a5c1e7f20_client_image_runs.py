@@ -22,11 +22,11 @@ still pending, so first every report naming a deleted job or run is invalidated
 storage version, checksum) stay, so the version can be checked again after the upgrade: a new
 report is requested for it, the invalidated one is never refreshed.
 
-Re-pointed: down_revision is main's head at the last merge of main (11a8e974180e). Before merge it
+Re-pointed: down_revision is main's head at the last merge of main (e9b4d2a68c15). Before merge it
 is re-pointed to the end of the release chain if another migration lands first.
 
 Revision ID: 8d3a5c1e7f20
-Revises: 11a8e974180e
+Revises: e9b4d2a68c15
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -37,7 +37,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "8d3a5c1e7f20"
-down_revision: str | None = "11a8e974180e"
+down_revision: str | None = "e9b4d2a68c15"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

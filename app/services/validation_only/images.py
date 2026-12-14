@@ -32,7 +32,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import ValidationLimitError
+from app.core.errors import ValidationBudgetError, ValidationLimitError
 from app.models import Asset, Job, MediaUpload, ValidationRun
 from app.models.enums import ExecutionState, Outcome, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind
@@ -59,7 +59,8 @@ NO_VERSION_DETAIL: Final = (
 JOB_FAILED_DETAIL: Final = "The image could not be checked: {reason}"
 WAITING_DETAIL: Final = "Waiting for the image check to run."
 WAITING_FOR_SLOT_DETAIL: Final = (
-    "The tenant's image validation limit is reached; refresh the report later to start it."
+    "The tenant's image validation limit or daily budget is reached; refresh the report later "
+    "to start it."
 )
 # Worst first: which unsettled status the component reports when no image failed.
 _UNSETTLED_RANK: Final[Mapping[ComponentStatus, int]] = {
@@ -160,15 +161,17 @@ class UploadedImageValidator:
         if joined is not None:
             return _waiting(item, joined.id)
         try:
-            await validations.check_active_limit(
+            await validations.check_media_limits(
+                db, subject.tenant_id, self.settings, ValidationInputKind.IMAGE, now
+            )
+            # The same early budget refusal as a generated image's check (#115).
+            await validations.check_daily_budget(
                 db,
                 subject.tenant_id,
                 self.settings,
-                kinds=(validations.IMAGE_JOB_KIND,),
-                limit=self.settings.image_validation_max_active_jobs_per_tenant,
+                live=self.settings.image_validation_mode == "live",
             )
-            await validations.check_daily_image_quota(db, subject.tenant_id, self.settings, now)
-        except ValidationLimitError:
+        except ValidationLimitError, ValidationBudgetError:
             return _check(item, ComponentStatus.PENDING, detail=WAITING_FOR_SLOT_DETAIL)
         job_id = await validations.queue_job(
             db,
