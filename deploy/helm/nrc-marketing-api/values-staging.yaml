@@ -24,6 +24,10 @@ env:
   # default URL stays allowed so open tabs keep working during the switch.
   CORS_ORIGINS: https://staging.nationalresearchcenters.com,https://dh15flv1jiy9v.cloudfront.net
   WEB_APP_URL: https://staging.nationalresearchcenters.com
+  # English and Spanish (NRC-4, NRC-9). The policy bundle (v1.1.0 and later) carries Spanish wordings,
+  # so approving it needs es here, and video speech may then be in Spanish too. Shared by the API,
+  # connector worker and policy worker through this env map.
+  POLICY_SUPPORTED_LANGUAGES: en,es
   AWS_REGION: us-east-1
   AWS_S3_BUCKET: nrc-stg-media-694702802041
   # Policy source files (NRC-4): their own bucket. The API signs the upload URLs and reads the
