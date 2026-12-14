@@ -24840,7 +24840,7 @@
             },
             "type": "array",
             "title": "Media Authorizations",
-            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media), or each upload of a validation-only version. Empty for a generated image."
+            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media), behind each image of assets, or each upload of a validation-only version. Empty for a generated image."
           },
           "validation_report": {
             "anyOf": [

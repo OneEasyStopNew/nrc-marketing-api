@@ -1177,9 +1177,10 @@ def stale_findings(
             )
         # Compared as a set: reordering a list's images changes the asset list (above), not
         # the runs that checked them.
-        if _run_set(approved.validation_runs) != _run_set(
-            now_manifest.validation_runs
-        ) or approved.validation_report != now_manifest.validation_report:
+        if (
+            _run_set(approved.validation_runs) != _run_set(now_manifest.validation_runs)
+            or approved.validation_report != now_manifest.validation_report
+        ):
             findings.append(
                 StaleFinding(
                     StaleReason.VALIDATION_CHANGED,

@@ -402,6 +402,7 @@
     "status": 200,
     "schema": "ApprovalManifestRead",
     "body": {
+      "creative_kind": "creative",
       "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
       "creative_version": 2,
       "manifest": {
