@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.db.session import TenantSession
@@ -58,7 +59,10 @@ async def test_lookup_refuses_a_bad_list(
 
 
 @pytest.fixture
-async def team(connection: AsyncConnection) -> SeededTenant:
+async def team(connection: AsyncConnection, world: World) -> SeededTenant:
+    # After world (which client needs), so the connection is the API's role by now: seed as the
+    # owner, then hand it back to the API's role.
+    await connection.execute(text("RESET ROLE"))
     async with AsyncSession(
         bind=connection,
         join_transaction_mode="create_savepoint",
