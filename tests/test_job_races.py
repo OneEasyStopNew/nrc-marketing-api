@@ -257,6 +257,73 @@ async def test_two_workers_cannot_both_take_the_last_budget_slot(
     assert tuple(spent) == (0, 30_000)
 
 
+async def test_two_workers_cannot_both_take_the_last_of_a_tenant_allocation(
+    committed_worker_sessions: Sessions,
+    http: httpx.AsyncClient,
+    committed_tenant: SeededTenant,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+) -> None:
+    auth = AuthHeaders(signing_key)
+    creative_id = await _creative(http, auth, committed_tenant, committed_worker_sessions)
+    for key in ("allocation-1", "allocation-2"):
+        assert (await _post(http, auth, committed_tenant, creative_id, key)).status_code == 202
+    # Set after both were admitted: room for one $0.03 image this month, not two (NRC-43).
+    owner = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    async with owner.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.tenant_id', :t, true)"),
+            {"t": str(committed_tenant.tenant_id)},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO tenant_allocations (id, tenant_id, provider, period,"
+                " amount_usd_micros, set_by) VALUES (gen_random_uuid(), :t, 'simulator',"
+                " 'MONTH', 50000, 'admin-a')"
+            ),
+            {"t": committed_tenant.tenant_id},
+        )
+    settings = get_settings()
+    provider, sink = BarrierProvider(2, Decimal("0.03")), FakeSink()
+    engines = [
+        create_engine(settings, test_env.test_worker_database_url),
+        create_engine(settings, test_env.test_worker_database_url),
+    ]
+
+    async def worker(sessions: async_sessionmaker[AsyncSession], owner_name: str) -> int:
+        return await run_once(
+            sessions, {"simulator": provider}, sink, settings, owner=owner_name, max_events=1
+        )
+
+    try:
+        leased = await asyncio.gather(
+            *(worker(create_sessionmaker(e), f"alloc-worker-{n}") for n, e in enumerate(engines))
+        )
+    finally:
+        for engine in engines:
+            await engine.dispose()
+
+    assert leased == [1, 1]
+    assert sum(provider.submits.values()) == 1
+    async with owner.connect() as conn:
+        outcomes = (
+            await conn.execute(
+                text(
+                    "SELECT state, failure_code, provider_spend_state FROM jobs"
+                    " WHERE tenant_id = :t AND kind = 'image_generation' ORDER BY state"
+                ),
+                {"t": committed_tenant.tenant_id},
+            )
+        ).all()
+    await owner.dispose()
+    assert [tuple(row) for row in outcomes] == [
+        ("FAILED", "ALLOCATION_EXHAUSTED", None),
+        ("SUCCEEDED", None, "COMMITTED"),
+    ]
+
+
 class GatedProvider(SimulatedImageProvider):
     # SIMULATED; the first estimate and the first submit wait until the test opens their gate.
 
