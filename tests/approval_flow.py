@@ -298,6 +298,8 @@ async def decide(
     expected_sequence: int | None = None,
     manifest_sha256: str | None = None,
     account: UUID | None = None,
+    post_for_ad: bool | None = None,
+    irb: Mapping[str, Any] | None = None,
 ) -> httpx.Response:
     # Decide on what the reviewer was shown (view: a GET approval-manifest body), for the channel
     # account it was loaded with unless account says otherwise.
@@ -319,6 +321,11 @@ async def decide(
         body["adjudications"] = adjudications
     if gap_acknowledgements is not None:
         body["gap_acknowledgements"] = gap_acknowledgements
+    # Left out unless given: the web sent neither before NRC-12's post-for-ad question.
+    if post_for_ad is not None:
+        body["post_for_ad"] = post_for_ad
+    if irb is not None:
+        body["irb"] = dict(irb)
     return await http.post(
         f"{API}/approvals",
         headers=auth(sub, tenant_id, **{"Idempotency-Key": key or uuid4().hex}),

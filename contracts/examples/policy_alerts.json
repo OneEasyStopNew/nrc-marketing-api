@@ -1,0 +1,105 @@
+{
+  "_note": "NRC-70 sample responses for the Meta policy alerts and the weekly policy review reminder. Every id, name, reason and time is synthetic (no real ad account, ad or login). Alerts open when the hourly ad spend sync sees Meta mark an ad DISAPPROVED (needs AD_SPEND_SYNC_ENABLED and a bound ad account); the reasons are Meta's wording. Capability policy_alert:manage (roles policy_admin and admin). Validated against the API schemas by tests/test_contract.py once PolicyAlertList, PolicyAlertRead and PolicyReminderRead are in its schema map.",
+  "list_with_open_resolved_and_dismissed_alerts": {
+    "request": "GET /v1/marketing/policy-alerts?include_dismissed=true&limit=20",
+    "status": 200,
+    "schema": "PolicyAlertList",
+    "body": {
+      "items": [
+        {
+          "id": "5a1c0e7e-1b2d-4f3a-9c8b-0d1e2f3a4b5c",
+          "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+          "ad_account_id": "900000000000001",
+          "kind": "META_AD_DISAPPROVED",
+          "meta_ad_id": "600000000000011",
+          "ad_name": "SYNTHETIC spring study ad A",
+          "reasons": [
+            "SYNTHETIC: Meta reason 1, the ad copy makes a health claim",
+            "SYNTHETIC: Meta reason 2, the image has overlaid text"
+          ],
+          "opened_at": "2026-12-10T08:00:12Z",
+          "last_seen_at": "2026-12-11T08:00:09Z",
+          "resolved_at": null,
+          "dismissed_at": null,
+          "dismissed_by": null
+        },
+        {
+          "id": "6b2d1f8f-2c3e-4a4b-8d9c-1e2f3a4b5c6d",
+          "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+          "ad_account_id": "900000000000001",
+          "kind": "META_AD_DISAPPROVED",
+          "meta_ad_id": "600000000000012",
+          "ad_name": "SYNTHETIC spring study ad B",
+          "reasons": [
+            "SYNTHETIC: Meta reason 1, the landing page is not reachable"
+          ],
+          "opened_at": "2026-12-08T08:00:11Z",
+          "last_seen_at": "2026-12-09T08:00:10Z",
+          "resolved_at": "2026-12-09T08:00:10Z",
+          "dismissed_at": null,
+          "dismissed_by": null
+        },
+        {
+          "id": "7c3e2a9a-3d4f-4b5c-9e0f-2a3b4c5d6e7f",
+          "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+          "ad_account_id": "900000000000001",
+          "kind": "META_AD_DISAPPROVED",
+          "meta_ad_id": "600000000000013",
+          "ad_name": "SYNTHETIC autumn study ad C",
+          "reasons": [
+            "SYNTHETIC: Meta reason 1, the ad targets a sensitive interest"
+          ],
+          "opened_at": "2026-11-28T08:00:13Z",
+          "last_seen_at": "2026-11-30T08:00:12Z",
+          "resolved_at": null,
+          "dismissed_at": "2026-12-01T09:30:00Z",
+          "dismissed_by": "synthetic-login-policy-admin"
+        }
+      ],
+      "next_cursor": null,
+      "review_links": [
+        {
+          "label": "SYNTHETIC: Meta advertising standards",
+          "url": "https://transparency.meta.com/policies/ad-standards/"
+        }
+      ],
+      "reminder": {
+        "due": true,
+        "last_dismissed_at": "2026-11-30T09:00:00Z",
+        "next_due_at": "2026-12-07T09:00:00Z"
+      }
+    }
+  },
+  "dismissed_alert": {
+    "request": "POST /v1/marketing/policy-alerts/5a1c0e7e-1b2d-4f3a-9c8b-0d1e2f3a4b5c/dismiss",
+    "status": 200,
+    "schema": "PolicyAlertRead",
+    "body": {
+      "id": "5a1c0e7e-1b2d-4f3a-9c8b-0d1e2f3a4b5c",
+      "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+      "ad_account_id": "900000000000001",
+      "kind": "META_AD_DISAPPROVED",
+      "meta_ad_id": "600000000000011",
+      "ad_name": "SYNTHETIC spring study ad A",
+      "reasons": [
+        "SYNTHETIC: Meta reason 1, the ad copy makes a health claim",
+        "SYNTHETIC: Meta reason 2, the image has overlaid text"
+      ],
+      "opened_at": "2026-12-10T08:00:12Z",
+      "last_seen_at": "2026-12-11T08:00:09Z",
+      "resolved_at": null,
+      "dismissed_at": "2026-12-11T10:15:00Z",
+      "dismissed_by": "synthetic-login-policy-admin"
+    }
+  },
+  "reminder_after_dismissal": {
+    "request": "POST /v1/marketing/policy-review-reminder/dismiss",
+    "status": 200,
+    "schema": "PolicyReminderRead",
+    "body": {
+      "due": false,
+      "last_dismissed_at": "2026-12-11T10:16:00Z",
+      "next_due_at": "2026-12-18T10:16:00Z"
+    }
+  }
+}

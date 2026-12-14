@@ -23,8 +23,9 @@ from app.models.validation_only import (
 from app.schemas.common import ApiModel, CaptionText, PromptText, RequestModel
 from app.schemas.validations import CoverageGap, Finding, RuleResult
 
-# How many media items each format takes. A carousel format is not in PostFormat yet (NRC-32).
-MAX_MEDIA_BY_FORMAT: Final = {PostFormat.FEED_IMAGE: 1}
+# How many media items each format takes. A Story image takes one image, like a feed image.
+# A carousel format is not in PostFormat yet (NRC-32).
+MAX_MEDIA_BY_FORMAT: Final = {PostFormat.FEED_IMAGE: 1, PostFormat.STORY_IMAGE: 1}
 MAX_MEDIA_ITEMS: Final = 10
 
 

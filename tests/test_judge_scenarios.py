@@ -322,6 +322,19 @@ async def test_an_ambiguous_brief_needs_review_and_keeps_the_gate_closed(
     assert (eligibility["eligible"], eligibility["reason"]) == (False, "NEEDS_REVIEW")
 
 
+async def test_a_brief_with_a_narrower_age_range_needs_review_and_keeps_the_gate_closed(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    # 20 to 50 is inside the approved 18 to 75: not a fail, but generation waits for an edit.
+    brief = "Adults aged 20 to 50 relaxing at home in a bright kitchen."
+
+    creative_id, run = await _check(client, auth, world, sessions, ScriptedModel(), prompt=brief)
+
+    assert (run["outcome"], _results(run)["REC-08"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+    eligibility = await _eligibility(client, auth, world, creative_id)
+    assert (eligibility["eligible"], eligibility["reason"]) == (False, "NEEDS_REVIEW")
+
+
 async def test_an_unreadable_brief_needs_review(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
 ) -> None:

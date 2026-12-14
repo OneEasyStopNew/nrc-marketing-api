@@ -25,9 +25,11 @@ class FieldValidationError(AppError):
     code = "VALIDATION_FAILED"
     default_message = "The request has invalid fields."
 
-    def __init__(self, field: str, msg: str, error_type: str) -> None:
+    def __init__(self, field: str | tuple[str, ...], msg: str, error_type: str) -> None:
+        # A tuple names a nested field: ("irb", "approval_date") is body.irb.approval_date.
+        path = [field] if isinstance(field, str) else list(field)
         super().__init__(
-            details={"fields": [{"loc": ["body", field], "msg": msg, "type": error_type}]}
+            details={"fields": [{"loc": ["body", *path], "msg": msg, "type": error_type}]}
         )
 
 
@@ -143,6 +145,17 @@ class DecisionConflictError(ConflictError):
     # details: current_sequence.
     code = "DECISION_CONFLICT"
     default_message = "Someone else decided on this creative first. Reload the history."
+
+
+class AdDetailsConflictError(ConflictError):
+    # The same decision on the same manifest is already recorded with other post-for-ad or IRB
+    # details. Decisions are never changed, so the new details are refused, not dropped.
+    # details: approval_id and recorded ({post_for_ad, irb}).
+    code = "AD_DETAILS_CONFLICT"
+    default_message = (
+        "This decision is already recorded with different post-for-ad or IRB details. Reload the "
+        "history to see them."
+    )
 
 
 class ApprovalNotFreshError(ConflictError):
@@ -298,6 +311,13 @@ class PublicationExistsError(ConflictError):
     default_message = "This version already has a publication for that account."
 
 
+class PublicationBatchNotAllowedError(ConflictError):
+    # NRC-68: one or more accounts of a batch failed their checks, so nothing was created.
+    # details.accounts lists every failing account (PublicationBatchRefusal).
+    code = "PUBLICATION_BATCH_NOT_ALLOWED"
+    default_message = "Some accounts cannot take this post. Nothing was created."
+
+
 class PublicationStateError(ConflictError):
     # details.state, and details.residual_risk when the post may already be live.
     code = "PUBLICATION_STATE_CONFLICT"
@@ -414,6 +434,15 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class ValidationBudgetError(AppError):
+    # NRC-26: the tenant's validation spend in the last 24 hours plus the new jobs' worst case
+    # would pass VALIDATION_DAILY_BUDGET_USD_PER_TENANT. Spend leaves the window 24 hours after
+    # it was recorded, so a retry within a day succeeds.
+    code = "VALIDATION_DAILY_BUDGET_REACHED"
+    default_message = "The daily validation budget is used up. Try again tomorrow."
+    retryable = True
+
+
 class AdSpendSyncTooSoonError(AppError):
     # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
     # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.
@@ -450,6 +479,14 @@ class PolicySourceStorageUnavailableError(DependencyUnavailableError):
     code = "POLICY_STORAGE_UNAVAILABLE"
     default_message = "Policy file storage is not available."
     retryable = False
+
+
+class InvalidSignedRequestError(AppError):
+    # A Meta or Threads callback whose signed_request is missing, malformed, expired, not
+    # HMAC-SHA256 or signed with another secret. One message for every case: the answer must
+    # not help anyone forge one.
+    code = "INVALID_SIGNED_REQUEST"
+    default_message = "The signed request is not valid."
 
 
 class FeatureNotAvailableError(AppError):

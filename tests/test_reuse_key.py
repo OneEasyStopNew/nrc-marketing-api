@@ -26,6 +26,7 @@ from scripts.seed_demo import DEMO_POLICY_NAME, SYNTHETIC_FACTS
 
 BUNDLE_ID = UUID("00000000-0000-4000-8000-000000000001")
 SNAPSHOT_ID = UUID("00000000-0000-4000-8000-000000000002")
+STUDY_ID = UUID("00000000-0000-4000-8000-000000000003")
 DAY = date(2026, 11, 26)
 
 BASE_TARGET = validations.Target(
@@ -35,6 +36,7 @@ BASE_TARGET = validations.Target(
     channel=Channel.FACEBOOK,
     post_format=PostFormat.FEED_IMAGE,
     facts=StudyFacts.model_validate(SYNTHETIC_FACTS),
+    study_id=STUDY_ID,
     snapshot_id=SNAPSHOT_ID,
     snapshot_version=1,
 )
@@ -106,6 +108,8 @@ CHANGES: dict[str, Callable[[], str]] = {
         settings=_settings(bedrock_validation_fallback_model_id=CLAUDE_SONNET_4_6_MODEL_ID)
     ),
     "judge off": lambda: _key(settings=_settings(validation_model_mode="off")),
+    # The model's "Check IRB" suggestions are stored in the run (NRC-67).
+    "irb_model check": lambda: _key(settings=_settings(irb_model_check=True)),
     "day": lambda: _key(day=DAY + timedelta(days=1)),
     "retrieval max_hops": lambda: _key(settings=_settings(policy_retrieval_max_hops=2)),
     "retrieval max_nodes": lambda: _key(settings=_settings(policy_retrieval_max_nodes=100)),

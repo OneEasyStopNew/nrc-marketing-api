@@ -399,7 +399,7 @@ async def test_wrong_age_fails_the_study_facts_rule(
     sessions: Sessions, client: httpx.AsyncClient, world: World, auth: AuthHeaders
 ) -> None:
     run = await _run_of(
-        sessions, client, auth, world, f"Adults aged 30 to 40 can join. {CLEAN_PROMPT}"
+        sessions, client, auth, world, f"Adults aged 30 to 90 can join. {CLEAN_PROMPT}"
     )
 
     assert run["outcome"] == "FAIL"

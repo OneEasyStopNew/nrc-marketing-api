@@ -4,18 +4,34 @@ import asyncio
 import importlib.util
 import re
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any, Final
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from asgi_lifespan import LifespanManager
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from tests.conftest import ROOT, IntegrationEnv
+from app.api.deps import get_signing_keys
+from app.main import create_app
+from tests.conftest import (
+    ROOT,
+    AuthHeaders,
+    IntegrationEnv,
+    SeededTenant,
+    Sessions,
+    StaticKeys,
+    World,
+    _creative,
+    _post_job,
+)
 
 # The foundation schema, the first one deployed. Data written there must survive every upgrade.
 BASELINE: Final = "de579cd5c63a"
@@ -182,6 +198,8 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     assert head is not None
     assert await _version(owner_url) == head
     at_head = await _worker_grants(owner_url)
+    # Columns added after NRC-7 (the worker can read them too) go away with their own revision.
+    later_columns = {("policy_rules", "violation_outcome", "SELECT")}
     policy_columns = await _policy_column_grants(owner_url)
     assert policy_columns
     removed: set[tuple[str, str]] = set()
@@ -191,7 +209,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
         at_nrc_7 = await _worker_grants(owner_url)
-        assert await _policy_column_grants(owner_url) == policy_columns
+        assert await _policy_column_grants(owner_url) == policy_columns - later_columns
         for step, revision in enumerate(NRC_7_CHAIN[:-1]):
             # Alembic's env runs its own event loop, so it goes to a thread.
             await asyncio.to_thread(command.downgrade, config, "-1")
@@ -201,7 +219,9 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             # grant, too little leaves one of NRC-7's behind.
             removed |= NRC_7_GRANTS[revision]
             assert await _worker_grants(owner_url) == at_nrc_7 - removed, revision
-            assert await _policy_column_grants(owner_url) == policy_columns, revision
+            assert await _policy_column_grants(owner_url) == policy_columns - later_columns, (
+                revision
+            )
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
@@ -413,3 +433,277 @@ async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
             return {row.tablename for row in rows}
     finally:
         await engine.dispose()
+
+
+async def test_job_video_options_are_nullable_and_the_duration_must_be_positive(
+    connection: AsyncConnection,
+) -> None:
+    # Image jobs and every earlier job leave the three columns NULL; a zero or negative clip
+    # length is refused by the table itself, not only by admission.
+    columns = await connection.execute(
+        text(
+            "SELECT column_name, is_nullable FROM information_schema.columns"
+            " WHERE table_name = 'jobs'"
+            " AND column_name IN ('duration_seconds', 'audio', 'aspect_ratio')"
+        )
+    )
+    constraint = await connection.scalar(
+        text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+            " WHERE conname LIKE '%duration_seconds_positive' AND conrelid = 'jobs'::regclass"
+        )
+    )
+
+    assert {row.column_name: row.is_nullable for row in columns} == {
+        "duration_seconds": "YES",
+        "audio": "YES",
+        "aspect_ratio": "YES",
+    }
+    assert constraint is not None
+    assert "duration_seconds > 0" in constraint
+
+
+# NRC-12 ads (b5d2e8a4c6f1) sits on this revision.
+AD_IRB_DOWN_REVISION: Final = "46b9077ad6c3"
+AD_IRB_COLUMNS: Final = (
+    "post_for_ad",
+    "irb_reference",
+    "irb_board_name",
+    "irb_approval_date",
+    "irb_note",
+)
+
+
+def _downgrade(owner_url: URL, revision: str) -> None:
+    # Same guard as _migrate: only ever the scratch database.
+    assert str(owner_url.database).endswith(SCRATCH_SUFFIX)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MIGRATION_DATABASE_URL", owner_url.render_as_string(hide_password=False))
+        command.downgrade(Config(str(ROOT / "alembic.ini")), revision)
+
+
+async def _approval_columns(conn: AsyncConnection) -> set[str]:
+    rows = await conn.execute(
+        text(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = 'public' AND table_name = 'approvals'"
+        )
+    )
+    return {row.column_name for row in rows}
+
+
+async def test_post_for_ad_columns_upgrade_existing_approvals_and_downgrade_cleanly(
+    scratch_database: URL,
+) -> None:
+    # The baseline rows give the approval its tenant, creative and version.
+    await asyncio.to_thread(_migrate, scratch_database, BASELINE)
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            ids = await _seed_baseline(conn)
+        await asyncio.to_thread(_migrate, scratch_database, AD_IRB_DOWN_REVISION)
+        async with owner.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO approvals (id, tenant_id, creative_id, creative_version,"
+                    " sequence, decision, manifest, manifest_schema, manifest_sha256,"
+                    " approver_sub, approver_roles, reason, adjudications, permission_policy,"
+                    " expires_at)"
+                    " VALUES (gen_random_uuid(), :tenant, :creative, 1, 1, 'APPROVE', '{}',"
+                    " 'approval-manifest-v1', repeat('b', 64), 'reviewer-baseline',"
+                    " ARRAY['reviewer'], NULL, '[]', '{}', now() + interval '30 days')"
+                ),
+                ids,
+            )
+
+        await asyncio.to_thread(_migrate, scratch_database, "head")
+        async with owner.begin() as conn:
+            upgraded = (
+                await conn.execute(
+                    text(
+                        "SELECT post_for_ad, irb_reference, irb_board_name, irb_approval_date,"
+                        " irb_note FROM approvals"
+                    )
+                )
+            ).one()
+            checks = set(
+                await conn.scalars(
+                    text(
+                        "SELECT conname FROM pg_constraint"
+                        " WHERE conrelid = 'approvals'::regclass AND contype = 'c'"
+                    )
+                )
+            )
+
+        await asyncio.to_thread(_downgrade, scratch_database, AD_IRB_DOWN_REVISION)
+        async with owner.begin() as conn:
+            columns = await _approval_columns(conn)
+            kept = await conn.scalar(text("SELECT count(*) FROM approvals"))
+    finally:
+        await owner.dispose()
+
+    # An approval recorded before NRC-12's question reads as not an ad, with no details.
+    assert tuple(upgraded) == (False, None, None, None, None)
+    assert {
+        "ck_approvals_post_for_ad_only_on_approve",
+        "ck_approvals_irb_only_with_post_for_ad",
+    } <= checks
+    assert columns.isdisjoint(AD_IRB_COLUMNS)
+    assert kept == 1
+
+
+# NRC-13's data deletion revision sits on #101's post insights one.
+DATA_DELETION_DOWN_REVISION = "3819b71681c7"
+_ACCOUNT = (
+    "INSERT INTO channel_accounts (id, tenant_id, channel, provider_account_id, page_id, name,"
+    " state, capability_version, connected_by, connected_at)"
+    " VALUES (:id, :tenant, :channel, :provider_id, :provider_id, 'Synthetic', 'CONNECTED',"
+    " 'v1', :by, '2026-12-01T10:00:00+00:00')"
+)
+_LOGIN = (
+    "INSERT INTO meta_connect_sessions (id, tenant_id, state_hash, initiated_by, return_path,"
+    " status, meta_user_id, candidates, expires_at, completed_at)"
+    " VALUES (gen_random_uuid(), :tenant, md5(random()::text), :by, '/accounts', 'COMPLETED',"
+    " :meta_user, CAST(:candidates AS jsonb), now(), :completed)"
+)
+
+
+async def test_data_deletion_revision_backfills_who_connected_accounts(
+    scratch_database: URL,
+) -> None:
+    await asyncio.to_thread(_migrate, scratch_database, BASELINE)
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    page, threads, unmatched = uuid4(), uuid4(), uuid4()
+    try:
+        async with owner.begin() as conn:
+            ids = await _seed_baseline(conn)
+        await asyncio.to_thread(_migrate, scratch_database, DATA_DELETION_DOWN_REVISION)
+        async with owner.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            tenant = ids["tenant"]
+            for account, channel, provider_id, by in (
+                (page, "facebook", "1001", "admin-a"),
+                (threads, "threads", "26000000000000001", "admin-a"),
+                (unmatched, "facebook", "2002", "admin-b"),
+            ):
+                await conn.execute(
+                    text(_ACCOUNT),
+                    {
+                        "id": account,
+                        "tenant": tenant,
+                        "channel": channel,
+                        "provider_id": provider_id,
+                        "by": by,
+                    },
+                )
+            listed = '[{"channel": "facebook", "provider_account_id": "1001", "name": "P"}]'
+            for meta_user, completed in (
+                # The login that bound the Page, and an older one by the same admin.
+                ("10229000000000001", datetime(2026, 12, 1, 10, 0, 2, tzinfo=UTC)),
+                ("10229000000000009", datetime(2026, 11, 1, 10, 0, 0, tzinfo=UTC)),
+            ):
+                await conn.execute(
+                    text(_LOGIN),
+                    {
+                        "tenant": tenant,
+                        "by": "admin-a",
+                        "meta_user": meta_user,
+                        "candidates": listed,
+                        "completed": completed,
+                    },
+                )
+
+        await asyncio.to_thread(_migrate, scratch_database, "head")
+        async with owner.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            rows = await conn.execute(text("SELECT id, provider_user_id FROM channel_accounts"))
+            backfilled: dict[UUID, str | None] = {row[0]: row[1] for row in rows}
+        await asyncio.to_thread(_downgrade, scratch_database, DATA_DELETION_DOWN_REVISION)
+        async with owner.begin() as conn:
+            table = await conn.scalar(text("SELECT to_regclass('data_deletion_requests')"))
+            column = await conn.scalar(
+                text(
+                    "SELECT count(*) FROM information_schema.columns"
+                    " WHERE table_name = 'channel_accounts' AND column_name = 'provider_user_id'"
+                )
+            )
+    finally:
+        await owner.dispose()
+
+    assert backfilled == {
+        page: "10229000000000001",
+        threads: "26000000000000001",
+        unmatched: None,
+    }
+    assert (table, column) == (None, 0)
+
+
+# The head before c7a3e91f5b20 (operator identity), where the operator script wrote audit rows.
+BEFORE_OPERATOR_IDENTITY: Final = "b5d2e8a4c6f1"
+
+
+async def _accept_job(tenant: SeededTenant, signing_key: RSAPrivateKey, worker: Sessions) -> UUID:
+    app = create_app()
+    app.dependency_overrides[get_signing_keys] = lambda: StaticKeys(signing_key)
+    auth = AuthHeaders(signing_key)
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http,
+    ):
+        creative_id = await _creative(http, auth, tenant, worker)
+        response = await _post_job(http, auth, World(tenant, tenant), creative_id)
+    assert response.status_code == 202
+    return UUID(response.json()["job_id"])
+
+
+async def test_audit_rows_from_the_operator_script_stay_readable_as_script_rows(
+    committed_tenant: SeededTenant,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+    committed_worker_sessions: Sessions,
+) -> None:
+    job_id = await _accept_job(committed_tenant, signing_key, committed_worker_sessions)
+    owner = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    config = Config(str(ROOT / "alembic.ini"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "MIGRATION_DATABASE_URL", test_env.test_migration_database_url.get_secret_value()
+        )
+        # Alembic's env.py starts its own event loop, so it runs in a worker thread.
+        await asyncio.to_thread(command.downgrade, config, BEFORE_OPERATOR_IDENTITY)
+        try:
+            async with owner.begin() as conn:
+                # A row as the removed operator script wrote it: self-declared operator, no subject.
+                await conn.execute(
+                    text(
+                        "INSERT INTO job_operator_actions (id, tenant_id, job_id, action, operator,"
+                        " reason, job_state_before, job_state_after, reservation_state_before,"
+                        " reservation_state_after) VALUES (:id, :t, :j, 'settle_not_billed',"
+                        " 'operator-1', 'checked', 'UNKNOWN', 'FAILED', 'HELD', 'RELEASED')"
+                    ),
+                    {"id": uuid4(), "t": committed_tenant.tenant_id, "j": job_id},
+                )
+        finally:
+            await asyncio.to_thread(command.upgrade, config, "head")
+
+    async with owner.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT operator, operator_sub, operator_source FROM job_operator_actions"
+                    " WHERE job_id = :j"
+                ),
+                {"j": job_id},
+            )
+        ).one()
+    await owner.dispose()
+    assert tuple(row) == ("operator-1", None, "script")

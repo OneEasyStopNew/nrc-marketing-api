@@ -92,42 +92,54 @@ whether it was billed and, if the provider states it, the actual cost.
 Use this only for `UNKNOWN` jobs, when the cause has gone away (for example a provider outage, or a
 key that has now been rotated back):
 
-```bash
-uv run python -m scripts.job_operations replay --tenant <tenant id> --job <job id> \
-    --operator <your operator id> --reason "<why, for the audit trail>"
+Both actions are API calls made with your own Cognito access token, in the job's tenant
+(`X-Tenant-Id`). They need the `operator` role in that tenant (capability `job:operate`). No
+other role, admin included, can replay or settle. Until membership management exists (NRC-1),
+the role is granted with `scripts/grant_access.py`
+(`--member <cognito-sub>=operator`), which needs owner database access.
+
+```http
+POST /v1/marketing/jobs/{job_id}/replay
+{"reason": "<why, for the audit trail>"}
 ```
 
-This adds a new run event and restarts the deadline. The worker then resends the identical request
-with the job's own idempotency key, so the provider returns the original request and never bills
-twice. Replay is refused (exit code 2, `JOB_OPERATION_NOT_ALLOWED`) when the job is finished, is not
-`UNKNOWN`, or still has a run event pending. A `FAILED` job is never reopened: start a new job
-instead.
+This adds a new run event and restarts the deadline (202). The worker then resends the identical
+request with the job's own idempotency key, so the provider returns the original request and never
+bills twice. Replay is refused (409 `JOB_OPERATION_NOT_ALLOWED`, `details.reason`) when the job is
+finished (`JOB_FINISHED`), is not `UNKNOWN` (`NOT_UNKNOWN`), or still has a run event pending
+(`RUN_EVENT_PENDING`). A `FAILED` job is never reopened: start a new job instead. Only generation
+jobs can be replayed or settled; a validation job's id gets 404 (it holds no credits, and a stuck
+validation clears when its lease expires).
 
 ### 2b. Settle: record what the provider did
 
-```bash
-uv run python -m scripts.job_operations settle --tenant <tenant id> --job <job id> \
-    --billed [--actual-usd 0.081] --operator <your operator id> --reason "<evidence reference>"
-uv run python -m scripts.job_operations settle --tenant <tenant id> --job <job id> \
-    --not-billed --operator <your operator id> --reason "<evidence reference>"
+```http
+POST /v1/marketing/jobs/{job_id}/settle
+{"billed": true, "actual_usd_micros": 81000, "reason": "<evidence reference>"}
+{"billed": false, "reason": "<evidence reference>"}
 ```
 
-- `--billed` commits the credits and the provider spend: the actual cost if you give one,
-  otherwise the stored estimate. `--not-billed` releases both.
+- `billed: true` commits the credits and the provider spend: `actual_usd_micros` if you give it
+  (at most USD 1,000), otherwise the stored estimate. `billed: false` releases both and takes no
+  cost (422 otherwise).
 - An `UNKNOWN` job becomes `FAILED` with code `OPERATOR_SETTLED_BILLED` or
   `OPERATOR_SETTLED_NOT_BILLED`. A `CANCELLED` job stays `CANCELLED`.
-- Once a job is settled nothing is HELD, so a second settle is refused.
+- Once a job is settled nothing is HELD, so a second settle is refused (`NOTHING_HELD` or
+  `JOB_FINISHED`).
 
-Both commands connect as `marketing_worker` (`WORKER_DATABASE_URL`). That role can't list tenants,
-which is why `--tenant` is required. Each action writes one row to `job_operator_actions`
-(operator, reason, state and credits before and after, and for a replay the event it added), in
-the same transaction as the change. The table is insert-only: no role may update or delete a row.
-The commands print ids and codes only; the reason is never logged.
+Each action writes one row to `job_operator_actions` in the same transaction as the change: your
+Cognito subject (`operator_sub`) and username, `operator_source = api`, the reason, the state and
+credits before and after, and for a replay the event it added. The response is that row, without
+the reason. The table is insert-only: no role may update or delete a row, and the worker role can
+no longer read or write it. The reason is never logged.
 
-`--operator` is self-declared: nothing checks it against a login. Whoever can use
-`WORKER_DATABASE_URL` (a secret in AWS Secrets Manager; AWS logs reads of it) can replay or settle,
-so access to that secret is the authorization. The audit row records the declared operator plus
-the change. The API role can only read this table.
+If another transaction (a worker step) holds the job's row for longer than
+`JOB_OPERATION_LOCK_TIMEOUT_SECONDS`, either call answers 503 `DEPENDENCY_UNAVAILABLE`
+(retryable) and changes nothing: try again shortly.
+
+Rows written before the endpoints existed have `operator_source = script`: their operator was
+self-declared to the old operator script (access to `WORKER_DATABASE_URL` was the authorization)
+and they have no `operator_sub`.
 
 ## Admission and provider limits
 
@@ -149,6 +161,26 @@ quota. Set it to that quota or lower. Many `DEADLINE_EXCEEDED` failures on jobs 
 the provider mean the cap (or the deadline) is too low for the load, not a provider fault.
 `UNKNOWN` jobs are not counted as in flight while they wait (their outcome is unknown); a replay
 only resends once a slot is free.
+
+### Job classes in the connector worker
+
+Every connector worker leases three classes of event, each with its own cap across all replicas:
+
+| Class | Event | Setting (default) |
+|---|---|---|
+| generation | `job.run` | `GENERATION_MAX_CONCURRENT_EVENTS` (4) |
+| validation (text and image) | `validation.run` | `VALIDATION_MAX_CONCURRENT_EVENTS` (8) |
+| publication | `publication.dispatch` | `PUBLICATION_MAX_CONCURRENT_EVENTS` (4) |
+
+A class at its cap is skipped until one of its leases ends; its events wait as they are, with
+nothing failed or counted. The classes take turns, so a validation backlog never holds up
+generation or publishing. The defaults are placeholders until the provider quotas are known.
+
+- A worker that crashes keeps its slot until its lease expires (`WORKER_LEASE_SECONDS`, 60 s):
+  the class runs one below its cap for up to a minute, then the event is leased again.
+- Adding replicas does not raise a cap: it is counted in the database under a lock per class.
+- A new event type needs a job class in `app/workers/job_classes.py`; the worker refuses to start
+  without one.
 
 ## Crash recovery (what to expect, nothing to do)
 
