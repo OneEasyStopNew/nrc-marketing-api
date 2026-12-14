@@ -231,6 +231,9 @@ developers.facebook.com/docs/instagram-platform/content-publishing/,
 
 - `PUBLISHING_MODE=simulator` also simulates Instagram (ids start with 9100, permalinks on
   `simulated-instagram.invalid`). `live` uses the same Meta app secret and token key as Facebook.
+  Without a Meta app, add a labelled Instagram account to publish to with
+  `uv run python -m scripts.seed_simulated_page --tenant-id <tenant> --by <operator> --instagram`
+  (local or demo with the simulator only; see [publications.md](publications.md), "Demo fallback").
 - Migration `044192598ab8` (after `061e11e0fa9d`): converted assets (see above).
 - Migration `061e11e0fa9d` (after `c4e8a2f61d37`): `provider_container_id` and
   `publish_requested_at` on `publication_attempts`. No new grants. Rollback:
