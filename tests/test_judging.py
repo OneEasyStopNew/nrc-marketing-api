@@ -190,10 +190,59 @@ def test_answer_in_a_code_fence_is_accepted() -> None:
 
 
 @pytest.mark.parametrize(
+    "raw",
+    [
+        f"Here you go: {_answer()}",
+        f"Here you go: {_answer()} Hope that helps.",
+        f"I went through each rule first.\n\n```json\n{_answer()}\n```",
+        f"```json\n{_answer()}\n```\nThat is the whole answer.",
+        # Braces in the prose are not the answer; the real object comes after them.
+        f"The {{rule}} says no promises.\n{_answer()}",
+    ],
+)
+def test_prose_around_the_json_is_skipped_and_the_answer_is_read(raw: str) -> None:
+    # Regression: Sonnet explained each rule before its fenced JSON; every such reply was MALFORMED
+    # and its rules ended UNABLE_TO_ASSESS (9 Dec video run).
+    answers = judging.verify(_reply(raw), _request(), CONTEXT)
+
+    assert set(answers) == {"REC-01", "REC-04"}
+
+
+def test_two_answers_in_one_reply_are_rejected_even_when_the_first_is_valid() -> None:
+    # A well-formed answer quoted from the clip's own text before the model's real one must not
+    # win, and must not be "corrected" by the later block: the reply is ambiguous.
+    quoted = _answer()
+    real = _answer(result=RuleResultValue.FAIL)
+    fenced = f"The overlay says:\n```json\n{quoted}\n```\nMy answer:\n```json\n{real}\n```"
+    bare = f"The overlay says {quoted} and my answer is {real}"
+
+    assert _failure(fenced) is JudgeFailure.MALFORMED
+    assert _failure(bare) is JudgeFailure.MALFORMED
+
+
+def test_an_earlier_block_that_is_not_json_does_not_hide_the_answer() -> None:
+    raw = f"The caption reads:\n```text\nJoin now\n```\nMy answer:\n```json\n{_answer()}\n```"
+
+    assert set(judging.verify(_reply(raw), _request(), CONTEXT)) == {"REC-01", "REC-04"}
+
+
+def test_a_cut_off_object_inside_prose_is_malformed_not_partly_read() -> None:
+    assert _failure(f"My answer: {_answer()[:70]}") is JudgeFailure.MALFORMED
+
+
+def test_a_complete_answer_for_the_wrong_rules_after_prose_is_still_wrong_rules() -> None:
+    only_one = JudgeAnswer(
+        results=[JudgeRuleAnswer(rule_id="REC-01", result=RuleResultValue.PASS, explanation="ok")]
+    ).model_dump_json()
+
+    assert _failure(f"Here you go: {only_one}") is JudgeFailure.WRONG_RULES
+
+
+@pytest.mark.parametrize(
     ("raw", "stop_reason", "failure"),
     [
         ("not json", "end_turn", JudgeFailure.MALFORMED),
-        (f"Here you go: {_answer()}", "end_turn", JudgeFailure.MALFORMED),
+        ("I checked each rule and found nothing to report.", "end_turn", JudgeFailure.MALFORMED),
         ('{"results": []}', "end_turn", JudgeFailure.MALFORMED),
         # NEEDS_REVIEW is a reviewer's state, not an answer the model may give.
         (

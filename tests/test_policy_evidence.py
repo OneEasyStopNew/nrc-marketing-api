@@ -436,7 +436,13 @@ async def test_bundle_rules_show_sources_disclosures_and_exceptions(
         ("FDA-1-ES", "es"),
     ]
     assert rec01["prohibited_phrases"] == ["safe and effective", "proven", "cure", "cures"]
-    assert rec01["applicability"]["input_kinds"] == ["brief", "text", "image", "image_text"]
+    assert rec01["applicability"]["input_kinds"] == [
+        "brief",
+        "text",
+        "image",
+        "image_text",
+        "video",
+    ]
     assert rec01["applicability"]["study_specific"] is False
     assert [(d["node_key"], d["language"]) for d in rules["REC-07"]["disclosures"]] == [
         ("DISC-01", "en"),

@@ -617,5 +617,5 @@ async def test_the_registry_says_which_channels_this_app_publishes_to(
     ]
     # Threads formats are built, but publishing is not available, so none are offered.
     assert items["threads"]["publishable_content_types"] == []
-    assert items["x"]["status_reason"].startswith("X developer access")
+    assert items["x"]["status_reason"].startswith("Waiting for platform access")
     assert items["x"]["text_max_chars"] == 280

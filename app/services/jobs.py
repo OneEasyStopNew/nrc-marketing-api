@@ -4,7 +4,7 @@ import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from typing import Final, assert_never
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, exists, func, or_, select, update
@@ -27,6 +27,7 @@ from app.models.enums import (
     Channel,
     ExecutionState,
     FormatSpec,
+    GenerationLimitReason,
     GenerationRequestReason,
     JobStage,
     PostFormat,
@@ -41,7 +42,7 @@ from app.schemas.jobs import (
     JobKind,
     JobRead,
 )
-from app.services import generation_checks, idempotency
+from app.services import generation_checks, idempotency, video_jobs
 from app.services.providers.base import HIGGSFIELD_NAME
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.services.providers.prompt_templates import (
@@ -49,7 +50,11 @@ from app.services.providers.prompt_templates import (
     build_prompt,
     check_image_text,
 )
-from app.services.providers.simulator import SIMULATOR_MODEL, SIMULATOR_NAME
+from app.services.providers.simulator import (
+    SIMULATOR_MODEL,
+    SIMULATOR_NAME,
+    SIMULATOR_VIDEO_MODEL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +88,20 @@ _TAKES_SLOT: Final = or_(
 )
 # The "daily" in GENERATION_DAILY_CREDIT_CEILING_PER_TENANT: part of that setting's meaning.
 _CREDIT_WINDOW: Final = timedelta(hours=24)
+# Fields only a video job carries: left out of an image job's idempotency fingerprint, so the
+# fingerprints of image requests sent before these fields existed still match on a retry.
+_VIDEO_ONLY_FIELDS: Final = {"duration_seconds", "audio", "aspect_ratio"}
+
+
+@dataclass(frozen=True, slots=True)
+class _Admission:
+    # What differs between an image and a video job once the request has been checked.
+    provider: str
+    model: str
+    max_attempts: int
+    deadline_seconds: int
+    credits: int
+    options: video_jobs.VideoOptions | None = None
 
 
 async def accept_creative_job(
@@ -96,11 +115,22 @@ async def accept_creative_job(
 
     Raises:
         IdempotencyKeyReusedError: the key was used before with a different payload.
+        GenerationRequestError: video options on an image job (checked before any replay).
         NotFoundError, VersionConflictError, GenerationNotEligibleError and
             ValidationNotPassedError: see generation_checks.
         GenerationLimitError: too many active jobs, or the daily credit ceiling would be passed.
     """
-    fingerprint = idempotency.request_hash(ctx.principal.sub, data)
+    is_video = data.kind is JobKind.VIDEO_GENERATION
+    # Before the replay lookup: an image fingerprint leaves the video fields out, so a retry that
+    # adds one to an image request would otherwise get the old job back instead of this 422.
+    if not is_video:
+        _refuse_video_options(data)
+    # Leaving `audio` out means no sound, so it hashes like an explicit false: a retry that adds
+    # the default must not be taken for a different request (IDEMPOTENCY_KEY_REUSED).
+    hashed = data.model_copy(update={"audio": bool(data.audio)}) if is_video else data
+    fingerprint = idempotency.request_hash(
+        ctx.principal.sub, hashed, exclude=None if is_video else _VIDEO_ONLY_FIELDS
+    )
     existing_id = await idempotency.claim(
         db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, fingerprint
     )
@@ -112,26 +142,15 @@ async def accept_creative_job(
         ).scalar_one()
         return JobAccepted(job_id=existing_id, state=state), True
 
-    chosen = _choose_model(settings, data.model)
-    provider, model = _provider_for(settings, chosen)
-    try:
-        eligible = await generation_checks.assert_generation_eligible(
-            db, ctx, data.creative_id, data.creative_version
-        )
-    except ValidationNotPassedError as error:
-        # Validating the image text can't help a model that cannot render it: say that first.
-        if chosen is not None and (error.details or {}).get("input_kind") == "image_text":
-            await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
-        raise
-    if chosen is not None:
-        await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
-    # Serialise admission per tenant, so two requests cannot both take the last slot.
-    await db.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(f"generation:{ctx.tenant_id}", 0)))
-    )
-    await _check_limits(db, ctx.tenant_id, settings)
+    if data.kind is JobKind.IMAGE_GENERATION:
+        eligible, admission = await _admit_image(db, ctx, data, settings)
+    elif data.kind is JobKind.VIDEO_GENERATION:
+        eligible, admission = await _admit_video(db, ctx, data, settings)
+    else:
+        assert_never(data.kind)
 
     job_id = uuid4()
+    options = admission.options
     db.add(
         Job(
             id=job_id,
@@ -143,11 +162,14 @@ async def accept_creative_job(
             study_snapshot_version=eligible.study_snapshot_version,
             state=ExecutionState.QUEUED,
             attempt_count=0,
-            max_attempts=settings.generation_max_attempts,
-            deadline_at=datetime.now(UTC) + timedelta(seconds=settings.generation_deadline_seconds),
-            provider=provider,
-            model=model,
+            max_attempts=admission.max_attempts,
+            deadline_at=datetime.now(UTC) + timedelta(seconds=admission.deadline_seconds),
+            provider=admission.provider,
+            model=admission.model,
             provider_idempotency_key=provider_idempotency_key(job_id),
+            duration_seconds=None if options is None else options.duration_seconds,
+            audio=None if options is None else options.audio,
+            aspect_ratio=None if options is None else options.aspect_ratio,
             created_by=ctx.principal.sub,
         )
     )
@@ -158,7 +180,7 @@ async def accept_creative_job(
             CreditReservation(
                 tenant_id=ctx.tenant_id,
                 job_id=job_id,
-                units_reserved=settings.generation_credits_per_image,
+                units_reserved=admission.credits,
                 units_committed=0,
                 state=ReservationState.RESERVED,
             ),
@@ -175,6 +197,68 @@ async def accept_creative_job(
     await db.commit()
     logger.info("job accepted job=%s tenant=%s", job_id, ctx.tenant_id)
     return JobAccepted(job_id=job_id, state=ExecutionState.QUEUED), False
+
+
+def _refuse_video_options(data: CreativeJobCreate) -> None:
+    if any(getattr(data, name) is not None for name in sorted(_VIDEO_ONLY_FIELDS)):
+        raise GenerationRequestError(
+            "Clip length, sound and aspect ratio are only for video jobs.",
+            details={"reason": GenerationRequestReason.VIDEO_OPTION_NOT_FOR_IMAGE},
+        )
+
+
+async def _admit_image(
+    db: AsyncSession, ctx: TenantContext, data: CreativeJobCreate, settings: Settings
+) -> tuple[generation_checks.EligibleCreative, _Admission]:
+    chosen = _choose_model(settings, data.model)
+    provider, model = _provider_for(settings, chosen)
+    try:
+        eligible = await generation_checks.assert_generation_eligible(
+            db, ctx, data.creative_id, data.creative_version
+        )
+    except ValidationNotPassedError as error:
+        # Validating the image text can't help a model that cannot render it: say that first.
+        if chosen is not None and (error.details or {}).get("input_kind") == "image_text":
+            await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
+        raise
+    if chosen is not None:
+        await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
+    await _serialise_and_check_limits(
+        db, ctx.tenant_id, JobKind.IMAGE_GENERATION, _image_limits(settings)
+    )
+    return eligible, _Admission(
+        provider=provider,
+        model=model,
+        max_attempts=settings.generation_max_attempts,
+        deadline_seconds=settings.generation_deadline_seconds,
+        credits=settings.generation_credits_per_image,
+    )
+
+
+async def _admit_video(
+    db: AsyncSession, ctx: TenantContext, data: CreativeJobCreate, settings: Settings
+) -> tuple[generation_checks.EligibleCreative, _Admission]:
+    chosen = video_jobs.choose_model(settings, data.model)
+    # A clip shows no image text, so a draft's text result never blocks it.
+    eligible = await generation_checks.assert_generation_eligible(
+        db, ctx, data.creative_id, data.creative_version, needs_image_text=False
+    )
+    options = video_jobs.check_options(
+        settings, data, chosen, await video_jobs.brief_chars(db, ctx.tenant_id, data)
+    )
+    await _serialise_and_check_limits(
+        db, ctx.tenant_id, JobKind.VIDEO_GENERATION, _video_limits(settings)
+    )
+    # Live mode never falls back to the simulator; the simulator runs whichever model was chosen.
+    simulated = settings.generation_mode == "simulator"
+    return eligible, _Admission(
+        provider=SIMULATOR_NAME if simulated else HIGGSFIELD_NAME,
+        model=SIMULATOR_VIDEO_MODEL if simulated else chosen,
+        max_attempts=settings.video_max_attempts,
+        deadline_seconds=settings.video_deadline_seconds,
+        credits=settings.video_credits_per_clip,
+        options=options,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,6 +325,9 @@ async def get_job(db: AsyncSession, ctx: TenantContext, job_id: UUID) -> JobRead
                 Job.failure_code,
                 Job.failure_message,
                 Job.result_asset_id,
+                Job.duration_seconds,
+                Job.audio,
+                Job.aspect_ratio,
                 Job.created_at,
                 Job.updated_at,
                 Job.completed_at,
@@ -605,32 +692,67 @@ def _check_image_text_fits(
     )
 
 
-async def _check_limits(db: AsyncSession, tenant_id: UUID, settings: Settings) -> None:
+@dataclass(frozen=True, slots=True)
+class _Limits:
+    # One kind's slots and credits: images and video have separate settings (NRC-10).
+    max_active: int
+    daily_credit_ceiling: int
+    credits_per_job: int
+    too_many_active: str
+    allowance_used_up: str
+
+
+def _image_limits(settings: Settings) -> _Limits:
+    return _Limits(
+        max_active=settings.generation_max_active_jobs_per_tenant,
+        daily_credit_ceiling=settings.generation_daily_credit_ceiling_per_tenant,
+        credits_per_job=settings.generation_credits_per_image,
+        too_many_active="Too many image generations are running. Try again when one finishes.",
+        allowance_used_up="The daily image generation allowance is used up.",
+    )
+
+
+def _video_limits(settings: Settings) -> _Limits:
+    return _Limits(
+        max_active=settings.video_max_active_jobs_per_tenant,
+        daily_credit_ceiling=settings.video_daily_credit_ceiling_per_tenant,
+        credits_per_job=settings.video_credits_per_clip,
+        too_many_active="Too many video clips are being made. Try again when one finishes.",
+        allowance_used_up="The daily video allowance is used up.",
+    )
+
+
+async def _serialise_and_check_limits(
+    db: AsyncSession, tenant_id: UUID, kind: JobKind, limits: _Limits
+) -> None:
+    # Serialise admission per tenant, so two requests cannot both take the last slot.
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"generation:{tenant_id}", 0)))
+    )
     active = await db.scalar(
         select(func.count())
         .select_from(Job)
-        .where(
-            Job.tenant_id == tenant_id,
-            Job.kind == JobKind.IMAGE_GENERATION.value,
-            _TAKES_SLOT,
-        )
+        .where(Job.tenant_id == tenant_id, Job.kind == kind.value, _TAKES_SLOT)
     )
-    if (active or 0) >= settings.generation_max_active_jobs_per_tenant:
+    if (active or 0) >= limits.max_active:
         raise GenerationLimitError(
-            "Too many image generations are running. Try again when one finishes.",
-            details={"reason": "ACTIVE_JOB_LIMIT"},
+            limits.too_many_active, details={"reason": GenerationLimitReason.ACTIVE_JOB_LIMIT}
         )
+    # Credits are counted per kind, so images never use up the video allowance, or the reverse.
     used = await db.scalar(
-        select(func.coalesce(func.sum(CreditReservation.units_reserved), 0)).where(
+        select(func.coalesce(func.sum(CreditReservation.units_reserved), 0))
+        .join(
+            Job,
+            (Job.tenant_id == CreditReservation.tenant_id) & (Job.id == CreditReservation.job_id),
+        )
+        .where(
             CreditReservation.tenant_id == tenant_id,
+            Job.kind == kind.value,
             CreditReservation.state != ReservationState.RELEASED,
             CreditReservation.created_at >= func.now() - _CREDIT_WINDOW,
         )
     )
-    if (used or 0) + settings.generation_credits_per_image > (
-        settings.generation_daily_credit_ceiling_per_tenant
-    ):
+    if (used or 0) + limits.credits_per_job > limits.daily_credit_ceiling:
         raise GenerationLimitError(
-            "The daily image generation allowance is used up.",
-            details={"reason": "CREDIT_CEILING"},
+            limits.allowance_used_up, details={"reason": GenerationLimitReason.CREDIT_CEILING}
         )

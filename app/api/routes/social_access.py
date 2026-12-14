@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, status
 
-from app.api.deps import CreativeReader, DbSession, require_capability
+from app.api.deps import CreativeReader, DbSession, SettingsDep, require_capability
 from app.auth.access import Capability, TenantContext
 from app.schemas.channel_accounts import ChannelAccountPage
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
@@ -53,9 +53,15 @@ _409_NAME: dict[int | str, dict[str, Any]] = {
     "publishes to the channel now (status, publishing_available). A network appearing here does "
     "not mean an account can publish: check the account's publishing_available.",
 )
-async def list_channel_capabilities(ctx: CreativeReader) -> CapabilityRegistryRead:
+async def list_channel_capabilities(
+    ctx: CreativeReader, settings: SettingsDep
+) -> CapabilityRegistryRead:
+    test_only = settings.x_access_mode == "test_only"
     return CapabilityRegistryRead(
-        items=[channel_capabilities.channel_read(r) for r in channel_capabilities.RECORDS.values()]
+        items=[
+            channel_capabilities.channel_read(record, x_test_only=test_only)
+            for record in channel_capabilities.RECORDS.values()
+        ]
     )
 
 
