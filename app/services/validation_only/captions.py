@@ -156,7 +156,14 @@ class CaptionRulesValidator:
                     db, subject.tenant_id, stored.manifest, policy
                 )
                 evaluation = rules.apply_policy_context(
-                    rules.evaluate_graph_rules(caption, selected, target.facts),
+                    rules.evaluate_graph_rules(
+                        caption,
+                        selected,
+                        target.facts,
+                        post=rules.PostContext.of(
+                            target.language, self.settings.policy_supported_languages
+                        ),
+                    ),
                     {rule.rule_id: rule for rule in selected},
                     stored.manifest,
                 )

@@ -912,6 +912,9 @@ async def _check(
                 checked_elsewhere=frozenset({rules.BUNDLE_DISCLOSURE_RULE_ID})
                 if _required_wordings(ctx)
                 else frozenset(),
+                post=rules.PostContext.of(
+                    ctx.target.language, ctx.settings.policy_supported_languages
+                ),
             ),
             infos,
             stored.manifest,

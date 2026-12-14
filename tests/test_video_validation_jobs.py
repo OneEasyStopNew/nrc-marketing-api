@@ -3458,10 +3458,10 @@ async def bundle_world(
 real_bundle = pytest.mark.parametrize("seed_graph", [False])
 
 
-# Rules of the bundle no check of this job decides yet (CTX-01 and FACT-03 have no automated
-# check, FED-11 needs the study's contact record): they hold every run of the real bundle at
-# NEEDS_REVIEW, whatever the video shows.
-UNDECIDED_BY_THE_JOB = {"CTX-01", "FACT-03", "FED-11"}
+# FACT-03 is not a validation-run rule in the bundle's own words (it runs in the suggestion job)
+# yet the manifest selects it, and no check of this job decides it: it holds every run of the
+# real bundle at NEEDS_REVIEW, whatever the video shows. The importer and manifest are NRC-4's.
+UNDECIDED_BY_THE_JOB = {"FACT-03"}
 FINDING = {"findings": [{"start_ms": 2000, "end_ms": 3000, "where": "visual"}]}
 
 
@@ -3497,7 +3497,7 @@ async def test_a_clean_video_settles_the_bundles_disclosure_rule_and_nothing_els
     done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
 
     results = _results(done)
-    assert results["FACT-02"] == "PASS"
+    assert {results[rule] for rule in ("FACT-02", "CTX-01", "FED-11")} == {"PASS"}
     assert {rule for rule, value in results.items() if value == "UNABLE_TO_ASSESS"} == (
         UNDECIDED_BY_THE_JOB
     )
@@ -3505,6 +3505,55 @@ async def test_a_clean_video_settles_the_bundles_disclosure_rule_and_nothing_els
     assert done["outcome"] == "NEEDS_REVIEW"
     assert done["video_coverage"]["disclosure"]["overall"] == "MET"
     assert done["findings"] == []
+
+
+@real_bundle
+async def test_a_snapshot_without_a_contact_leaves_ctx_01_unable_to_assess(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Only the snapshot changes: the study's contact_url is the approved contact.
+    await owner_sql(
+        connection,
+        bundle_world.a.tenant_id,
+        "UPDATE study_snapshots SET facts = facts - 'contact_url' WHERE study_id = :study",
+        {"study": bundle_world.a.study_id},
+    )
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)["CTX-01"] == "UNABLE_TO_ASSESS"
+    assert _gap_rules(done) == {"CTX-01", *UNDECIDED_BY_THE_JOB}
+    assert "contact_url" in _finding(done, "CTX-01")["explanation"]
+    assert done["outcome"] == "NEEDS_REVIEW"
+
+
+@real_bundle
+async def test_a_post_language_the_policy_does_not_enable_fails_fed_11(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Only the setting changes (and the key of a stored result follows it, test_reuse_key).
+    done = await _bundle_run(
+        client,
+        auth,
+        bundle_world,
+        sessions,
+        connection,
+        rig,
+        policy_supported_languages=(PolicyLanguage.ES,),
+    )
+
+    assert (done["outcome"], _results(done)["FED-11"]) == ("FAIL", "FAIL")
+    assert "does not enable the language en" in _finding(done, "FED-11")["explanation"]
 
 
 @real_bundle

@@ -10,8 +10,10 @@ from app.models.enums import (
     CheckType,
     Gate,
     JudgeFailure,
+    Language,
     ModelCheckFailure,
     Outcome,
+    PolicyLanguage,
     Severity,
     ValidationInputKind,
     ViolationOutcome,
@@ -1172,3 +1174,126 @@ def test_the_bundles_disclosure_rule_is_left_out_of_the_across_check() -> None:
     )
 
     assert "FACT-02" not in {item.rule_id for item in evaluation.rule_results}
+
+
+# ---- the bundle's snapshot rules: CTX-01 (snapshot complete) and FED-11 (post language) ---------
+
+ENABLED = frozenset({"en", "es"})
+POST_EN = rules.PostContext("en", ENABLED)
+
+
+def _snapshot_rule(
+    rule_id: str, on_violation: ViolationOutcome = ViolationOutcome.FAIL
+) -> rules.GraphRule:
+    return _graph_rule(
+        rule_id,
+        check_type=CheckType.DETERMINISTIC,
+        gate=Gate.STUDY_FACTS,
+        on_violation=on_violation,
+    )
+
+
+def _ctx(facts: StudyFacts) -> rules.Evaluation:
+    # The bundle sets CTX-01's on_violation to UNABLE_TO_ASSESS.
+    rule = _snapshot_rule("CTX-01", ViolationOutcome.UNABLE_TO_ASSESS)
+    return rules.evaluate_graph_rules("Any text.", [rule], facts, post=POST_EN)
+
+
+def test_a_complete_snapshot_passes_ctx_01_whatever_the_text_says() -> None:
+    evaluation = _ctx(FACTS)
+
+    assert (_result_of(evaluation, "CTX-01"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"condition": " "}, "the condition"),
+        ({"eligibility_summary": ""}, "the eligibility summary"),
+        ({"contact_url": None}, "an approved contact (contact_url)"),
+        (
+            {"required_disclosures": [], "required_disclosure_records": []},
+            "a required disclosure with its approval record",
+        ),
+    ],
+)
+def test_a_snapshot_missing_one_field_is_unable_to_assess_and_names_it(
+    changes: dict[str, object], named: str
+) -> None:
+    evaluation = _ctx(FACTS.model_copy(update=changes))
+
+    assert _result_of(evaluation, "CTX-01") is RuleResultValue.UNABLE_TO_ASSESS
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    (finding,) = evaluation.findings
+    assert named in finding.explanation
+
+
+def test_every_missing_field_is_named_not_only_the_first() -> None:
+    evaluation = _ctx(FACTS.model_copy(update={"condition": "", "contact_url": None}))
+
+    assert len(evaluation.findings) == 2
+
+
+def test_an_empty_compensation_statement_does_not_stop_ctx_01() -> None:
+    # Empty means the study pays nothing (Option A): the payment check reads it the same way.
+    assert FACTS.compensation_statement is None
+    assert _result_of(_ctx(FACTS), "CTX-01") is RuleResultValue.PASS
+
+
+def _fed_11(facts: StudyFacts, post: rules.PostContext | None) -> rules.Evaluation:
+    return rules.evaluate_graph_rules("Any text.", [_snapshot_rule("FED-11")], facts, post=post)
+
+
+def test_a_post_in_an_enabled_language_with_approved_disclosures_passes_fed_11() -> None:
+    evaluation = _fed_11(FACTS, POST_EN)
+
+    assert (_result_of(evaluation, "FED-11"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+def test_a_post_in_a_language_the_study_has_no_disclosure_for_fails_fed_11() -> None:
+    evaluation = _fed_11(FACTS, rules.PostContext("es", ENABLED))
+
+    assert (_result_of(evaluation, "FED-11"), evaluation.outcome) == (
+        RuleResultValue.FAIL,
+        Outcome.FAIL,
+    )
+    (finding,) = evaluation.findings
+    assert "no approved disclosure in es" in finding.explanation
+
+
+def test_a_language_the_policy_does_not_enable_fails_fed_11_for_that_reason() -> None:
+    evaluation = _fed_11(FACTS, rules.PostContext("en", frozenset({"es"})))
+
+    assert _result_of(evaluation, "FED-11") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert "does not enable the language en" in finding.explanation
+
+
+def test_both_reasons_are_reported_when_both_apply() -> None:
+    evaluation = _fed_11(FACTS, rules.PostContext("fr", ENABLED))
+
+    assert len(evaluation.findings) == 2
+
+
+def test_fed_11_without_disclosure_records_or_without_the_post_is_unable_to_assess() -> None:
+    bare = FACTS.model_copy(update={"required_disclosures": [], "required_disclosure_records": []})
+
+    no_records = _fed_11(bare, POST_EN)
+    no_post = _fed_11(FACTS, None)
+
+    assert _result_of(no_records, "FED-11") is RuleResultValue.UNABLE_TO_ASSESS
+    assert no_records.coverage_gaps[0].reason == rules.NO_DISCLOSURE_RECORDS
+    assert _result_of(no_post, "FED-11") is RuleResultValue.UNABLE_TO_ASSESS
+    assert no_post.coverage_gaps[0].reason == rules.NO_POST_LANGUAGE
+
+
+def test_the_post_context_comes_from_the_enums_of_the_post_and_the_setting() -> None:
+    post = rules.PostContext.of(Language.EN, (PolicyLanguage.EN, PolicyLanguage.ES))
+
+    assert post == rules.PostContext("en", frozenset({"en", "es"}))

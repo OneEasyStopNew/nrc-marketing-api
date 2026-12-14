@@ -332,6 +332,7 @@ async def _suggest(
             checked[item.input_kind],
             policy,
             target.facts,
+            rules.PostContext.of(target.language, settings.policy_supported_languages),
         )
     ]
     return _Outcome(
@@ -563,13 +564,14 @@ def passes_code_checks(
     selected: list[rules.GraphRule] | None,
     policy: PolicyBundleRead,
     facts: StudyFacts,
+    post: rules.PostContext | None = None,
 ) -> bool:
     # No rule FAILs the replacement by code. Semantic rules stay open (no model here): the user
     # validates the edited version anyway.
     evaluation = (
         rules.evaluate_text(kind, replacement, policy, facts)
         if selected is None
-        else rules.evaluate_graph_rules(replacement, selected, facts)
+        else rules.evaluate_graph_rules(replacement, selected, facts, post=post)
     )
     return all(result.result is not RuleResultValue.FAIL for result in evaluation.rule_results)
 

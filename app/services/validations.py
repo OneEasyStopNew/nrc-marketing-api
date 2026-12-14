@@ -871,6 +871,8 @@ def reuse_key(
         "channel": target.channel,
         "post_format": target.post_format,
         "language": target.language,
+        # FED-11 compares the post's language with these (the policy's enabled languages).
+        "enabled_languages": sorted(item.value for item in settings.policy_supported_languages),
         "policy_bundle": f"{policy.policy_bundle_id}:{policy.version}",
         "study_snapshot": f"{target.snapshot_id}:{target.snapshot_version}",
         "evaluation": rules.EVALUATION_VERSION,

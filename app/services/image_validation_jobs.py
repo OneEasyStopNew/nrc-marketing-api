@@ -468,7 +468,15 @@ async def _check(
             return reviewed
         text_judged, vision_judged, reporting = reviewed.text, reviewed.vision, reviewed.reporting
         evaluation = rules.apply_policy_context(
-            rules.evaluate_graph_rules(text, selected, ctx.target.facts, reviewed.review),
+            rules.evaluate_graph_rules(
+                text,
+                selected,
+                ctx.target.facts,
+                reviewed.review,
+                post=rules.PostContext.of(
+                    ctx.target.language, ctx.settings.policy_supported_languages
+                ),
+            ),
             {rule.rule_id: rule for rule in selected},
             stored.manifest,
         )

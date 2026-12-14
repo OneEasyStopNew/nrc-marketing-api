@@ -20,6 +20,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from itertools import combinations, permutations
 from typing import Final, Protocol
 
@@ -65,7 +66,8 @@ VIOLATION_UNASSESSABLE: Final = (
 # that hid a phrase behind a zero-width or look-alike character is never reused.
 # checks-v5 (NRC-9): a rule's on_violation decides what its violation becomes, so a stored FAIL
 # of a NEEDS_REVIEW or ADVISORY rule is never reused.
-EVALUATION_VERSION: Final = "checks-v5"
+# checks-v6 (NRC-9): CTX-01 and FED-11 read the study snapshot; FACT-01 and FACT-02 are checked.
+EVALUATION_VERSION: Final = "checks-v6"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -96,6 +98,19 @@ _STRICTNESS: Final[Mapping[RuleResultValue, int]] = {
     RuleResultValue.UNABLE_TO_ASSESS: 2,
     RuleResultValue.FAIL: 3,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class PostContext:
+    """What a rule about the post itself needs: its language, and the languages the policy
+    enables (the setting that gates approving a bundle, POLICY_SUPPORTED_LANGUAGES)."""
+
+    language: str
+    enabled_languages: frozenset[str]
+
+    @classmethod
+    def of(cls, language: StrEnum, enabled: Iterable[StrEnum]) -> PostContext:
+        return cls(language.value, frozenset(item.value for item in enabled))
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +201,15 @@ _FACTS_RULE: Final = "REC-08"
 BUNDLE_FACTS_RULE_ID: Final = "FACT-01"
 # Both ids run the age and payment check, and the one that compares ages across texts.
 _FACTS_RULE_IDS: Final = frozenset({_FACTS_RULE, BUNDLE_FACTS_RULE_ID})
+# The IPB bundle's study-snapshot rules (checked from the snapshot, not from the text).
+SNAPSHOT_COMPLETE_RULE_ID: Final = "CTX-01"
+POST_LANGUAGE_RULE_ID: Final = "FED-11"
+NO_POST_LANGUAGE: Final = (
+    "The post's language and the languages the policy enables were not given to the check."
+)
+NO_DISCLOSURE_RECORDS: Final = (
+    "The study snapshot records no approved disclosure, so no language is approved for posts."
+)
 NO_REQUIRED_WORDING: Final = (
     "The study snapshot records no required disclosure, so there is nothing to check the text for."
 )
@@ -307,6 +331,60 @@ def _required_wording(text: str, facts: StudyFacts) -> list[Hit]:
     ]
 
 
+def _snapshot_complete(facts: StudyFacts, post: PostContext | None) -> list[Hit] | str:
+    # CTX-01: the snapshot records what the other rules rely on. The contact is the study's
+    # contact_url (no list of approved contacts exists yet) and the approved languages are those
+    # of the approved disclosure records. A missing compensation statement is not checked: empty
+    # means the study pays nothing (see _study_facts). Each gap is one finding, which the rule's
+    # on_violation turns into UNABLE_TO_ASSESS (the bundle) and never PASS.
+    present = {
+        "the condition": bool(facts.condition.strip()),
+        "the eligibility summary": bool(facts.eligibility_summary.strip()),
+        "a required disclosure with its approval record": bool(
+            facts.required_disclosure_records
+            and all(wording.strip() for wording in facts.required_disclosures)
+        ),
+        "an approved contact (contact_url)": bool(facts.contact_url),
+    }
+    return [
+        Hit(f"The study snapshot does not record {field}.")
+        for field, there in present.items()
+        if not there
+    ]
+
+
+def _post_language(facts: StudyFacts, post: PostContext | None) -> list[Hit] | str:
+    # FED-11: the post's language is enabled by the policy and approved for the study, which is
+    # to say every required disclosure has an approved record in it.
+    if post is None:
+        return NO_POST_LANGUAGE
+    records = facts.required_disclosure_records
+    if not records:
+        return NO_DISCLOSURE_RECORDS
+    hits: list[Hit] = []
+    if post.language not in post.enabled_languages:
+        enabled = ", ".join(sorted(post.enabled_languages))
+        hits.append(Hit(f"The policy does not enable the language {post.language} ({enabled})."))
+    lacking = [record.key for record in records if record.language.value != post.language]
+    if lacking:
+        hits.append(
+            Hit(
+                f"The study has no approved disclosure in {post.language} for: "
+                f"{', '.join(lacking)}."
+            )
+        )
+    return hits
+
+
+# Rules read from the study snapshot and the post, not from the text: (facts, post) in, the
+# hits (empty is a PASS) or the reason the rule can't be assessed out.
+_SnapshotCheck = Callable[[StudyFacts, PostContext | None], list[Hit] | str]
+_SNAPSHOT_CHECKS: Final[Mapping[str, _SnapshotCheck]] = {
+    SNAPSHOT_COMPLETE_RULE_ID: _snapshot_complete,
+    POST_LANGUAGE_RULE_ID: _post_language,
+}
+
+
 def _age_ranges(text: str) -> list[re.Match[str]]:
     # One range per place in the text: "aged 18 to 80 years old" matches two wordings but states
     # one range. The first wording to reach the numbers wins.
@@ -398,6 +476,7 @@ def evaluate_graph_rules(
     facts: StudyFacts,
     review: ModelReview | None = None,
     checked_elsewhere: AbstractSet[str] = frozenset(),
+    post: PostContext | None = None,
 ) -> Evaluation:
     """Check a text against the rules a context manifest selected, from their stored data.
 
@@ -413,7 +492,12 @@ def evaluate_graph_rules(
     not_applicable: dict[str, str] = {}
     for rule in rules:
         outcome = _check_graph_rule(
-            rule, text, facts, review, skip_fact_check=rule.rule_id in checked_elsewhere
+            rule,
+            text,
+            facts,
+            review,
+            skip_fact_check=rule.rule_id in checked_elsewhere,
+            post=post,
         )
         if outcome == NOT_CHECKED and rule.rule_id in checked_elsewhere:
             hits[rule.rule_id] = []
@@ -615,12 +699,16 @@ def _check_graph_rule(
     review: ModelReview | None,
     *,
     skip_fact_check: bool = False,
+    post: PostContext | None = None,
 ) -> list[Hit] | str | _NotApplicable:
     # The rule's hits (empty means checked and clean), the reason it can't be assessed, or why
     # it does not apply.
     content = rule.content
     if content is None:
         return RULE_NOT_LOADED
+    snapshot_check = _SNAPSHOT_CHECKS.get(rule.rule_id)
+    if snapshot_check is not None:
+        return snapshot_check(facts, post)
     if rule.rule_id == BUNDLE_DISCLOSURE_RULE_ID and not any(
         wording.strip() for wording in facts.required_disclosures
     ):
