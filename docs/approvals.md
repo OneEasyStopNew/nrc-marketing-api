@@ -107,6 +107,12 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 | `validation_runs` | per required kind, the newest succeeded run that is current (active policy, input_hash of the content now), else the newest succeeded one: id, outcome, input_hash, policy version |
 | `media_authorizations` | upload id, identifiable person, authorization ref, channels, expiry (empty: see below) |
 
+Validation-only posts (NRC-40) use `approval-manifest-client-v1`: `prompt` and the snapshot id
+are null, `validation_runs` is empty, and `validation_report` holds the passing report (id,
+content hash, state, outcome, policy and snapshot versions, run ids). The report replaces the
+per-run rules; see `validation-only.md`. v1 manifests hash exactly as before (the field is
+left out when null).
+
 ## Gate rules
 
 - The version is the current one; the study is recruiting and has no newer snapshot than the one
@@ -124,6 +130,9 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   of the asset, do not count, and an image without a stored version is never cleared. No run:
   `VALIDATION_MISSING` / `IMAGE_NOT_VALIDATED`. Wrong policy or hash: `VALIDATION_STALE` /
   `IMAGE_NOT_VALIDATED`. No image: `IMAGE_MISSING`.
+- A Facebook `text` post (NRC-14) has no image: brief and caption runs only. Its caption is the
+  whole post, so a `text` version without one is blocked with `CAPTION_MISSING` and never waits
+  in the review queue (it shows there as "Facebook · Text post" once it has one).
 - Outcome `FAIL`, or any mandatory rule `FAIL`: `VALIDATION_FAILED`. Never adjudicable.
 - Mandatory `UNABLE_TO_ASSESS`: `RULE_UNABLE_TO_ASSESS`. Never adjudicable (missing evidence).
 - `NEEDS_REVIEW` rules and failed optional rules must each be adjudicated: `validation_run_id`,
@@ -160,7 +169,7 @@ Approvals are never updated. Staleness is computed on every read and recorded in
 | Edit (new version: text, caption, later channel/format/language) | `CONTENT_CHANGED` | the edit, in its own transaction |
 | New image for the version | `ASSET_CHANGED` | reconcile, dispatch guard |
 | New validation run for the version | `VALIDATION_CHANGED` | reconcile, dispatch guard |
-| Image format approved without an image check (a Story approved before NRC-32) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
+| Image format approved without an image check (a Story approved before NRC-32; a client post whose approved report does not clear the gate, since its image is checked in that report) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
 | Policy activated or retracted | `POLICY_CHANGED` | reconcile, dispatch guard |
 | New study snapshot | `STUDY_CHANGED` | reconcile, dispatch guard |
 | Study closed, or its approved recruitment end date passed (`details.recruitment`: `closed`, `past`, `future`) | `STUDY_CLOSED` | reconcile, dispatch guard (its clock after the locks) |
