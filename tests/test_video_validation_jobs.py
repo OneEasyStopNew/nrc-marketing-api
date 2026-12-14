@@ -187,15 +187,15 @@ class ScriptedOcr:
         self.low: frozenset[str] = frozenset()
         self.calls: list[int] = []
         self.guard: Guard | None = None
-        self.delay = 0.0
+        self.during: Callable[[], None] | None = None
 
     async def read(self, image: bytes) -> OcrResult:
         ms = int(image.rsplit(b"|", 1)[1])
         self.calls.append(ms)
         if self.guard is not None:
             self.guard.note("ocr")
-        if self.delay:
-            await asyncio.sleep(self.delay)
+        if self.during is not None:
+            self.during()
         outcome = self.lines(ms)
         if isinstance(outcome, ProviderError):
             raise outcome
@@ -216,7 +216,7 @@ class ScriptedTranscriber:
         self.waiting = False
         self.finished = False
         self.guard: Guard | None = None
-        self.delay = 0.0
+        self.during: Callable[[], None] | None = None
         # The language check (a second job with no language restriction).
         self.identified: frozenset[str] | None = None
         self.language_errors: list[Exception] = []
@@ -235,8 +235,8 @@ class ScriptedTranscriber:
             self.waiting = True
             await on_wait()
             self.waiting = False
-        if self.delay:
-            await asyncio.sleep(self.delay)
+        if self.during is not None:
+            self.during()
         if self.errors:
             raise self.errors.pop(0)
         self.finished = True
@@ -574,6 +574,32 @@ async def _queued(
     response = await _post(client, auth, world, creative, asset)
     assert response.status_code == 202, response.text
     return Queued(creative, asset, response.json()["validation_run_id"], data)
+
+
+class StepClock:
+    # time.monotonic() for the worker step. It moves only when a test moves it, so a deadline
+    # test never depends on how long the setup or the runner took.
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    def read(self) -> float:
+        return self.seconds
+
+    def advance(self, seconds: float) -> None:
+        self.seconds += seconds
+
+
+async def _deadline_in_an_hour(sessions: Sessions, run_id: str) -> None:
+    # clock_timestamp(), not now(): the tests run inside one outer transaction, so now() is the
+    # moment the test began, and a slow setup could use up a short deadline before the job starts.
+    async with sessions() as db:
+        await db.execute(
+            text(
+                "UPDATE jobs SET deadline_at = clock_timestamp() + interval '1 hour' WHERE id = :id"
+            ),
+            {"id": run_id},
+        )
+        await db.commit()
 
 
 async def _work(sessions: Sessions, rig: Rig, **settings: Any) -> int:
@@ -2948,20 +2974,22 @@ async def test_a_deadline_that_passes_while_the_speech_is_transcribed_stops_the_
     sessions: Sessions,
     connection: AsyncConnection,
     rig: Rig,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rig.transcriber.delay = 2.3
+    # The job has an hour left when it starts; the transcriber's call is what moves the step's
+    # clock past it, so the deadline passes at that call and nowhere earlier.
+    clock = StepClock()
+    monkeypatch.setattr(video_validation_jobs, "time", SimpleNamespace(monotonic=clock.read))
+    rig.transcriber.during = lambda: clock.advance(2 * 3600)
     queued = await _queued(client, auth, world, connection, rig, person="yes")
-    async with sessions() as db:
-        await db.execute(
-            text("UPDATE jobs SET deadline_at = now() + interval '2 seconds' WHERE id = :id"),
-            {"id": queued.run_id},
-        )
-        await db.commit()
+    await _deadline_in_an_hour(sessions, queued.run_id)
 
     await _work(sessions, rig)
     done = await _read(client, auth, world, queued.run_id)
 
     assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    # The transcriber ran (the path under test) and the judge was not asked.
+    assert rig.transcriber.calls == 1
     assert rig.judge.prompts == []
     assert any("DEADLINE_PASSED" in r["reason"] for r in done["rule_results"] if r["reason"])
     # The code checks ran over what was read, the coverage is stored, and the hold is on this path.
@@ -2977,21 +3005,20 @@ async def test_a_deadline_that_passes_between_frames_stops_the_ocr_calls(
     sessions: Sessions,
     connection: AsyncConnection,
     rig: Rig,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rig.ocr.delay = 1.2
+    # The first frame's read moves the step's clock past the deadline, so no second frame is read.
+    clock = StepClock()
+    monkeypatch.setattr(video_validation_jobs, "time", SimpleNamespace(monotonic=clock.read))
+    rig.ocr.during = lambda: clock.advance(2 * 3600)
     queued = await _queued(client, auth, world, connection, rig)
-    async with sessions() as db:
-        await db.execute(
-            text("UPDATE jobs SET deadline_at = now() + interval '2 seconds' WHERE id = :id"),
-            {"id": queued.run_id},
-        )
-        await db.commit()
+    await _deadline_in_an_hour(sessions, queued.run_id)
 
     await _work(sessions, rig)
     done = await _read(client, auth, world, queued.run_id)
 
     assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
-    assert len(rig.ocr.calls) < 5
+    assert 1 <= len(rig.ocr.calls) < 5
     assert rig.transcriber.calls == 0
     assert rig.judge.prompts == []
     assert VideoStage.OCR not in await _checkpoints(sessions, world.a)
