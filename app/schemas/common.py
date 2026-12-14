@@ -86,6 +86,18 @@ def _brief_text(max_chars: int, *, multiline: bool) -> Callable[[str], str]:
     return check
 
 
+def optional_text(max_chars: int, *, multiline: bool) -> Callable[[str | None], str | None]:
+    # Like the brief fields, but blank (or only whitespace) becomes null instead of an error.
+    check = _brief_text(max_chars, multiline=multiline)
+
+    def optional(value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return check(value)
+
+    return optional
+
+
 def _no_credentials(value: HttpUrl) -> HttpUrl:
     if value.username or value.password:
         raise ValueError("must not contain a user name or password")
