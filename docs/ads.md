@@ -286,12 +286,12 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 
 ## Rollback
 
-NRC-63's migration `b7e3c91d4a52` downgrades to `8985eefe38a6` and drops `study_ad_settings.apply_url`
+NRC-63's migration `b7e3c91d4a52` downgrades to `057e0b4c6512` and drops `study_ad_settings.apply_url`
 and the link-ad columns on `ad_runs`; existing link ads keep running on Meta as created.
 
 Set `ADS_MODE=off` (commands answer 501; the worker stops sweeping). Before that, press the
 emergency stop so every campaign is paused on Meta. The migration `cffa90ce0c04` downgrades to
 `7f19e5eae716` (NRC-54) and drops the four tables and the function; the ads stay paused on Meta
 and can be deleted in Ads Manager. The worker keeps `SELECT` on `social_set_ad_accounts`, which
-NRC-54's migration owns. NRC-65's `057e0b4c6512` (IRB number optional) sits on top; rolling it
+NRC-54's migration owns. NRC-65's `057e0b4c6512` (IRB number optional) sits under NRC-63's; rolling it
 back writes `IRB-NOT-SET` into settings rows that have no IRB number, then restores NOT NULL.
