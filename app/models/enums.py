@@ -851,3 +851,32 @@ class PolicyAlertKind(StrEnum):
     # What a policy alert (NRC-70) is about; the frontend branches on these.
     # Meta disapproved an ad of the ad account (effective_status DISAPPROVED).
     META_AD_DISAPPROVED = "META_AD_DISAPPROVED"
+
+
+class AdRefusalReason(StrEnum):
+    # details.reason of AD_NOT_ALLOWED for the audience and ad-copy checks (NRC-53); details.rule
+    # then says which rule (AudienceRule, AdCopyRule) and details.evidence why. The other reasons
+    # (POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, ...) are still plain strings in ad_runs.
+    AUDIENCE_NOT_ALLOWED = "AUDIENCE_NOT_ALLOWED"
+    AD_COPY_NOT_ALLOWED = "AD_COPY_NOT_ALLOWED"
+
+
+class AudienceRule(StrEnum):
+    # details.rule when details.reason is AUDIENCE_NOT_ALLOWED: the frontend branches on these.
+    SITE_PRESET_UNKNOWN = "SITE_PRESET_UNKNOWN"
+    SITE_NOT_IN_STUDY = "SITE_NOT_IN_STUDY"
+    RADIUS = "RADIUS"
+    AGE_RANGE = "AGE_RANGE"
+    STUDY_AGE_RANGE_MISSING = "STUDY_AGE_RANGE_MISSING"
+    # The study's age range, cut to the ages NRC may target, holds no age at all.
+    AGE_RANGE_EMPTY = "AGE_RANGE_EMPTY"
+    AGE_OUTSIDE_STUDY = "AGE_OUTSIDE_STUDY"
+    AUDIENCE_INTERESTS_NOT_ALLOWED = "AUDIENCE_INTERESTS_NOT_ALLOWED"
+    AUDIENCE_INTEREST_DENIED = "AUDIENCE_INTEREST_DENIED"
+
+
+class AdCopyRule(StrEnum):
+    # details.rule when details.reason is AD_COPY_NOT_ALLOWED. The policy rule behind each is in
+    # details.evidence.policy_rule (CH-01 personal attributes, REC-06 payment emphasis).
+    AD_COPY_PERSONAL_ATTRIBUTE = "AD_COPY_PERSONAL_ATTRIBUTE"
+    AD_COPY_PAYMENT_EMPHASIS = "AD_COPY_PAYMENT_EMPHASIS"

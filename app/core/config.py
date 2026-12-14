@@ -28,12 +28,13 @@ MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # A DNS host name, lower case (ADS_APPLY_HOSTS).
 _HOSTNAME: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.ASCII)
+_WHOLE_WORD_TERM: Final = re.compile(r"\w(?:.*\w)?", re.DOTALL)
 # NRC-52: off (default, nothing is sent), simulator (labelled, never production) or live.
 AdsMode = Literal["off", "simulator", "live"]
 
 
 class AdSitePreset(BaseModel):
-    """A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets)."""
+    """A study site an ad may target by radius. The label must equal a site name of the study."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -546,8 +547,21 @@ class Settings(RetrievalSettings):
     # API on the social set's bound ad account.
     ads_mode: AdsMode = "off"
     # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
-    # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
+    # ..}}. Empty means no ad can be targeted. A preset's label must equal a site name in the
+    # study's facts, or the preset is refused for that study (NRC-53).
     ads_site_presets: dict[str, AdSitePreset] = Field(default_factory=dict)
+    # Audience bounds (NRC-53). Ages: Meta's range is 13..65 (65 means 65+); NRC allows adults
+    # only. Radius: Meta takes 0.63..50 miles, whole miles here. The database checks `ages` (18..65)
+    # and `radius` (1..50) on ad_runs, so a setting cannot go outside them.
+    ads_audience_min_age: int = Field(default=18, ge=18, le=65)
+    ads_audience_max_age: int = Field(default=65, ge=18, le=65)
+    ads_audience_min_radius_miles: int = Field(default=1, ge=1, le=50)
+    ads_audience_max_radius_miles: int = Field(default=50, ge=1, le=50)
+    # Interest targeting is closed: no interest is accepted until Vishnu supplies the deny list.
+    # When opened, a request interest matching one of the deny terms (whole words, lower case,
+    # comma separated) is still refused.
+    ads_interests_allowed: bool = False
+    ads_interest_deny_terms: Annotated[tuple[str, ...], NoDecode] = ()
     # Hosts an ad's apply link may point to (NRC-63 seam), comma separated, e.g.
     # apply.example.org. Empty: no apply link and no campaign code is accepted.
     ads_apply_hosts: Annotated[tuple[str, ...], NoDecode] = ()
@@ -775,6 +789,7 @@ class Settings(RetrievalSettings):
         "cognito_client_ids",
         "cors_origins",
         "ads_apply_hosts",
+        "ads_interest_deny_terms",
         "higgsfield_output_hosts",
         "higgsfield_models",
         "video_models",
@@ -1016,6 +1031,43 @@ class Settings(RetrievalSettings):
             if not _HOSTNAME.fullmatch(host):
                 raise ValueError(f"ADS_APPLY_HOSTS: {host!r} is not a host name")
         return hosts
+
+    # Field checks reading the earlier field from info.data, not model validators: pydantic echoes
+    # a model validator's whole input in its error (see _enabled_models_are_consistent).
+    @field_validator("ads_audience_max_age")
+    @classmethod
+    def _audience_ages_in_order(cls, value: int, info: ValidationInfo) -> int:
+        if "ads_audience_min_age" in info.data and info.data["ads_audience_min_age"] > value:
+            raise ValueError("ADS_AUDIENCE_MIN_AGE must not exceed ADS_AUDIENCE_MAX_AGE")
+        return value
+
+    @field_validator("ads_audience_max_radius_miles")
+    @classmethod
+    def _audience_radii_in_order(cls, value: int, info: ValidationInfo) -> int:
+        if (
+            "ads_audience_min_radius_miles" in info.data
+            and info.data["ads_audience_min_radius_miles"] > value
+        ):
+            raise ValueError(
+                "ADS_AUDIENCE_MIN_RADIUS_MILES must not exceed ADS_AUDIENCE_MAX_RADIUS_MILES"
+            )
+        return value
+
+    @field_validator("ads_interest_deny_terms")
+    @classmethod
+    def _interest_deny_terms_are_clean(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        terms = tuple(term.strip().lower() for term in value)
+        if any(not term for term in terms):
+            raise ValueError("ADS_INTEREST_DENY_TERMS has a blank term")
+        if len(set(terms)) != len(terms):
+            raise ValueError("ADS_INTEREST_DENY_TERMS lists a term twice")
+        # Matched as whole words (\b): a term that starts or ends with a symbol could never match.
+        for term in terms:
+            if not _WHOLE_WORD_TERM.fullmatch(term):
+                raise ValueError(
+                    "ADS_INTEREST_DENY_TERMS: each term must start and end with a letter or digit"
+                )
+        return terms
 
     @field_validator("ads_max_daily_budget")
     @classmethod
