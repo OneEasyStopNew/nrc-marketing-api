@@ -37,6 +37,7 @@ from app.models.enums import (
 from app.services.policy_checks import load_snapshot, run_checks
 from scripts.import_policy_bundle import (
     BUNDLE_V1_1_PATH,
+    BUNDLE_V1_2_PATH,
     BUNDLE_V1_PATH,
     STUDY_SOURCES,
     content_sha256,
@@ -54,6 +55,7 @@ from tests.nrc_policy_ref.contract import content_sha256 as reference_sha256
 V03_PATH = BUNDLE_V1_PATH.with_name("nrc-ipb-candidate-bundle-v0.3.json")
 DOCUMENT = load_document(BUNDLE_V1_PATH)
 DOCUMENT_V1_1 = load_document(BUNDLE_V1_1_PATH)
+DOCUMENT_V1_2 = load_document(BUNDLE_V1_2_PATH)
 RUNTIME = {rule.rule_id for rule in runtime_rules(verify_document(DOCUMENT))}
 UNQUOTED = {
     rule["rule_id"]
@@ -353,8 +355,8 @@ async def test_an_edited_document_is_refused_and_nothing_is_written(
             "source",
         ),
         (
-            "video only",
-            lambda d: rule_of(d, "FED-02")["check"].update(inputs=["video"]),
+            "caption files only",
+            lambda d: rule_of(d, "FED-02")["check"].update(inputs=["video_captions"]),
             "not supported",
         ),
         (
@@ -729,6 +731,53 @@ async def test_irb_01_is_stored_as_an_advisory_irb_flag_rule_with_both_term_list
             )
         )
     assert flagged == {"IRB-01"}
+
+
+async def test_v1_2_stores_video_on_the_decided_rule_nodes_and_exports_unchanged(
+    connection: AsyncConnection, world: World, draft: UUID
+) -> None:
+    # D-20: the rules a video is checked against; the active policy's applies_to is these kinds.
+    video_rules = {
+        *(f"FED-0{n}" for n in range(2, 10)),
+        *("FACT-01", "FACT-02", "CTRL-01", "IMG-01", "CHV-01", "CHV-02", "CHV-03", "IRB-01"),
+    }
+    await run_import(connection, world, draft, copy.deepcopy(DOCUMENT_V1_2))
+
+    async with owner_session(connection, world.a.tenant_id) as db:
+        kinds = {
+            key: [str(kind) for kind in input_kinds]
+            for key, input_kinds in (
+                await db.execute(
+                    select(PolicyNode.node_key, PolicyNode.input_kinds).where(
+                        PolicyNode.policy_bundle_id == draft,
+                        PolicyNode.node_type == PolicyNodeType.RULE,
+                    )
+                )
+            ).all()
+        }
+        versions = dict(
+            (
+                await db.execute(
+                    select(PolicyRuleRecord.rule_id, PolicyRuleRecord.rule_version).where(
+                        PolicyRuleRecord.policy_bundle_id == draft
+                    )
+                )
+            ).all()
+        )
+    assert {key for key, value in kinds.items() if "video" in value} == video_rules
+    assert kinds["FED-02"] == ["brief", "text", "image_text", "video"]
+    assert kinds["IMG-01"] == ["image", "video"]
+    assert kinds["FACT-02"] == ["text", "video"]
+    assert versions == {
+        rid: rule_of(DOCUMENT_V1_2, rid)["rule_version"] for rid in runtime_rule_ids(DOCUMENT_V1_2)
+    }
+    assert canonical(await export_policy_bundle_of(connection, world, draft)) == canonical(
+        DOCUMENT_V1_2
+    )
+
+
+def runtime_rule_ids(document: dict[str, Any]) -> set[str]:
+    return {rule.rule_id for rule in runtime_rules(verify_document(document))}
 
 
 async def test_an_irb_flag_rule_scoped_with_study_ids_is_stored_and_read_back_with_them(

@@ -83,6 +83,8 @@ from scripts.import_policy_graph import (
 BUNDLE_V1_PATH: Final = Path(__file__).resolve().parent / "data" / "nrc-ipb-bundle-v1.0.json"
 # The next bundle version (v1.0 plus IRB-01); v1.0 itself is not edited once imported or activated.
 BUNDLE_V1_1_PATH: Final = Path(__file__).resolve().parent / "data" / "nrc-ipb-bundle-v1.1.0.json"
+# The go-live version: v1.1.0 plus the video input on the rules a video is checked against (D-20).
+BUNDLE_V1_2_PATH: Final = Path(__file__).resolve().parent / "data" / "nrc-ipb-bundle-v1.2.0.json"
 SCHEMA_VERSION: Final = "nrc.policy-bundle/0.2"
 # The stages that run inside validation and correction; reviewer_gate and publish_readiness run at
 # approval and publishing time, outside the validation graph.
@@ -97,9 +99,12 @@ _INPUT_KINDS: Final[dict[str, tuple[ValidationInputKind, ...]]] = {
     "caption": (ValidationInputKind.TEXT,),
     "image": (ValidationInputKind.IMAGE,),
     "image_ocr": (ValidationInputKind.IMAGE,),
+    # The whole video (NRC-9): its speech, on-screen text and frames, read by the video job.
+    "video": (ValidationInputKind.VIDEO,),
 }
-# Media validation can't take yet (NRC-9): a rule only for these must not turn into "every input".
-_UNSUPPORTED_INPUTS: Final = frozenset({"video", "video_captions"})
+# Inputs validation can't take: a rule only for these must not turn into "every input". Caption
+# files are not read; the video job reads the speech itself.
+_UNSUPPORTED_INPUTS: Final = frozenset({"video_captions"})
 # Inputs that are context rather than something the request carries: they don't restrict the kind.
 # Any other word is refused, so a typo can't turn into a rule that runs on every input.
 _CONTEXT_INPUTS: Final = frozenset(
