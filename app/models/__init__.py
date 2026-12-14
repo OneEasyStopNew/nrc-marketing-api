@@ -43,8 +43,8 @@ from app.models.social_access import (
     SocialSet,
     SocialSetAccount,
 )
-from app.models.studies import Study, StudySnapshot
-from app.models.tenancy import Membership, MembershipStudy, Tenant
+from app.models.studies import Study, StudyImportRun, StudySnapshot
+from app.models.tenancy import Membership, MembershipStudy, OnePersonModeEvent, Tenant
 from app.models.threads import ThreadsConnectSession
 from app.models.tiktok import TikTokAccountProfile, TikTokConnectSession
 from app.models.uploads import (
@@ -53,6 +53,7 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
+from app.models.usage import ProviderBalanceEntry
 from app.models.validation_only import (
     ClientCreative,
     ClientCreativeMedia,
@@ -105,6 +106,7 @@ __all__ = [
     "Membership",
     "MembershipStudy",
     "MetaConnectSession",
+    "OnePersonModeEvent",
     "OutboxEvent",
     "PolicyAlert",
     "PolicyAuditEvent",
@@ -120,6 +122,7 @@ __all__ = [
     "PolicySourceClause",
     "PostInsightCollection",
     "PostInsightMetric",
+    "ProviderBalanceEntry",
     "ProviderSpend",
     "Publication",
     "PublicationAccountBackoff",
@@ -136,6 +139,7 @@ __all__ = [
     "StorageCleanupIntent",
     "Study",
     "StudyAdSettings",
+    "StudyImportRun",
     "StudySnapshot",
     "Tenant",
     "TenantAdControl",
