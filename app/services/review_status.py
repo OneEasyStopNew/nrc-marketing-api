@@ -114,7 +114,10 @@ def _on_policy(
 
 
 def current_list(
-    tenant_id: UUID, creative_id: Column[UUID], version: Column[int], name: str
+    tenant_id: UUID,
+    creative_id: Column[UUID] | Column[UUID | None],
+    version: Column[int] | Column[int | None],
+    name: str,
 ) -> tuple[type[CreativeMediaItem], ColumnElement[bool]]:
     """The rows of a version's current image list (NRC-32: its highest revision), as an alias
     of creative_media_items named name, and the condition that selects them."""

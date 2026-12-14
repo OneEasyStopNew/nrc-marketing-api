@@ -11,6 +11,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, time, timedelta
 from types import MappingProxyType
 from typing import Any, Final
+from uuid import UUID
 
 from sqlalchemy import Date, Row, Select, String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +19,15 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.auth.access import TenantContext
-from app.models import ChannelAccount, Creative, CreativeVersion, Publication, Study
+from app.models import (
+    ChannelAccount,
+    ClientCreative,
+    ClientCreativeVersion,
+    Creative,
+    CreativeVersion,
+    Publication,
+    Study,
+)
 from app.models.channel_accounts import AccountChannel
 from app.models.publications import PublicationState
 from app.schemas.channel_capabilities import ContentType
@@ -33,6 +42,7 @@ from app.schemas.publication_search import (
     PublicationViewCounts,
     SortDirection,
 )
+from app.services.creative_owners import owner_of
 from app.services.publications import visible_filters
 
 # The backend's states as the web app shows them. VALIDATING (last checks at the due time) and
@@ -100,6 +110,7 @@ NO_ZONE: Final = "UTC"
 # would be correlated away if the outer query joined the same unaliased entities.
 _Account = aliased(ChannelAccount)
 _Creative = aliased(Creative)
+_ClientCreative = aliased(ClientCreative)
 _LIKE_ESCAPE: Final = "\\"
 
 # A publication, its account name, its version's caption and its study title.
@@ -121,7 +132,8 @@ def _backend_states(wanted: Collection[PublicationDisplayState]) -> list[Publica
 
 
 def _joined[*Ts](query: Select[*Ts]) -> Select[*Ts]:
-    # Inner joins on keys that always exist (foreign keys), each also on the tenant.
+    # Joins on foreign keys, each also on the tenant. A publication has a generated creative
+    # version or a validation-only one (NRC-40), so both are outer joins; the study always is.
     return (
         query.join(
             _Account,
@@ -130,7 +142,7 @@ def _joined[*Ts](query: Select[*Ts]) -> Select[*Ts]:
                 _Account.id == Publication.channel_account_id,
             ),
         )
-        .join(
+        .outerjoin(
             CreativeVersion,
             and_(
                 CreativeVersion.tenant_id == Publication.tenant_id,
@@ -138,15 +150,44 @@ def _joined[*Ts](query: Select[*Ts]) -> Select[*Ts]:
                 CreativeVersion.version == Publication.creative_version,
             ),
         )
-        .join(
+        .outerjoin(
             _Creative,
             and_(
                 _Creative.tenant_id == Publication.tenant_id,
                 _Creative.id == Publication.creative_id,
             ),
         )
-        .join(Study, and_(Study.tenant_id == _Creative.tenant_id, Study.id == _Creative.study_id))
+        .outerjoin(
+            ClientCreativeVersion,
+            and_(
+                ClientCreativeVersion.tenant_id == Publication.tenant_id,
+                ClientCreativeVersion.creative_id == Publication.client_creative_id,
+                ClientCreativeVersion.version == Publication.client_creative_version,
+            ),
+        )
+        .outerjoin(
+            _ClientCreative,
+            and_(
+                _ClientCreative.tenant_id == Publication.tenant_id,
+                _ClientCreative.id == Publication.client_creative_id,
+            ),
+        )
+        .join(
+            Study,
+            and_(
+                Study.tenant_id == Publication.tenant_id,
+                Study.id == func.coalesce(_Creative.study_id, _ClientCreative.study_id),
+            ),
+        )
     )
+
+
+def _creative_id() -> ColumnElement[UUID]:
+    return func.coalesce(Publication.creative_id, Publication.client_creative_id)
+
+
+def _caption() -> ColumnElement[str | None]:
+    return func.coalesce(CreativeVersion.caption, ClientCreativeVersion.caption)
 
 
 def _filters(ctx: TenantContext, search: PublicationSearch) -> list[ColumnElement[bool]]:
@@ -171,8 +212,8 @@ def _filters(ctx: TenantContext, search: PublicationSearch) -> list[ColumnElemen
         conditions.append(
             or_(
                 cast(Publication.id, String).ilike(pattern, escape=_LIKE_ESCAPE),
-                cast(Publication.creative_id, String).ilike(pattern, escape=_LIKE_ESCAPE),
-                CreativeVersion.caption.ilike(pattern, escape=_LIKE_ESCAPE),
+                cast(_creative_id(), String).ilike(pattern, escape=_LIKE_ESCAPE),
+                _caption().ilike(pattern, escape=_LIKE_ESCAPE),
                 Study.title.ilike(pattern, escape=_LIKE_ESCAPE),
                 _Account.name.ilike(pattern, escape=_LIKE_ESCAPE),
             )
@@ -198,7 +239,7 @@ def _order(sort: PublicationSort, direction: SortDirection) -> list[ColumnElemen
         case PublicationSort.CREATED_AT:
             column = Publication.created_at
         case PublicationSort.CREATIVE_ID:
-            column = Publication.creative_id
+            column = _creative_id()
         case _:
             raise ValueError(f"unknown sort {sort!r}")
     # Ties broken by id, so a publication never shows on two pages.
@@ -236,10 +277,12 @@ def _item(row: ItemRow) -> PublicationListItem:
         publication.state_message or publication.state_code or _FOLDED_REASON.get(publication.state)
     )
     local = publication.scheduled_local_time
+    owner = owner_of(publication)
     return PublicationListItem(
         publication_id=publication.id,
-        creative_id=publication.creative_id,
-        creative_version=publication.creative_version,
+        creative_kind=owner.kind,
+        creative_id=owner.creative_id,
+        creative_version=owner.version,
         study_title=study_title,
         caption=caption or "",
         publish_at=None if local is None else local.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -275,9 +318,7 @@ async def search_publications(
     last_page = max(1, (total + search.page_size - 1) // search.page_size)
     page = min(search.page, last_page)
     query = _joined(
-        select(Publication, _Account.name, CreativeVersion.caption, Study.title).select_from(
-            Publication
-        )
+        select(Publication, _Account.name, _caption(), Study.title).select_from(Publication)
     ).where(*conditions)
     if search.view is not None:
         query = query.where(Publication.state.in_(VIEW_STATES[search.view]))

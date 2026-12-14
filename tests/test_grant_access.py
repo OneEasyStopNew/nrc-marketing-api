@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.db.session import TenantSession
 from app.models import Membership, MembershipStudy
-from scripts.grant_access import UnknownTenantError, grant_access, parse_display_name
+from scripts.grant_access import (
+    UnknownTenantError,
+    grant_access,
+    merge_members,
+    parse_display_name,
+)
 from scripts.seed_demo import parse_member
 from tests.conftest import seed_tenant
 
@@ -114,3 +119,16 @@ def test_display_name_argument_is_normalised() -> None:
 def test_display_name_argument_is_validated(value: str) -> None:
     with pytest.raises(argparse.ArgumentTypeError, match="expected <cognito-sub>="):
         parse_display_name(value)
+
+
+def test_repeated_members_add_up_instead_of_keeping_the_last() -> None:
+    members = [
+        (COGNITO_SUB, ["creator"]),
+        ("other-sub", ["reviewer"]),
+        (COGNITO_SUB, ["reviewer", "creator"]),
+    ]
+
+    assert merge_members(members) == [
+        (COGNITO_SUB, ["creator", "reviewer"]),
+        ("other-sub", ["reviewer"]),
+    ]

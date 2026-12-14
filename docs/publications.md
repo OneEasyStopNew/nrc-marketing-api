@@ -29,6 +29,12 @@ this account, visibility of the creative, the time (refused: unknown zone, a tim
 type and media authorization), and NRC-31's `evaluate`, whose `DispatchAuthorization` is stored.
 One live publication per version and account (`PUBLICATION_EXISTS`).
 
+Validation-only posts (NRC-40): send `creative_kind: client_creative` with the client creative
+id and an approval of it. The content checks then use the version's passing report instead of
+the brief and caption runs (`VALIDATION_NOT_CURRENT` otherwise). Lists, search and the worker
+show `creative_kind`. Instagram refuses client uploads (`MEDIA_NOT_INSTAGRAM_READY`) until they
+can be converted.
+
 ## States
 
 ```mermaid
@@ -159,19 +165,19 @@ publication is BLOCKED with that `state_code` and nothing is sent. A clearance c
 approved media in order (`asset_ids`): a `feed_image` approval covers the image post, not a
 caption-only text post of the same version.
 
-When given, `content_type` must fit the version's `post_format`: `text` goes with the `text`
-post format only (Facebook), and a `text` version goes out only as `text`. Anything else is
+`content_type` must fit the version's `post_format`: `text` goes with the `text` post format
+only (Facebook), and a `text` version goes out only as `text`. Anything else is
 `CONTENT_TYPE_MISMATCH` (`details.content_type`, `details.post_format`), checked before the
-guard at scheduling and again in the worker.
+guard at scheduling (when `content_type` is sent) and again in the worker. A `text` approval
+publishes as `text` only, and `content_type` left out is `text` for it.
 
-**Feed, Story or text (NRC-32, NRC-14).** The approved manifest's `placement.post_format`
-decides it, never the live version: a `story_image` approval publishes as `story` only, a
-`feed_image` approval as a feed post (`image`; `text`, `multi_image` and `short_video` also need
-the approved media to match, so in practice `image`) and never as `story`; a `text` approval as
-`text` only. Checked at create and retry, and by the worker right before the call that can make
-the post visible, so a mismatched publication scheduled before this check existed is BLOCKED
-there with nothing sent. Retrying it is refused too: cancel it and schedule it again in the
-approved format. To find any still waiting:
+**Feed or Story (NRC-32).** The approved manifest's `placement.post_format` decides it, never
+the live version: a `story_image` approval publishes as `story` only, a `feed_image` approval as
+a feed post (`image`; `multi_image` and `short_video` also need the approved media to match,
+so in practice `image`) and never as `story`. Checked at create and retry, and by the
+worker right before the call that can make the post visible, so a mismatched publication
+scheduled before this check existed is BLOCKED there with nothing sent. Retrying it is refused
+too: cancel it and schedule it again in the approved format. To find any still waiting:
 
 ```sql
 SELECT p.id, p.state, p.content_type, a.manifest -> 'placement' ->> 'post_format' AS approved

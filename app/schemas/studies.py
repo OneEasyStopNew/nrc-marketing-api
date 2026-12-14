@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.models.enums import CallToAction, Language
+from app.models.enums import CallToAction, Language, StudyWording
 from app.schemas.common import ApiModel, RequestModel
 from app.schemas.tenancy import PostFormatOption, StudySnapshotRead
 from app.schemas.workspace_search import MAX_PAGE, Day, PageSize, SearchText
@@ -38,6 +38,15 @@ class StudyRead(ApiModel):
     )
     latest_snapshot: StudySnapshotRead | None = Field(
         description="Null until an approved snapshot is imported."
+    )
+    internal_draft: bool = Field(
+        description="true while the latest snapshot has no approved claims or no required "
+        "disclosures (or there is no snapshot). Drafts can be written for it, but image "
+        "generation, publishing and ads are refused with reason STUDY_NOT_READY until a new "
+        "snapshot brings both."
+    )
+    missing_wording: list[StudyWording] = Field(
+        description="What the latest snapshot lacks; empty when the study may advertise."
     )
 
 

@@ -21,12 +21,24 @@ from app.models.enums import (
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
 
+ONE_PERSON_MODE_DESCRIPTION: Final = (
+    "The tenant lets one login holding every capability approve and activate its own work "
+    "(NRC-65). Off unless an operator turned it on."
+)
+ACTS_ALONE_DESCRIPTION: Final = (
+    "One-person mode is on and this login holds every capability: it may approve its own post, "
+    "activate or resume its own ads, approve its own budget change and approve and activate "
+    "its own rule bundle. False means a second person is needed as before."
+)
+
 
 class TenantMembershipRead(ApiModel):
     tenant_id: UUID
     tenant_name: str
     roles: list[Role]
     capabilities: list[Capability]
+    one_person_mode: bool = Field(description=ONE_PERSON_MODE_DESCRIPTION)
+    acts_alone: bool = Field(description=ACTS_ALONE_DESCRIPTION)
 
 
 class MeRead(ApiModel):
@@ -108,6 +120,9 @@ class StudyFacts(ApiModel):
     required_disclosure_records: list[ApprovedWording]
     compensation_statement: str | None = None
     contact_url: str | None = None
+    protocol_number: str | None = Field(
+        default=None, description="The sponsor's protocol number, as the source gives it."
+    )
     # IRB flag (NRC-67). A post that names the sponsor or one of irb_terms (the study's own
     # investigational product or laboratory) gets a "Needs IRB" flag; irb_review_every_post
     # flags every post of the study. The flag never blocks. Absent in older snapshots.
@@ -207,6 +222,8 @@ class ContextRead(ApiModel):
     tenant_name: str
     roles: list[Role]
     capabilities: list[Capability]
+    one_person_mode: bool = Field(description=ONE_PERSON_MODE_DESCRIPTION)
+    acts_alone: bool = Field(description=ACTS_ALONE_DESCRIPTION)
     studies: list[StudySnapshotRead]
     languages: list[Language]
     post_formats: list[PostFormatOption]

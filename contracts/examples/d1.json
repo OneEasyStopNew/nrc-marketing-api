@@ -12,7 +12,31 @@
           "tenant_id": "7b0e6a52-3c1d-4c8e-9a51-2f4d8e6b1a01",
           "tenant_name": "NRC Demo (synthetic)",
           "roles": ["creator"],
-          "capabilities": ["creative:read", "creative:write", "generation:run", "validation:run"]
+          "capabilities": ["creative:read", "creative:write", "generation:run", "validation:run"],
+          "one_person_mode": false,
+          "acts_alone": false
+        },
+        {
+          "tenant_id": "2a6c9e14-8b3d-4f57-a0c2-5d7e9f1b3c08",
+          "tenant_name": "NRC One-Person (synthetic)",
+          "roles": ["admin", "creator", "policy_admin", "policy_approver", "publisher", "reviewer"],
+          "capabilities": [
+            "analytics:read",
+            "approval:decide",
+            "creative:read",
+            "creative:write",
+            "generation:run",
+            "media:archive",
+            "membership:manage",
+            "policy:activate",
+            "policy:approve",
+            "policy:manage",
+            "publication:manage",
+            "spend:read",
+            "validation:run"
+          ],
+          "one_person_mode": true,
+          "acts_alone": true
         }
       ]
     }
@@ -26,6 +50,8 @@
       "tenant_name": "NRC Demo (synthetic)",
       "roles": ["creator"],
       "capabilities": ["creative:read", "creative:write", "generation:run", "validation:run"],
+      "one_person_mode": false,
+      "acts_alone": false,
       "studies": [
         {
           "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
@@ -50,6 +76,7 @@
             "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "synthetic-fixture", "approved_at": "2026-11-01T00:00:00Z"}],
             "compensation_statement": null,
             "contact_url": "https://example.org/synthetic-demo-study",
+            "protocol_number": null,
             "sponsor": null,
             "irb_terms": [],
             "irb_review_every_post": false
@@ -83,7 +110,12 @@
           "title": "[SYNTHETIC] Asthma study (awaiting approval)",
           "external_ref": null,
           "availability": "no_approved_snapshot",
-          "latest_snapshot": null
+          "latest_snapshot": null,
+          "internal_draft": true,
+          "missing_wording": [
+            "approved_claims",
+            "required_disclosures"
+          ]
         },
         {
           "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
@@ -113,6 +145,7 @@
               "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "synthetic-fixture", "approved_at": "2026-11-01T00:00:00Z"}],
               "compensation_statement": null,
               "contact_url": "https://example.org/synthetic-demo-study",
+              "protocol_number": null,
               "sponsor": null,
               "irb_terms": [],
               "irb_review_every_post": false
@@ -121,7 +154,9 @@
             "approved_by": "synthetic-fixture",
             "approved_at": "2026-11-04T09:00:00Z",
             "is_synthetic": true
-          }
+          },
+          "internal_draft": false,
+          "missing_wording": []
         },
         {
           "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
@@ -151,6 +186,7 @@
                 "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
                 "compensation_statement": null,
                 "contact_url": "https://example.org/synthetic-migraine-study",
+                "protocol_number": null,
                 "sponsor": null,
                 "irb_terms": [],
                 "irb_review_every_post": false
@@ -159,7 +195,9 @@
               "approved_by": "reviewer.synthetic@example.org",
               "approved_at": "2026-10-15T10:00:00Z",
               "is_synthetic": true
-          }
+          },
+          "internal_draft": false,
+          "missing_wording": []
         }
       ],
       "next_cursor": null
@@ -198,6 +236,7 @@
           "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-11-28T14:00:00Z"}],
           "compensation_statement": null,
           "contact_url": "https://example.org/synthetic-sleep-study",
+          "protocol_number": null,
           "sponsor": null,
           "irb_terms": [],
           "irb_review_every_post": false
@@ -206,7 +245,9 @@
         "approved_by": "reviewer.synthetic@example.org",
         "approved_at": "2026-11-28T14:00:00Z",
         "is_synthetic": true
-      }
+      },
+      "internal_draft": false,
+      "missing_wording": []
     }
   },
   "study_snapshots": {
@@ -239,6 +280,7 @@
               "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
               "compensation_statement": null,
               "contact_url": "https://example.org/synthetic-migraine-study",
+              "protocol_number": null,
               "sponsor": null,
               "irb_terms": [],
               "irb_review_every_post": false
@@ -271,6 +313,7 @@
               "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
               "compensation_statement": null,
               "contact_url": "https://example.org/synthetic-migraine-study",
+              "protocol_number": null,
               "sponsor": null,
               "irb_terms": [],
               "irb_review_every_post": false
