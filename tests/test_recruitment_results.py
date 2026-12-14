@@ -28,7 +28,7 @@ from app.models import AdCampaign, AdCampaignAd, AdDailyMetric, AdSpendSync
 from app.models.ad_spend import BudgetLevel, BudgetType, MetricLevel, PacingState
 from app.models.recruitment_results import ImportVia, ResultSource, StageGroup
 from app.schemas.recruitment_results import RecruitmentCounts, RecruitmentImportReport
-from app.services import ad_runs, recruitment_stages
+from app.services import ad_runs, recruitment_figures, recruitment_stages
 from app.services.ad_audience import build_audience_policy
 from app.services.recruitment_stages import STAGE_GROUPS, StageCount, record_stage_counts
 from app.services.recruitment_writer import TotalsRow, WriteRun, write_totals
@@ -1028,6 +1028,93 @@ async def test_per_study_and_per_site_figures_add_each_code_once(
         url, headers=ads.scene.auth("admin-b", ads.scene.world.b.tenant_id), params=window
     )
     assert other.json() == {**window, "studies": [], "sites": []}
+
+
+async def test_two_codes_on_the_same_date_are_one_day_while_the_counts_add_up(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    # 7 Dec 2026 is a Monday. Code A reports Monday; code B reports Monday and Tuesday.
+    first = await _run(ads, "doral-dec-01")
+    second = await _run(ads, "doral-dec-02")
+    await _ad_spend(connection, ads, first, {date(2026, 12, 7): Decimal("10.00")})
+    await _ad_spend(
+        connection,
+        ads,
+        second,
+        {date(2026, 12, 7): Decimal("5.00"), date(2026, 12, 8): Decimal("5.00")},
+    )
+    await _synced_campaign(connection, ads, first)
+    await _post_csv(
+        ads,
+        _csv(
+            "doral-dec-01,2026-12-07,10,8,5,2,1,0",
+            "doral-dec-02,2026-12-07,6,4,3,1,0,1",
+            "doral-dec-02,2026-12-08,4,3,2,1,0,0",
+        ),
+    )
+    window = {"from_date": "2026-12-07", "to_date": "2026-12-13"}
+    admin = ads.headers("admin-a")
+
+    summary = (
+        await ads.client.get(f"{RESULTS}/summary", headers=ads.headers(), params=window)
+    ).json()
+    account = (
+        await ads.client.get(
+            f"{API}/social-sets/{ads.set_id}/ad-spend", headers=admin, params=window
+        )
+    ).json()
+
+    (study,) = summary["studies"]
+    (site,) = summary["sites"]
+    for figures in (study["recruitment"], site["recruitment"], account["recruitment"]):
+        assert (figures["leads"], figures["screened"], figures["enrolled"]) == (20, 10, 4)
+        assert (figures["days_reported"], figures["first_day"], figures["last_day"]) == (
+            2,
+            "2026-12-07",
+            "2026-12-08",
+        )
+
+
+def _totals(
+    days: list[date], leads: int, screened: int, enrolled: int
+) -> recruitment_figures.Totals:
+    return recruitment_figures.Totals(
+        dates=frozenset(days),
+        leads=leads,
+        screened=screened,
+        enrolled=enrolled,
+        last_recorded_at=datetime(2026, 12, 9, 9, tzinfo=UTC),
+    )
+
+
+def test_combined_codes_count_each_reporting_date_once_and_add_the_counts() -> None:
+    monday, tuesday = date(2026, 12, 7), date(2026, 12, 8)
+    by_code = {
+        "code-a": _totals([monday], 10, 5, 2),
+        "code-b": _totals([monday, tuesday], 10, 5, 2),
+    }
+
+    both = recruitment_figures.combined(by_code, ["code-a", "code-b", "code-a"])
+    shown = recruitment_figures.figures(both, Decimal("40.00"))
+
+    assert both is not None
+    assert (both.days, both.first_day, both.last_day) == (2, monday, tuesday)
+    assert (shown.leads, shown.screened, shown.enrolled) == (20, 10, 4)
+    assert (shown.days_reported, shown.first_day, shown.last_day) == (2, monday, tuesday)
+    assert shown.cost_per_enrolled == Decimal("10.00")
+
+
+def test_codes_with_no_shared_dates_add_their_days() -> None:
+    by_code = {
+        "code-a": _totals([date(2026, 12, 7)], 1, 0, 0),
+        "code-b": _totals([date(2026, 12, 8), date(2026, 12, 9)], 2, 0, 0),
+    }
+
+    both = recruitment_figures.combined(by_code, ["code-a", "code-b"])
+
+    assert both is not None
+    assert both.days == 3
+    assert recruitment_figures.combined(by_code, ["code-c"]) is None
 
 
 async def _synced_campaign(connection: AsyncConnection, ads: Ads, run: dict[str, Any]) -> None:

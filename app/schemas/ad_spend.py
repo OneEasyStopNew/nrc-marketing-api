@@ -154,7 +154,10 @@ class RecruitmentFigures(ApiModel):
     cost_per_enrolled: Money | None = Field(
         description="spend / enrolled; null when not reported, no spend synced or 0 enrolled."
     )
-    days_reported: int = Field(description="Days with recorded totals; 0 when NOT_REPORTED.")
+    days_reported: int = Field(
+        description="Distinct dates with recorded totals across the campaign codes (a date two "
+        "codes share counts once); 0 when NOT_REPORTED."
+    )
     first_day: date | None
     last_day: date | None
     last_recorded_at: datetime | None = Field(description="When the latest totals were recorded.")

@@ -39798,7 +39798,7 @@
           "days_reported": {
             "type": "integer",
             "title": "Days Reported",
-            "description": "Days with recorded totals; 0 when NOT_REPORTED."
+            "description": "Distinct dates with recorded totals across the campaign codes (a date two codes share counts once); 0 when NOT_REPORTED."
           },
           "first_day": {
             "anyOf": [

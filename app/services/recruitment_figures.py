@@ -3,8 +3,10 @@
 leads, screened and enrolled are the lead, screened and enrolled stage groups, whichever source
 wrote them (the recruitment module or a manual import). Totals are summed per campaign code in
 SQL; a group of codes (a campaign, a study, a site) adds its distinct codes' totals, so a code
-shared by two runs is never counted twice. No recorded day for the codes means NOT_REPORTED with
-null counts, never zeros. Cost per enrolled is the spend of the same days (the ad account's
+shared by two runs is never counted twice. The counts add up, the days do not: days_reported is
+the number of distinct reporting dates across the codes, so two codes with results on the same
+date are one day. No recorded day for the codes means NOT_REPORTED with null counts, never
+zeros. Cost per enrolled is the spend of the same days (the ad account's
 days, as the totals) divided by enrolled, null when nothing is enrolled or no spend is synced.
 """
 
@@ -26,24 +28,33 @@ _CENTS: Final = Decimal("0.01")
 
 @dataclass(frozen=True, slots=True)
 class Totals:
-    # Recorded totals of one or more campaign codes over some days.
+    # Recorded totals of one or more campaign codes over some days. The counts add across
+    # codes; dates is the set of reporting dates, so a date shared by two codes is one day.
 
-    days: int
+    dates: frozenset[date]
     leads: int
     screened: int
     enrolled: int
-    first_day: date
-    last_day: date
     last_recorded_at: datetime
+
+    @property
+    def days(self) -> int:
+        return len(self.dates)
+
+    @property
+    def first_day(self) -> date:
+        return min(self.dates)
+
+    @property
+    def last_day(self) -> date:
+        return max(self.dates)
 
     def __add__(self, other: Totals) -> Totals:
         return Totals(
-            days=self.days + other.days,
+            dates=self.dates | other.dates,
             leads=self.leads + other.leads,
             screened=self.screened + other.screened,
             enrolled=self.enrolled + other.enrolled,
-            first_day=min(self.first_day, other.first_day),
-            last_day=max(self.last_day, other.last_day),
             last_recorded_at=max(self.last_recorded_at, other.last_recorded_at),
         )
 
@@ -67,13 +78,12 @@ async def totals_by_code(
     rows = await db.execute(
         select(
             RecruitmentResult.campaign_code,
-            func.count().label("days"),
+            # One row per code and date (unique), so these are the code's distinct dates.
+            func.array_agg(RecruitmentResult.result_date).label("dates"),
             # SUM of an integer is bigint in Postgres; kept as one.
             cast(func.sum(RecruitmentResult.lead), BigInteger).label("leads"),
             cast(func.sum(RecruitmentResult.screened), BigInteger).label("screened"),
             cast(func.sum(RecruitmentResult.enrolled), BigInteger).label("enrolled"),
-            func.min(RecruitmentResult.result_date).label("first_day"),
-            func.max(RecruitmentResult.result_date).label("last_day"),
             func.max(RecruitmentResult.recorded_at).label("last_recorded_at"),
         )
         .where(*where)
@@ -81,12 +91,10 @@ async def totals_by_code(
     )
     return {
         row.campaign_code: Totals(
-            days=row.days,
+            dates=frozenset(row.dates),
             leads=row.leads,
             screened=row.screened,
             enrolled=row.enrolled,
-            first_day=row.first_day,
-            last_day=row.last_day,
             last_recorded_at=row.last_recorded_at,
         )
         for row in rows

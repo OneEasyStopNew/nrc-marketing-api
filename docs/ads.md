@@ -336,6 +336,8 @@ nrc-3f6b2c1e8d4a,2026-12-16,9,5,4,1,1,0
 `status: NOT_REPORTED` (counts and cost null) means nothing was recorded for those codes and
 days: show "not reported yet", never 0. `cost_per_enrolled` is `spend / enrolled`, null with 0
 enrolled or no synced spend. A code shared by two runs counts once in a study or site.
+`days_reported` counts distinct dates with totals across the codes (two codes reporting the same
+date are one day); leads, screened and enrolled add up across the codes.
 
 Web: the import screen only where the import is on (a 501 means hide it); the run history
 (`.../imports`) shows `source`; `recruitment` next to spend on the ad run, campaign and ad
