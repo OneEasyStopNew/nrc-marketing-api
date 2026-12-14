@@ -57,6 +57,7 @@ from app.services.approval_placement import (
     placement_refusal,
 )
 from app.services.approvals import DispatchClearance
+from app.services.image_validation_jobs import low_confidence_reason
 from app.services.validations import input_hash
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -480,8 +481,7 @@ def test_the_content_hash_refuses_a_kind_the_gate_does_not_check() -> None:
 # ---- Coverage gaps a reviewer may acknowledge (low OCR confidence) and those they may not.
 
 GAP_LOW_CONFIDENCE = CoverageGap(
-    reason="2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a "
-    "person must review the image.",
+    reason=low_confidence_reason(2),
     code=CoverageGapCode.LOW_OCR_CONFIDENCE,
 )
 GAP_SIMULATED_OCR = CoverageGap(

@@ -166,6 +166,20 @@ Some image runs are `NEEDS_REVIEW` only because OCR read a few words below the m
 image itself, and the gap asks a person to read the image. The approver does that and
 acknowledges the gap; nothing else about the gate changes.
 
+The gap's `reason` is written for the creator, so it avoids "OCR" and "confidence" and carries
+only the number of words, never the words (the text read is stored but never returned or logged).
+It says how many words could not be read clearly ("1 word" or "N words"), that this is usually
+small, blurred or background text (clothing, screens, signs) whose checks could not be completed,
+and what to do: look at the image; if the unclear text is only background decoration and says
+nothing about the study, who can join, results or payment, send it for review; if it could say
+something that matters, regenerate. For example:
+
+> 2 words could not be read clearly. This is usually small, blurred or background text, such as
+> on clothing, screens or signs, and the checks could not be completed for those words. Look at
+> the image. If the unclear text is only background decoration and says nothing about the study,
+> who can join, results or payment, send it for review. If it could say something that matters,
+> regenerate the image.
+
 Each coverage gap has a `code`, set where the gap is made. Which ones an approver may acknowledge:
 
 | Code | Acknowledgeable | Why |
@@ -185,7 +199,7 @@ Each coverage gap has a `code`, set where the gap is made. Which ones an approve
   `gap_acknowledgements: [{validation_run_id, gap_id, note}]`, the note at least 20 characters
   (what the reviewer checked). Missing or unknown items: 409 `APPROVAL_NOT_ALLOWED`.
 - All or nothing: a run with any other uncovered gap keeps `VALIDATION_INCOMPLETE` and
-  `VALIDATION_UNRESOLVED`, even with its low confidence gap acknowledged. Only when every
+  `VALIDATION_UNRESOLVED`, even with its unclear-words gap acknowledged. Only when every
   uncovered gap of a run can be acknowledged are neither blocker raised for it; the
   acknowledgements are required instead.
 - Separation still holds: the creator, any earlier author and the image generator cannot
@@ -212,7 +226,7 @@ Request body (`contracts/examples/approvals.json`, `approve_with_gap_acknowledge
     {
       "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
       "gap_id": "LOW_OCR_CONFIDENCE:0",
-      "note": "Read the image at full size: the two small words are 'research study' in the footer, as the OCR text says."
+      "note": "Read the image at full size: the two small words are 'research study' in the footer, as the image shows."
     }
   ],
   "expected_sequence": 0

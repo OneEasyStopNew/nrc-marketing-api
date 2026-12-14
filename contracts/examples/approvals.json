@@ -845,7 +845,7 @@
     }
   },
   "manifest_needs_gap_acknowledgement": {
-    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7 (brief and caption PASS; the image run is NEEDS_REVIEW with no findings and one coverage gap: 2 words read below the minimum OCR confidence. Approving needs the reviewer to look at the image and acknowledge the gap with a note)",
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7 (brief and caption PASS; the image run is NEEDS_REVIEW with no findings and one coverage gap: 2 words that could not be read clearly. Approving needs the reviewer to look at the image and acknowledge the gap with a note)",
     "status": 200,
     "schema": "ApprovalManifestRead",
     "body": {
@@ -928,7 +928,7 @@
           "input_kind": "image",
           "gap_id": "LOW_OCR_CONFIDENCE:0",
           "code": "LOW_OCR_CONFIDENCE",
-          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image."
+          "reason": "2 words could not be read clearly. This is usually small, blurred or background text, such as on clothing, screens or signs, and the checks could not be completed for those words. Look at the image. If the unclear text is only background decoration and says nothing about the study, who can join, results or payment, send it for review. If it could say something that matters, regenerate the image."
         }
       ],
       "latest_sequence": 0,
@@ -953,7 +953,7 @@
         {
           "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
           "gap_id": "LOW_OCR_CONFIDENCE:0",
-          "note": "Read the image at full size: the two small words are 'research study' in the footer, as the OCR text says."
+          "note": "Read the image at full size: the two small words are 'research study' in the footer, as the image shows."
         }
       ],
       "expected_sequence": 0,
@@ -1052,8 +1052,8 @@
           "input_kind": "image",
           "gap_id": "LOW_OCR_CONFIDENCE:0",
           "code": "LOW_OCR_CONFIDENCE",
-          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image.",
-          "note": "Read the image at full size: the two small words are 'research study' in the footer, as the OCR text says.",
+          "reason": "2 words could not be read clearly. This is usually small, blurred or background text, such as on clothing, screens or signs, and the checks could not be completed for those words. Look at the image. If the unclear text is only background decoration and says nothing about the study, who can join, results or payment, send it for review. If it could say something that matters, regenerate the image.",
+          "note": "Read the image at full size: the two small words are 'research study' in the footer, as the image shows.",
           "acknowledged_by": "reviewer-anand",
           "acknowledged_at": "2026-12-01T09:30:00Z"
         }
@@ -1082,7 +1082,7 @@
     }
   },
   "not_allowed_gap_not_acknowledged": {
-    "request": "POST /v1/marketing/approvals (APPROVE without acknowledging the low OCR confidence gap)",
+    "request": "POST /v1/marketing/approvals (APPROVE without acknowledging the unclear-words gap)",
     "status": 409,
     "schema": "ErrorBody",
     "body": {
@@ -1099,7 +1099,7 @@
             "input_kind": "image",
             "gap_id": "LOW_OCR_CONFIDENCE:0",
             "code": "LOW_OCR_CONFIDENCE",
-            "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image."
+            "reason": "2 words could not be read clearly. This is usually small, blurred or background text, such as on clothing, screens or signs, and the checks could not be completed for those words. Look at the image. If the unclear text is only background decoration and says nothing about the study, who can join, results or payment, send it for review. If it could say something that matters, regenerate the image."
           }
         ],
         "invalid_gap_acknowledgements": []

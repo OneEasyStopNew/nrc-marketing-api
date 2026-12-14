@@ -31,7 +31,7 @@ from app.models import (
 )
 from app.models.enums import CheckType, ExecutionState, Outcome
 from app.schemas.validations import CoverageGapCode, RuleResultValue
-from app.services.image_validation_jobs import LOW_CONFIDENCE_GAP
+from app.services.image_validation_jobs import low_confidence_reason
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.text_judge import JudgeReply, JudgeRequest
@@ -559,7 +559,7 @@ async def test_the_low_confidence_run_needs_only_an_acknowledgement(scene: Scene
             "input_kind": "image",
             "gap_id": LOW_GAP_ID,
             "code": "LOW_OCR_CONFIDENCE",
-            "reason": LOW_CONFIDENCE_GAP.format(count=2),
+            "reason": low_confidence_reason(2),
         }
     ]
 
@@ -624,7 +624,7 @@ async def test_the_acknowledgement_is_recorded_with_who_when_and_the_note(scene:
         "input_kind": "image",
         "gap_id": LOW_GAP_ID,
         "code": "LOW_OCR_CONFIDENCE",
-        "reason": LOW_CONFIDENCE_GAP.format(count=2),
+        "reason": low_confidence_reason(2),
         "note": NOTE,
         "acknowledged_by": "reviewer-a",
         "acknowledged_at": None,

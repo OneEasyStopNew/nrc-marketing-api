@@ -75,7 +75,7 @@ async def manifest_accounts(
     "approvable is false while any blocker remains (PLACEMENT_MISSING without an account); "
     "every adjudications_required item must be answered with a reason, and every "
     "gap_acknowledgements_required item (a coverage gap that asks a person to look at the image, "
-    "such as words read with low OCR confidence) acknowledged with a note, to approve.",
+    "such as words that could not be read clearly) acknowledged with a note, to approve.",
     responses={
         404: {
             "model": ErrorBody,

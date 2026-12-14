@@ -107,9 +107,14 @@ CONVERSE_MAX_SIDE_PX: Final = 8000
 _SHRUNK_SIDES_PX: Final = (2048, 1024)
 _SHRUNK_QUALITIES: Final = (85, 70, 55)
 
+# Shown to the creator, who regenerates every flagged image unless told what the gap means. It
+# carries the count of words, never the words (the text read is not returned or logged).
 LOW_CONFIDENCE_GAP: Final = (
-    "{count} word(s) were read below the minimum OCR confidence, so the text may be wrong; a "
-    "person must review the image."
+    "{words} could not be read clearly. This is usually small, blurred or background text, such "
+    "as on clothing, screens or signs, and the checks could not be completed for {them}. Look at "
+    "the image. If the unclear text is only background decoration and says nothing about the "
+    "study, who can join, results or payment, send it for review. If it could say something that "
+    "matters, regenerate the image."
 )
 SIMULATED_OCR_GAP: Final = CoverageGap(
     reason="The text was read by the SIMULATED OCR engine; this is not evidence.",
@@ -656,6 +661,12 @@ def _with_regions(
     return replace(evaluation, findings=findings)
 
 
+def low_confidence_reason(count: int) -> str:
+    # "1 word ... that word", "N words ... those words": the singular and plural of the count.
+    words = f"{count} word" if count == 1 else f"{count} words"
+    return LOW_CONFIDENCE_GAP.format(words=words, them="that word" if count == 1 else "those words")
+
+
 def _with_ocr_gaps(
     evaluation: rules.Evaluation, read: OcrResult, minimum_confidence: float
 ) -> rules.Evaluation:
@@ -666,7 +677,7 @@ def _with_ocr_gaps(
     if low:
         gaps.append(
             CoverageGap(
-                reason=LOW_CONFIDENCE_GAP.format(count=low),
+                reason=low_confidence_reason(low),
                 code=CoverageGapCode.LOW_OCR_CONFIDENCE,
             )
         )

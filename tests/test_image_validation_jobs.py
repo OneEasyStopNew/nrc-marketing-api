@@ -708,7 +708,7 @@ async def test_text_read_with_low_confidence_cannot_pass(
 
     assert done["outcome"] == "NEEDS_REVIEW"
     # One whole-run gap, coded so the approval gate can let a reviewer acknowledge it (NRC-12).
-    [gap] = [gap for gap in done["coverage_gaps"] if "minimum OCR confidence" in gap["reason"]]
+    [gap] = [gap for gap in done["coverage_gaps"] if "could not be read clearly" in gap["reason"]]
     assert (gap["rule_id"], gap["code"]) == (None, "LOW_OCR_CONFIDENCE")
     # The rules themselves passed: the run is held back for a person, not failed.
     assert set(_results(done).values()) == {"PASS"}
