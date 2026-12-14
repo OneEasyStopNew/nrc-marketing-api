@@ -7,12 +7,14 @@ everything that would be published, and any later change makes it stale. Fronten
 ## Flow
 
 1. `GET /creatives/{id}/approval-manifest?channel_account_id=<account>` (any reader). Returns
-   the manifest for that account, its `manifest_sha256`, `blockers`, `adjudications_required`
-   and `latest_sequence`. Without an account the manifest has `PLACEMENT_MISSING`.
+   the manifest for that account, its `manifest_sha256`, `blockers`, `adjudications_required`,
+   `gap_acknowledgements_required` and `latest_sequence`. Without an account the manifest has
+   `PLACEMENT_MISSING`.
 2. `POST /approvals` (reviewers only, `Idempotency-Key`). Body: `creative_id`,
    `creative_version`, `channel_account_id` (the same account), `manifest_sha256`, `decision`
-   (`APPROVE`, `REJECT`, `REQUEST_CHANGES`), `reason`, `adjudications`, `expected_sequence`
-   (= `latest_sequence`), and on APPROVE the optional `post_for_ad` and `irb` (see below).
+   (`APPROVE`, `REJECT`, `REQUEST_CHANGES`), `reason`, `adjudications`,
+   `gap_acknowledgements`, `expected_sequence` (= `latest_sequence`), and on APPROVE the
+   optional `post_for_ad` and `irb` (see below).
 3. `GET /creatives/{id}/approvals`. History, newest first, and the effective state.
 
 The server rebuilds the manifest itself, under a lock on the creative row and a shared lock on
@@ -26,7 +28,7 @@ what the server has now.
 | 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image (not in one-person mode, below) |
 | 409 `APPROVAL_MANIFEST_MISMATCH` | the hash differs from the manifest built now (also: loaded for another account) |
 | 409 `DECISION_CONFLICT` | `expected_sequence` is not the latest decision; `details.current_sequence` |
-| 409 `APPROVAL_NOT_ALLOWED` | blockers (`PLACEMENT_MISSING` when APPROVE names no account), or adjudications missing or not allowed |
+| 409 `APPROVAL_NOT_ALLOWED` | blockers (`PLACEMENT_MISSING` when APPROVE names no account), or adjudications or gap acknowledgements missing or not allowed (`details.missing_adjudications`, `invalid_adjudications`, `missing_gap_acknowledgements`, `invalid_gap_acknowledgements`) |
 | 409 `AD_DETAILS_CONFLICT` | the same decision is already recorded with other post-for-ad or IRB details (see below) |
 | 422 `VALIDATION_FAILED` | bad body, including the post-for-ad rules below |
 
@@ -183,8 +185,9 @@ left out when null).
 - An outcome stricter than the rule results give (e.g. `NEEDS_REVIEW` with every rule passed, or
   no outcome): `VALIDATION_UNRESOLVED`.
 - A coverage gap that names no rule, or a rule the run has no result for (no policy context, no
-  rules selected, a simulated model check): `VALIDATION_INCOMPLETE`. Never adjudicable. A gap on
-  an optional rule with a result is only a warning.
+  rules selected, a simulated model check): `VALIDATION_INCOMPLETE`. Never adjudicable, with one
+  exception: a gap that asks a person to read the image (see "Acknowledging a coverage gap"). A
+  gap on an optional rule with a result is only a warning.
 - Brief and caption runs are stored by the validation worker (NRC-7, `POST /validations` answers
   202 and the worker stores the run). Until it has, the kind is `VALIDATION_MISSING`. A run
   queued under an older policy and stored later does not hide the current one.
@@ -197,6 +200,80 @@ left out when null).
   `instagram`, NRC-15) is approved for an Instagram account, a Facebook version for a Page. One
   approval never covers both: posting the same idea on both needs one creative per channel, each
   approved for its own account.
+
+## Acknowledging a coverage gap
+
+Some image runs are `NEEDS_REVIEW` only because OCR read a few words below the minimum confidence
+(`OCR_MIN_WORD_CONFIDENCE`, default 80). Every rule ran on the text read, the vision model saw the
+image itself, and the gap asks a person to read the image. The approver does that and
+acknowledges the gap; nothing else about the gate changes.
+
+The gap's `reason` is written for the creator, so it avoids "OCR" and "confidence" and carries
+only the number of words, never the words (the text read is stored but never returned or logged).
+It says how many words could not be read clearly ("1 word" or "N words"), that this is usually
+small, blurred or background text (clothing, screens, signs) whose checks could not be completed,
+and what to do: look at the image; if the unclear text is only background decoration and says
+nothing about the study, who can join, results or payment, send it for review; if it could say
+something that matters, regenerate. For example:
+
+> 2 words could not be read clearly. This is usually small, blurred or background text, such as
+> on clothing, screens or signs, and the checks could not be completed for those words. Look at
+> the image. If the unclear text is only background decoration and says nothing about the study,
+> who can join, results or payment, send it for review. If it could say something that matters,
+> regenerate the image.
+
+Each coverage gap has a `code`, set where the gap is made. Which ones an approver may acknowledge:
+
+| Code | Acknowledgeable | Why |
+|---|---|---|
+| `LOW_OCR_CONFIDENCE` | yes | the rules and the vision model ran; a person reading the image is the check the gap asks for |
+| `SIMULATED_OCR`, `SIMULATED_REVIEW`, `DEMO_STUB` | never | a simulator is not evidence |
+| `OCR_FAILED`, `IMAGE_READ_FAILED`, `OCR_TOO_LARGE`, `DEADLINE_PASSED` | no | no text was read and no model looked at the image, so no rule was checked. Each mandatory rule blocks as `RULE_UNABLE_TO_ASSESS` with a message to validate again, or to use an image under 10 MB |
+| `CONTEXT_UNAVAILABLE`, `NO_RULES_SELECTED`, `PHRASE_AND_FACT_ONLY` | no | the rules were not checked against the policy |
+| `MEDIA_AUTHORIZATION` | no | the usage authorization must be fixed |
+| none (`null`) | no | a run stored before codes existed: validate the image again |
+
+- The manifest lists each acknowledgeable gap in `gap_acknowledgements_required`:
+  `validation_run_id`, `input_kind`, `gap_id` (the code and the gap's place in the run, e.g.
+  `LOW_OCR_CONFIDENCE:0`), `code` and `reason` (the gap's text). Show the reason next to the
+  image.
+- APPROVE must acknowledge every listed gap and nothing else:
+  `gap_acknowledgements: [{validation_run_id, gap_id, note}]`, the note at least 20 characters
+  (what the reviewer checked). Missing or unknown items: 409 `APPROVAL_NOT_ALLOWED`.
+- All or nothing: a run with any other uncovered gap keeps `VALIDATION_INCOMPLETE` and
+  `VALIDATION_UNRESOLVED`, even with its unclear-words gap acknowledged. Only when every
+  uncovered gap of a run can be acknowledged are neither blocker raised for it; the
+  acknowledgements are required instead.
+- Separation still holds: the creator, any earlier author and the image generator cannot
+  approve, so they cannot acknowledge either (403 `SELF_APPROVAL_NOT_ALLOWED`).
+- Recorded on the approval row (insert-only): each acknowledgement with the gap's code and text,
+  the note, `acknowledged_by` (the approver) and `acknowledged_at`. They are stored in the
+  approval's `adjudications` column, marked `"item": "coverage_gap"`, so no migration was needed,
+  and returned as `gap_acknowledgements` on the approval and in the history.
+- An acknowledgement is bound to its run. A new validation run changes the manifest, so the
+  approval goes stale (`VALIDATION_CHANGED`) like any other.
+- Generated creatives only. A validation-only post (`approval-manifest-client-v1`) is judged on its
+  report, which blocks as `VALIDATION_UNRESOLVED` when it needs review; it has no acknowledgements.
+
+Request body (`contracts/examples/approvals.json`, `approve_with_gap_acknowledgement_request`):
+
+```json
+{
+  "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+  "creative_version": 1,
+  "manifest_sha256": "<manifest_sha256 from the manifest>",
+  "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+  "decision": "APPROVE",
+  "gap_acknowledgements": [
+    {
+      "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+      "gap_id": "LOW_OCR_CONFIDENCE:0",
+      "note": "Read the image at full size: the two small words are 'research study' in the footer, as the image shows."
+    }
+  ],
+  "expected_sequence": 0
+}
+```
 
 Settings: `APPROVAL_VALIDITY_DAYS` (default 30) and `APPROVAL_REQUIRE_SEPARATION` (default true;
 false only in local and demo, other environments refuse to start).

@@ -43,7 +43,8 @@ def _stored(text: str) -> approval_gate.StoredRun:
 def test_a_narrower_age_range_is_a_reviewer_adjudication_not_a_blocker() -> None:
     run = _stored(f"Adults aged 20 to 50 may join. {DISCLOSURE}")
 
-    blockers, items = approval_gate._result_gate(run)
+    gate = approval_gate._result_gate(run)
+    blockers, items = gate.blockers, gate.adjudications_required
 
     assert run.outcome is Outcome.NEEDS_REVIEW
     assert not [b for b in blockers if b.code.name == "VALIDATION_FAILED"]
@@ -55,7 +56,8 @@ def test_a_narrower_age_range_is_a_reviewer_adjudication_not_a_blocker() -> None
 def test_an_age_range_outside_the_approved_one_blocks_and_cannot_be_adjudicated() -> None:
     run = _stored(f"Adults aged 16 to 80 may join. {DISCLOSURE}")
 
-    blockers, items = approval_gate._result_gate(run)
+    gate = approval_gate._result_gate(run)
+    blockers, items = gate.blockers, gate.adjudications_required
 
     assert [b.code.name for b in blockers] == ["VALIDATION_FAILED"]
     assert items == []

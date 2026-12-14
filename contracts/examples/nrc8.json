@@ -421,7 +421,8 @@
       "coverage_gaps": [
         {
           "rule_id": null,
-          "reason": "The image's usage authorization is EXPIRED, so the media gate needs a person's review before this image can be used."
+          "reason": "The image's usage authorization is EXPIRED, so the media gate needs a person's review before this image can be used.",
+          "code": "MEDIA_AUTHORIZATION"
         }
       ]
     }
@@ -508,7 +509,8 @@
       "coverage_gaps": [
         {
           "rule_id": null,
-          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image."
+          "reason": "2 words could not be read clearly. This is usually small, blurred or background text, such as on clothing, screens or signs, and the checks could not be completed for those words. Look at the image. If the unclear text is only background decoration and says nothing about the study, who can join, results or payment, send it for review. If it could say something that matters, regenerate the image.",
+          "code": "LOW_OCR_CONFIDENCE"
         }
       ]
     }
@@ -617,7 +619,8 @@
       "coverage_gaps": [
         {
           "rule_id": "REC-09",
-          "reason": "The model check failed (MALFORMED); a person must review this rule."
+          "reason": "The model check failed (MALFORMED); a person must review this rule.",
+          "code": null
         }
       ]
     }

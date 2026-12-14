@@ -91,7 +91,8 @@
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "gap_acknowledgements_required": []
     }
   },
   "manifest_blocked_channel_rules": {
@@ -194,7 +195,8 @@
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "gap_acknowledgements_required": []
     }
   },
   "manifest_blocked_facebook_draft_to_instagram": {
@@ -297,7 +299,8 @@
       "irb_needed": null,
       "irb_suspected": false,
       "irb_flags": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "gap_acknowledgements_required": []
     }
   },
   "batch_created": {

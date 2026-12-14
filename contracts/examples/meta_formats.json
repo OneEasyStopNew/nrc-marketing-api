@@ -524,6 +524,7 @@
         }
       ],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "latest_sequence": 0,
       "irb_needed": null,
       "irb_suspected": false,
