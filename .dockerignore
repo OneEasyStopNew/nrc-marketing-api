@@ -17,6 +17,7 @@ scripts/*
 !scripts/ensure_db_roles.py
 !scripts/seed_demo.py
 !scripts/grant_access.py
+!scripts/set_one_person_mode.py
 !scripts/embedding_setup.py
 !scripts/import_policy_graph.py
 !scripts/import_policy_bundle.py

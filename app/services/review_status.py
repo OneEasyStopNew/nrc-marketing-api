@@ -50,6 +50,7 @@ from app.models import (
     ValidationRun,
 )
 from app.models.enums import (
+    TEXT_POST_FORMATS,
     ApprovalDecision,
     ExecutionState,
     Outcome,
@@ -316,6 +317,10 @@ def ready_for_review(
             checks.c.level < _FAIL,
             checks.c.has_brief,
             or_(CreativeVersion.caption.is_(None), checks.c.has_text),
+            or_(
+                CreativeVersion.post_format.not_in(TEXT_POST_FORMATS),
+                CreativeVersion.caption.is_not(None),
+            ),
             or_(CreativeVersion.post_format.not_in(IMAGE_POST_FORMATS), checks.c.has_image),
             ~listed_image_not_cleared(
                 CreativeVersion.creative_id, CreativeVersion.version, scope.ctx, scope.policy

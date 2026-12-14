@@ -101,10 +101,11 @@ class AdRunAction(StrEnum):
 
 
 class StudyAdSettings(Base):
-    """What a study needs before it may advertise: its IRB number and a monthly spend cap.
+    """What a study needs before it may advertise: a monthly spend cap, and its IRB number if any.
 
     Studies are imported (NRC-1) and carry no IRB number, so it is kept here, set by a tenant
-    admin. The cap is in the ad account currency's basic unit (cents for USD); runs whose
+    admin. It is optional (NRC-65): the regulatory team handles IRB by email and ads never wait
+    for it. The cap is in the ad account currency's basic unit (cents for USD); runs whose
     budgets could exceed it in any calendar month (UTC) are refused (docs/ads.md).
     """
 
@@ -116,9 +117,12 @@ class StudyAdSettings(Base):
 
     tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
     study_id: Mapped[UUID] = mapped_column(primary_key=True)
-    irb_number: Mapped[str] = mapped_column(String(IRB_NUMBER_MAX_CHARS))
+    irb_number: Mapped[str | None] = mapped_column(String(IRB_NUMBER_MAX_CHARS))
     monthly_spend_cap: Mapped[int] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3))
+    # NRC-63: the study's page on NRC's "Apply to Study" site (https, host in ADS_APPLY_HOSTS).
+    # An ad of this study sends people there with its campaign code; None: no link ads.
+    apply_url: Mapped[str | None] = mapped_column(Text)
     # The ETag that updates check (If-Match).
     version: Mapped[int] = mapped_column(server_default=text("1"))
     updated_by: Mapped[str] = mapped_column(String(128))
@@ -199,6 +203,13 @@ class AdRun(Base):
     # NRC-63 seam: the post's apply link (host allow-listed) and the code added to clicks.
     apply_url: Mapped[str | None] = mapped_column(Text)
     campaign_code: Mapped[str | None] = mapped_column(String(CAMPAIGN_CODE_MAX_CHARS))
+    # NRC-63: a link ad is its own copy of the approved post (the organic post can't get a link
+    # or button). The approved caption and image, fixed when the run is created; the image URL
+    # Meta fetches is signed only when the creative is made, never stored.
+    ad_message: Mapped[str | None] = mapped_column(Text)
+    ad_image_bucket: Mapped[str | None] = mapped_column(String(255))
+    ad_image_key: Mapped[str | None] = mapped_column(Text)
+    ad_image_version_id: Mapped[str | None] = mapped_column(String(1024))
     state: Mapped[AdRunState] = mapped_column(enum_column(AdRunState))
     # Why it is FAILED/UNKNOWN or paused (a code the UI switches on).
     state_code: Mapped[str | None] = mapped_column(String(64))
