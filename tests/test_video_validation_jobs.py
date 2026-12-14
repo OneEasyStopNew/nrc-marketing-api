@@ -3414,7 +3414,7 @@ def test_no_language_note_when_no_language_was_detected() -> None:
 # ---- the real IPB bundle (v1.1.0) -------------------------------------------------------------
 # The importer does not map "video" yet (NRC-4); until it does, the rules a video run should
 # select get the kind here, on the nodes of the imported graph. Nothing else is changed.
-BUNDLE_VIDEO_RULES = ("FACT-01", "FACT-02", "IMG-01", "FED-07", "FED-08", "FED-09")
+BUNDLE_VIDEO_RULES = ("CTRL-01", "FACT-01", "FACT-02", "IMG-01", "FED-07", "FED-08", "FED-09")
 
 
 def _bundle_graph(video_rules: tuple[str, ...] = BUNDLE_VIDEO_RULES) -> PolicyGraphImport:
@@ -3508,6 +3508,62 @@ async def test_a_clean_video_settles_the_bundles_disclosure_rule_and_nothing_els
 
 
 @real_bundle
+async def test_a_clean_video_passes_ctrl_01_and_the_study_contact_on_screen_is_no_mismatch(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    contact = "https://example.org/synthetic-staging-study"
+    rig.ocr.lines = lambda ms: (ELIGIBILITY, DISCLOSURE, f"Join at {contact}")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)["CTRL-01"] == "PASS"
+    assert "CTRL-01" not in _gap_rules(done)
+
+
+@real_bundle
+@pytest.mark.parametrize("found", ["https://evil.example/join", "help@clinic.example"])
+async def test_a_contact_on_screen_that_is_not_the_studys_fails_ctrl_01(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    found: str,
+) -> None:
+    rig.ocr.lines = lambda ms: (ELIGIBILITY, DISCLOSURE, f"Write to {found}")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert (done["outcome"], _results(done)["CTRL-01"]) == ("FAIL", "FAIL")
+    finding = _finding(done, "CTRL-01")
+    assert finding["offending_excerpt"] == found
+    assert finding["video"]["source"] == "OVERLAY"
+
+
+@real_bundle
+async def test_a_contact_only_the_voice_says_fails_ctrl_01_in_the_speech(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    bundle_world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{DISCLOSURE} Email nurse@clinic.example")
+
+    done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
+
+    assert _results(done)["CTRL-01"] == "FAIL"
+    assert _finding(done, "CTRL-01")["video"]["source"] == "AUDIO"
+
+
+@real_bundle
 async def test_a_snapshot_without_a_contact_leaves_ctx_01_unable_to_assess(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -3526,8 +3582,8 @@ async def test_a_snapshot_without_a_contact_leaves_ctx_01_unable_to_assess(
 
     done = await _bundle_run(client, auth, bundle_world, sessions, connection, rig)
 
-    assert _results(done)["CTX-01"] == "UNABLE_TO_ASSESS"
-    assert _gap_rules(done) == {"CTX-01", *UNDECIDED_BY_THE_JOB}
+    assert {_results(done)[rule] for rule in ("CTX-01", "CTRL-01")} == {"UNABLE_TO_ASSESS"}
+    assert _gap_rules(done) == {"CTX-01", "CTRL-01", *UNDECIDED_BY_THE_JOB}
     assert "contact_url" in _finding(done, "CTX-01")["explanation"]
     assert done["outcome"] == "NEEDS_REVIEW"
 

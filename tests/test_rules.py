@@ -1297,3 +1297,102 @@ def test_the_post_context_comes_from_the_enums_of_the_post_and_the_setting() -> 
     post = rules.PostContext.of(Language.EN, (PolicyLanguage.EN, PolicyLanguage.ES))
 
     assert post == rules.PostContext("en", frozenset({"en", "es"}))
+
+
+# ---- CTRL-01: the contacts in a text are exactly the study's contact_url ------------------------
+
+CONTACT = str(FACTS.contact_url)
+
+
+def _contacts(text: str, facts: StudyFacts = FACTS) -> rules.Evaluation:
+    return rules.evaluate_graph_rules(text, [_snapshot_rule("CTRL-01")], facts)
+
+
+def test_a_text_with_only_the_study_contact_passes_ctrl_01() -> None:
+    evaluation = _contacts(f"Join at {CONTACT}. Ask us anything.")
+
+    assert (_result_of(evaluation, "CTRL-01"), evaluation.outcome) == (
+        RuleResultValue.PASS,
+        Outcome.PASS,
+    )
+
+
+def test_a_text_with_no_contact_passes_ctrl_01() -> None:
+    assert _result_of(_contacts("Join our research study."), "CTRL-01") is RuleResultValue.PASS
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        "https://evil.example/join",
+        "http://example.org/synthetic-staging-study",
+        f"{CONTACT}/",
+        f"{CONTACT}?utm=1",
+        CONTACT.upper(),
+        "www.example.org/synthetic-staging-study",
+        "evil.com",
+        "evil.org/join",
+        "help@example.org",
+    ],
+)
+def test_any_other_url_or_email_fails_ctrl_01_at_its_place(found: str) -> None:
+    text = f"Apply now, {found} today."
+
+    evaluation = _contacts(text)
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert finding.text_span is not None
+    assert text[finding.text_span.start : finding.text_span.end] == found
+    assert finding.suggested_correction == CONTACT
+
+
+def test_the_punctuation_after_a_contact_is_not_part_of_it() -> None:
+    evaluation = _contacts(f"Go to {CONTACT}, or {CONTACT}.")
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.PASS
+
+
+def test_an_email_is_one_contact_not_an_email_and_a_domain() -> None:
+    evaluation = _contacts("Write to nurse@clinic.com today.")
+
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "nurse@clinic.com"
+
+
+def test_two_wrong_contacts_are_two_findings() -> None:
+    evaluation = _contacts(f"{CONTACT} https://a.example and b@c.org")
+
+    assert [f.offending_excerpt for f in evaluation.findings] == ["https://a.example", "b@c.org"]
+
+
+@pytest.mark.parametrize("text", ["It is a study.Join us", "See e.g. the form", "Dr. Smith, M.D."])
+def test_ordinary_punctuation_is_no_domain(text: str) -> None:
+    assert _result_of(_contacts(text), "CTRL-01") is RuleResultValue.PASS
+
+
+def test_a_contact_hidden_with_look_alike_letters_is_found() -> None:
+    # A full-width e (U+FF45) in "evil.com" is read as the Latin letter (canonical text); the
+    # span is the original's.
+    text = "Visit \uff45vil.com now"
+
+    evaluation = _contacts(text)
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.FAIL
+    (finding,) = evaluation.findings
+    assert finding.offending_excerpt == "\uff45vil.com"
+
+
+def test_a_snapshot_without_a_contact_url_leaves_ctrl_01_unable_to_assess() -> None:
+    evaluation = _contacts(
+        "Join at https://evil.example", FACTS.model_copy(update={"contact_url": None})
+    )
+
+    assert _result_of(evaluation, "CTRL-01") is RuleResultValue.UNABLE_TO_ASSESS
+    assert [gap.reason for gap in evaluation.coverage_gaps] == [rules.NO_CONTACT_URL]
+
+
+def test_ctrl_01_has_a_check_so_it_is_never_not_checked() -> None:
+    evaluation = _contacts("Nothing here.")
+
+    assert rules.NOT_CHECKED not in [gap.reason for gap in evaluation.coverage_gaps]

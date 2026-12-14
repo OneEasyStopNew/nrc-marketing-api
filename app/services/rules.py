@@ -67,7 +67,8 @@ VIOLATION_UNASSESSABLE: Final = (
 # checks-v5 (NRC-9): a rule's on_violation decides what its violation becomes, so a stored FAIL
 # of a NEEDS_REVIEW or ADVISORY rule is never reused.
 # checks-v6 (NRC-9): CTX-01 and FED-11 read the study snapshot; FACT-01 and FACT-02 are checked.
-EVALUATION_VERSION: Final = "checks-v6"
+# checks-v7 (NRC-9): CTRL-01 checks the contacts in the text against the study's contact_url.
+EVALUATION_VERSION: Final = "checks-v7"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -210,9 +211,29 @@ NO_POST_LANGUAGE: Final = (
 NO_DISCLOSURE_RECORDS: Final = (
     "The study snapshot records no approved disclosure, so no language is approved for posts."
 )
+# The IPB bundle's contact rule: every URL and email in the text is exactly the study's contact.
+CONTACT_RULE_ID: Final = "CTRL-01"
+NO_CONTACT_URL: Final = (
+    "The study snapshot records no contact_url, so the contacts in the text can't be checked."
+)
 NO_REQUIRED_WORDING: Final = (
     "The study snapshot records no required disclosure, so there is nothing to check the text for."
 )
+# Contacts found in a text. Emails first, then URLs with a scheme, then "www." ones, then bare
+# domains of a known ending (a longer list would take "study.Join" for a domain). A later match
+# inside an earlier one is the same contact. Phone numbers and handles are not looked for yet.
+_CONTACT_END: Final = r"[^\s<>\"')\]]*"
+_CONTACT_PATTERNS: Final = tuple(
+    re.compile(pattern, _FLAGS)
+    for pattern in (
+        r"\b[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,24}\b",
+        rf"\bhttps?://{_CONTACT_END}",
+        rf"\bwww\.{_CONTACT_END}",
+        r"\b(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+"
+        r"(?:com|org|net|edu|gov|io|co|us|info|health|app|me|ly)\b(?:/[^\s<>\"')\]]*)?",
+    )
+)
+_CONTACT_TRAILING: Final = ".,;:!?"
 _AGE_DASH: Final = r"\s*(?:to|and|[-\u2013])\s*"
 _AGE_RANGES: Final = tuple(
     re.compile(pattern, _FLAGS)
@@ -329,6 +350,42 @@ def _required_wording(text: str, facts: StudyFacts) -> list[Hit]:
         for wording in facts.required_disclosures
         if wording.strip() and " ".join(wording.split()) not in flat
     ]
+
+
+def _contacts(canonical_text: str) -> list[re.Match[str]]:
+    # Every contact once, in text order.
+    found: list[re.Match[str]] = []
+    for pattern in _CONTACT_PATTERNS:
+        for match in pattern.finditer(canonical_text):
+            if not any(
+                item.start() <= match.start() and match.end() <= item.end() for item in found
+            ):
+                found.append(match)
+    return sorted(found, key=lambda item: item.start())
+
+
+def _contact_check(text: str, facts: StudyFacts) -> list[Hit]:
+    # CTRL-01: any contact other than the study's contact_url, which has to match exactly (a
+    # longer address, another scheme or a trailing slash is another contact). The caller has
+    # settled that contact_url exists. Sentence punctuation after a contact is not part of it.
+    contact = facts.contact_url or ""
+    allowed = {contact, contact.removeprefix("mailto:")}
+    canonical = canonicalise(text)
+    hits: list[Hit] = []
+    for match in _contacts(canonical.text):
+        found = match.group().rstrip(_CONTACT_TRAILING)
+        if found in allowed:
+            continue
+        start, end = canonical.source_span(match.start(), match.start() + len(found))
+        hits.append(
+            Hit(
+                f'Contains "{found}", which is not the study\'s contact {contact}.',
+                span=TextSpan(start=start, end=end),
+                excerpt=text[start:end],
+                correction=contact,
+            )
+        )
+    return hits
 
 
 def _snapshot_complete(facts: StudyFacts, post: PostContext | None) -> list[Hit] | str:
@@ -451,6 +508,7 @@ FACT_CHECKS: Final[Mapping[str, _Check]] = {
     BUNDLE_DISCLOSURE_RULE_ID: _required_wording,
     _FACTS_RULE: _study_facts,
     BUNDLE_FACTS_RULE_ID: _study_facts,
+    CONTACT_RULE_ID: _contact_check,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
 TEXT_CHECKS: Final[Mapping[str, _Check]] = {
@@ -706,6 +764,8 @@ def _check_graph_rule(
     content = rule.content
     if content is None:
         return RULE_NOT_LOADED
+    if rule.rule_id == CONTACT_RULE_ID and not facts.contact_url:
+        return NO_CONTACT_URL
     snapshot_check = _SNAPSHOT_CHECKS.get(rule.rule_id)
     if snapshot_check is not None:
         return snapshot_check(facts, post)
