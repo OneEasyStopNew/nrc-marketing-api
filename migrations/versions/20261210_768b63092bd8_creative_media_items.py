@@ -11,7 +11,7 @@ Same tenant pattern as the other tables: RLS ENABLE + FORCE with the tenant_isol
 The new table is empty, so nothing is rewritten.
 
 Revision ID: 768b63092bd8
-Revises: 11a8e974180e
+Revises: e9b4d2a68c15
 Create Date: 2026-12-10 18:00:00.000000
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "768b63092bd8"
-down_revision: str | None = "11a8e974180e"
+down_revision: str | None = "e9b4d2a68c15"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
