@@ -57,9 +57,11 @@ APPLY_PAGE = "https://apply.example.org/studies/synthetic-0417"
 HEADER = "campaign_code,date,lead,contacted,screened,enrolled,not_eligible,lost"
 LABEL = "December export"
 GROUPS = [group.value for group in StageGroup]
-# The revision before NRC-54's tables, and the one before the stage groups.
-TABLES_DOWN_REVISION = "c9e4b7a1d3f6"
+# The revision before NRC-54's tables (analytics exports), the one before the stage groups, and
+# the one before release batch 3b's whole stack (b7e41c9a5d38 .. fd50f2bfa90e sits on it).
+TABLES_DOWN_REVISION = "301954e06776"
 STAGE_GROUPS_DOWN_REVISION = "5c2f8e1a9d34"
+BATCH_DOWN_REVISION = "c9e4b7a1d3f6"
 TABLES = ("recruitment_result_imports", "recruitment_results", "recruitment_result_revisions")
 # Test-only stage names: the real 16 eClinPro stages are not known yet (TODO in STAGE_GROUPS).
 SYNTHETIC_STAGES = {
@@ -1176,7 +1178,7 @@ async def _synced_campaign(connection: AsyncConnection, ads: Ads, run: dict[str,
 # ---- Migration
 
 
-async def _tables(test_env: IntegrationEnv) -> dict[str, bool]:
+async def _tables(test_env: IntegrationEnv, names: tuple[str, ...] = TABLES) -> dict[str, bool]:
     engine = create_async_engine(
         test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
     )
@@ -1187,9 +1189,21 @@ async def _tables(test_env: IntegrationEnv) -> dict[str, bool]:
                     "SELECT relname, relrowsecurity AND relforcerowsecurity FROM pg_class"
                     " WHERE relkind = 'r' AND relname = ANY(:names)"
                 ),
-                {"names": list(TABLES)},
+                {"names": list(names)},
             )
             return {row[0]: row[1] for row in rows}
+    finally:
+        await engine.dispose()
+
+
+async def _version(test_env: IntegrationEnv) -> list[str]:
+    engine = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(text("SELECT version_num FROM alembic_version"))
+            return [row[0] for row in rows]
     finally:
         await engine.dispose()
 
@@ -1203,14 +1217,43 @@ async def test_the_migration_downgrades_and_upgrades_cleanly(test_env: Integrati
         )
         try:
             # Alembic's env.py starts its own event loop, so it runs in a worker thread.
+            start = await _version(test_env)
+            await asyncio.to_thread(command.downgrade, config, STAGE_GROUPS_DOWN_REVISION)
+            after_stage_groups = (await _version(test_env), await _tables(test_env))
             await asyncio.to_thread(command.downgrade, config, TABLES_DOWN_REVISION)
-            after_downgrade = await _tables(test_env)
+            after_downgrade = (await _version(test_env), await _tables(test_env))
         finally:
             await asyncio.to_thread(command.upgrade, config, "head")
-    after_upgrade = await _tables(test_env)
+    after_upgrade = (await _version(test_env), await _tables(test_env))
 
-    assert after_downgrade == {}
-    assert after_upgrade == dict.fromkeys(TABLES, True)
+    assert after_stage_groups == ([STAGE_GROUPS_DOWN_REVISION], dict.fromkeys(TABLES, True))
+    assert after_downgrade == ([TABLES_DOWN_REVISION], {})
+    assert after_upgrade == (start, dict.fromkeys(TABLES, True))
+
+
+async def test_the_whole_batch_stack_downgrades_and_upgrades_cleanly(
+    test_env: IntegrationEnv,
+) -> None:
+    # Every step from the head back to c9e4b7a1d3f6 has a downgrade, so the combined tree rolls
+    # back to the start of release batch 3b and forward again.
+    config = Config(str(ROOT / "alembic.ini"))
+    batch_tables = (*TABLES, "analytics_exports", "creative_media_items")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "MIGRATION_DATABASE_URL", test_env.test_migration_database_url.get_secret_value()
+        )
+        try:
+            start = await _version(test_env)
+            before = await _tables(test_env, batch_tables)
+            await asyncio.to_thread(command.downgrade, config, BATCH_DOWN_REVISION)
+            after_downgrade = (await _version(test_env), await _tables(test_env, batch_tables))
+        finally:
+            await asyncio.to_thread(command.upgrade, config, "head")
+    after_upgrade = (await _version(test_env), await _tables(test_env, batch_tables))
+
+    assert before == dict.fromkeys(batch_tables, True)
+    assert after_downgrade == ([BATCH_DOWN_REVISION], {})
+    assert after_upgrade == (start, before)
 
 
 async def _columns(test_env: IntegrationEnv, table: str) -> set[str]:

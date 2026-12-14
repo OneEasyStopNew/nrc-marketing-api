@@ -421,9 +421,9 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 
 ## Rollback
 
-NRC-54's recruitment results migration `5c2f8e1a9d34` downgrades to `c9e4b7a1d3f6` and drops its
-three tables (imported totals, revisions and the import audit); the figures read `NOT_REPORTED`
-until NRC's files are imported again.
+NRC-54's recruitment results migration `5c2f8e1a9d34` downgrades to `301954e06776` (analytics
+exports) and drops its three tables (imported totals, revisions and the import audit); the
+figures read `NOT_REPORTED` until NRC's files are imported again.
 
 NRC-63's migration `b7e3c91d4a52` downgrades to `057e0b4c6512` and drops `study_ad_settings.apply_url`
 and the link-ad columns on `ad_runs`; existing link ads keep running on Meta as created.
