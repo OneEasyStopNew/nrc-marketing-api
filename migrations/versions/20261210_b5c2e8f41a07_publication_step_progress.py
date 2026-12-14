@@ -13,7 +13,7 @@ No new table or policy: RLS and the table grants cover the new column. A nullabl
 a default is a catalog-only change.
 
 Revision ID: b5c2e8f41a07
-Revises: c0e63dc86327
+Revises: b7e41c9a5d38
 Create Date: 2026-12-10 16:00:00.000000
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "b5c2e8f41a07"
-down_revision: str | None = "c0e63dc86327"
+down_revision: str | None = "b7e41c9a5d38"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
