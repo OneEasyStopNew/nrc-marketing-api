@@ -350,12 +350,10 @@
           ]
         },
         "cost_per_usable_output": {
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Needs image validation evidence tied to each generated asset; until then no output counts as usable.",
-          "depends_on": [
-            "NRC-8"
-          ]
+          "status": "available",
+          "currency": "USD",
+          "usable_outputs": 26,
+          "cost_usd": "0.125077"
         }
       }
     }
@@ -711,14 +709,14 @@
         }
       ],
       "totals": {
-        "runs": 96,
-        "finished": 96,
-        "passed": 61,
-        "failed": 23,
-        "needs_review": 12,
-        "pass_rate": 0.6354,
-        "fail_rate": 0.2396,
-        "needs_review_rate": 0.125
+        "runs": 132,
+        "finished": 132,
+        "passed": 89,
+        "failed": 29,
+        "needs_review": 14,
+        "pass_rate": 0.6742,
+        "fail_rate": 0.2197,
+        "needs_review_rate": 0.1061
       },
       "by_input_kind": [
         {
@@ -747,12 +745,19 @@
         }
       ],
       "image": {
-        "status": "unavailable",
-        "reason": "DEPENDENCY_NOT_BUILT",
-        "message": "Image validation does not store runs yet, so there are no image outcomes to count.",
-        "depends_on": [
-          "NRC-8"
-        ]
+        "runs": 36,
+        "finished": 36,
+        "passed": 28,
+        "failed": 6,
+        "needs_review": 2,
+        "pass_rate": 0.7778,
+        "fail_rate": 0.1667,
+        "needs_review_rate": 0.0556,
+        "status": "available",
+        "input_kind": "image",
+        "assets_checked": 30,
+        "assets_passed": 26,
+        "reused_runs": 4
       },
       "rule_issues": [
         {
@@ -821,10 +826,10 @@
         },
         {
           "day": "2026-11-02",
-          "runs": 33,
-          "passed": 21,
-          "failed": 8,
-          "needs_review": 4
+          "runs": 45,
+          "passed": 30,
+          "failed": 10,
+          "needs_review": 5
         },
         {
           "day": "2026-11-03",
@@ -884,9 +889,9 @@
         },
         {
           "day": "2026-11-11",
-          "runs": 32,
-          "passed": 20,
-          "failed": 8,
+          "runs": 44,
+          "passed": 30,
+          "failed": 10,
           "needs_review": 4
         },
         {
@@ -947,10 +952,10 @@
         },
         {
           "day": "2026-11-20",
-          "runs": 31,
-          "passed": 20,
-          "failed": 7,
-          "needs_review": 4
+          "runs": 43,
+          "passed": 29,
+          "failed": 9,
+          "needs_review": 5
         },
         {
           "day": "2026-11-21",
@@ -1026,54 +1031,43 @@
     }
   },
   "social": {
-    "request": "GET /v1/marketing/analytics/social?from_date=2026-12-01&to_date=2026-12-01&time_zone=America/New_York  (today, so period_closed is false)",
+    "request": "GET /v1/marketing/analytics/social?from_date=2026-12-01&to_date=2026-12-07&time_zone=Asia/Kolkata  (a closed week; one post is still being collected)",
     "status": 200,
     "schema": "SocialAnalytics",
     "body": {
       "window": {
         "from_date": "2026-12-01",
-        "to_date": "2026-12-01",
-        "time_zone": "America/New_York",
-        "start_at": "2026-12-01T05:00:00Z",
-        "end_at": "2026-12-02T05:00:00Z",
-        "as_of": "2026-12-01T06:15:42.318204Z",
-        "period_closed": false
+        "to_date": "2026-12-07",
+        "time_zone": "Asia/Kolkata",
+        "start_at": "2026-11-30T18:30:00Z",
+        "end_at": "2026-12-07T18:30:00Z",
+        "as_of": "2026-12-09T06:40:12Z",
+        "period_closed": true
       },
       "sources": [
         {
-          "status": "unavailable",
+          "status": "live",
           "source": "approvals",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Approvals are not stored yet.",
-          "depends_on": [
-            "NRC-12"
-          ]
+          "as_of": "2026-12-09T06:40:12Z",
+          "latest_record_at": "2026-12-05T09:12:44Z",
+          "unsettled_records": 0,
+          "complete": true
         },
         {
-          "status": "unavailable",
+          "status": "live",
           "source": "publications",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Publications are not stored yet.",
-          "depends_on": [
-            "NRC-14",
-            "NRC-15"
-          ]
+          "as_of": "2026-12-09T06:40:12Z",
+          "latest_record_at": "2026-12-06T05:15:09Z",
+          "unsettled_records": 1,
+          "complete": false
         },
         {
-          "status": "unavailable",
+          "status": "live",
           "source": "social_insights",
-          "reason": "PROVIDER_ACCESS_PENDING",
-          "message": "No connector collects post insights yet.",
-          "depends_on": [
-            "NRC-14",
-            "NRC-15",
-            "NRC-33",
-            "NRC-34",
-            "NRC-35",
-            "NRC-36",
-            "NRC-37",
-            "NRC-38"
-          ]
+          "as_of": "2026-12-09T06:40:12Z",
+          "latest_record_at": "2026-12-09T04:00:03Z",
+          "unsettled_records": 1,
+          "complete": false
         },
         {
           "status": "unavailable",
@@ -1086,37 +1080,907 @@
         }
       ],
       "approvals": {
-        "status": "unavailable",
-        "reason": "DEPENDENCY_NOT_BUILT",
-        "message": "Approved counts come from version-bound approvals.",
-        "depends_on": [
-          "NRC-12"
-        ]
+        "status": "available",
+        "approved": 4,
+        "approved_creatives": 3,
+        "fresh": 3,
+        "rejected": 1,
+        "changes_requested": 2
       },
       "publications": {
-        "status": "unavailable",
-        "reason": "DEPENDENCY_NOT_BUILT",
-        "message": "Published, failed and unknown publication counts come from the publishing framework. Scheduled, processing, manual-handoff and unknown posts will not count as published.",
-        "depends_on": [
-          "NRC-14",
-          "NRC-15"
-        ]
+        "status": "available",
+        "published": 3,
+        "published_by_network": [
+          {
+            "network": "facebook",
+            "published": 2
+          },
+          {
+            "network": "instagram",
+            "published": 1
+          }
+        ],
+        "simulated": 0,
+        "unknown": 1,
+        "in_progress": 0,
+        "failed": 1
       },
       "engagement": {
-        "status": "unavailable",
-        "reason": "PROVIDER_ACCESS_PENDING",
-        "message": "Post insights need a connected account with insights permission on each network; see channel_capabilities for what each network can provide.",
-        "depends_on": [
-          "NRC-14",
-          "NRC-15",
-          "NRC-14",
-          "NRC-15",
-          "NRC-33",
-          "NRC-34",
-          "NRC-35",
-          "NRC-36",
-          "NRC-37",
-          "NRC-38"
+        "status": "available",
+        "networks_collected": [
+          "facebook",
+          "instagram"
+        ],
+        "posts_total": 3,
+        "posts": [
+          {
+            "publication_id": "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e53",
+            "creative_id": "c0a8e1f2-0000-4000-8000-000000000003",
+            "channel_account_id": "9a4d2c71-5e0b-4f1c-8d3a-2b7e6f9c0d21",
+            "account_name": "Synthetic Clinic IG",
+            "network": "instagram",
+            "content_type": "image",
+            "published_at": "2026-12-06T05:15:00Z",
+            "published_day": "2026-12-06",
+            "permalink_url": "https://www.instagram.com/p/SYNTHETIC3/",
+            "freshness": {
+              "period": "lifetime",
+              "post_status": "ACTIVE",
+              "collected_at": "2026-12-09T04:00:03Z",
+              "last_attempt_at": "2026-12-09T04:00:03Z",
+              "last_error": null,
+              "api_version": "v26.0",
+              "complete": false
+            },
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "status": "available",
+                "value": 3120,
+                "reason": null,
+                "provider_metric": "views",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "status": "available",
+                "value": 2284,
+                "reason": null,
+                "provider_metric": "reach",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "status": "available",
+                "value": 188,
+                "reason": null,
+                "provider_metric": "likes",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "status": "available",
+                "value": 23,
+                "reason": null,
+                "provider_metric": "comments",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "status": "available",
+                "value": 14,
+                "reason": null,
+                "provider_metric": "shares",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "status": "unavailable",
+                "value": null,
+                "reason": "DATA_DELAYED",
+                "provider_metric": "saved",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              }
+            ]
+          },
+          {
+            "publication_id": "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e52",
+            "creative_id": "c0a8e1f2-0000-4000-8000-000000000001",
+            "channel_account_id": "6b0f3f0e-3c55-4d7a-9a51-0d6c1f2b7a10",
+            "account_name": "Synthetic Clinic North",
+            "network": "facebook",
+            "content_type": "image",
+            "published_at": "2026-12-05T13:00:00Z",
+            "published_day": "2026-12-05",
+            "permalink_url": "https://www.facebook.com/377618",
+            "freshness": {
+              "period": "lifetime",
+              "post_status": "ACTIVE",
+              "collected_at": "2026-12-09T04:00:03Z",
+              "last_attempt_at": "2026-12-09T04:00:03Z",
+              "last_error": null,
+              "api_version": "v26.0",
+              "complete": true
+            },
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "status": "available",
+                "value": 960,
+                "reason": null,
+                "provider_metric": "post_media_view",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "status": "available",
+                "value": 702,
+                "reason": null,
+                "provider_metric": "post_total_media_view_unique",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "status": "available",
+                "value": 31,
+                "reason": null,
+                "provider_metric": "post_reactions_by_type_total",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "status": "available",
+                "value": 2,
+                "reason": null,
+                "provider_metric": "comments",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "status": "available",
+                "value": 1,
+                "reason": null,
+                "provider_metric": "shares",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "status": "available",
+                "value": 17,
+                "reason": null,
+                "provider_metric": "post_clicks",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              }
+            ]
+          },
+          {
+            "publication_id": "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e51",
+            "creative_id": "c0a8e1f2-0000-4000-8000-000000000002",
+            "channel_account_id": "6b0f3f0e-3c55-4d7a-9a51-0d6c1f2b7a10",
+            "account_name": "Synthetic Clinic North",
+            "network": "facebook",
+            "content_type": "image",
+            "published_at": "2026-12-03T04:30:00Z",
+            "published_day": "2026-12-03",
+            "permalink_url": "https://www.facebook.com/377617",
+            "freshness": {
+              "period": "lifetime",
+              "post_status": "ACTIVE",
+              "collected_at": "2026-12-09T04:00:03Z",
+              "last_attempt_at": "2026-12-09T04:00:03Z",
+              "last_error": null,
+              "api_version": "v26.0",
+              "complete": true
+            },
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "status": "available",
+                "value": 1840,
+                "reason": null,
+                "provider_metric": "post_media_view",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "status": "available",
+                "value": 1215,
+                "reason": null,
+                "provider_metric": "post_total_media_view_unique",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "status": "available",
+                "value": 64,
+                "reason": null,
+                "provider_metric": "post_reactions_by_type_total",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "status": "available",
+                "value": 9,
+                "reason": null,
+                "provider_metric": "comments",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "status": "available",
+                "value": 5,
+                "reason": null,
+                "provider_metric": "shares",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "status": "available",
+                "value": 41,
+                "reason": null,
+                "provider_metric": "post_clicks",
+                "collected_at": "2026-12-09T04:00:03Z"
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "status": "unavailable",
+                "value": null,
+                "reason": "UNSUPPORTED_METRIC",
+                "provider_metric": null,
+                "collected_at": null
+              }
+            ]
+          }
+        ],
+        "by_account": [
+          {
+            "channel_account_id": "6b0f3f0e-3c55-4d7a-9a51-0d6c1f2b7a10",
+            "account_name": "Synthetic Clinic North",
+            "network": "facebook",
+            "posts": 2,
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "additive": true,
+                "total": 2800,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 2
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "additive": false,
+                "total": null,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "additive": true,
+                "total": 95,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "additive": true,
+                "total": 11,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "additive": true,
+                "total": 6,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 2
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "additive": true,
+                "total": 58,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 2
+              }
+            ]
+          },
+          {
+            "channel_account_id": "9a4d2c71-5e0b-4f1c-8d3a-2b7e6f9c0d21",
+            "account_name": "Synthetic Clinic IG",
+            "network": "instagram",
+            "posts": 1,
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "additive": true,
+                "total": 3120,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "additive": false,
+                "total": null,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "additive": true,
+                "total": 188,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "additive": true,
+                "total": 23,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "additive": true,
+                "total": 14,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              }
+            ]
+          }
+        ],
+        "by_network": [
+          {
+            "network": "facebook",
+            "posts": 2,
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "additive": true,
+                "total": 2800,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 2
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "additive": false,
+                "total": null,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "additive": true,
+                "total": 95,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "additive": true,
+                "total": 11,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "additive": true,
+                "total": 6,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 2
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "additive": true,
+                "total": 58,
+                "posts_reporting": 2,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 2
+              }
+            ]
+          },
+          {
+            "network": "instagram",
+            "posts": 1,
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "additive": true,
+                "total": 3120,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "additive": false,
+                "total": null,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "additive": true,
+                "total": 188,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "additive": true,
+                "total": 23,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "additive": true,
+                "total": 14,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              }
+            ]
+          }
+        ],
+        "by_day": [
+          {
+            "day": "2026-12-03",
+            "network": "facebook",
+            "posts": 1,
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "additive": true,
+                "total": 1840,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "additive": false,
+                "total": null,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "additive": true,
+                "total": 64,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "additive": true,
+                "total": 9,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "additive": true,
+                "total": 5,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "additive": true,
+                "total": 41,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              }
+            ]
+          },
+          {
+            "day": "2026-12-05",
+            "network": "facebook",
+            "posts": 1,
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "additive": true,
+                "total": 960,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "additive": false,
+                "total": null,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "additive": true,
+                "total": 31,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "additive": true,
+                "total": 2,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "additive": true,
+                "total": 1,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "additive": true,
+                "total": 17,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              }
+            ]
+          },
+          {
+            "day": "2026-12-06",
+            "network": "instagram",
+            "posts": 1,
+            "metrics": [
+              {
+                "metric": "views",
+                "unit": "count",
+                "additive": true,
+                "total": 3120,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "impressions",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "reach",
+                "unit": "count",
+                "additive": false,
+                "total": null,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "reactions",
+                "unit": "count",
+                "additive": true,
+                "total": 188,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "comments",
+                "unit": "count",
+                "additive": true,
+                "total": 23,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "shares",
+                "unit": "count",
+                "additive": true,
+                "total": 14,
+                "posts_reporting": 1,
+                "posts_unavailable": 0
+              },
+              {
+                "metric": "saves",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "clicks",
+                "unit": "count",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              },
+              {
+                "metric": "watch_time",
+                "unit": "milliseconds",
+                "additive": true,
+                "total": null,
+                "posts_reporting": 0,
+                "posts_unavailable": 1
+              }
+            ]
+          }
         ]
       },
       "per_post_usage": {
@@ -1130,11 +1994,9 @@
       "cost_per_published_post": {
         "status": "unavailable",
         "reason": "DEPENDENCY_NOT_BUILT",
-        "message": "Needs confirmed publications and per-post usage, with a reused asset charged once.",
+        "message": "Needs per-post usage, with a reused asset charged once.",
         "depends_on": [
-          "NRC-42",
-          "NRC-14",
-          "NRC-15"
+          "NRC-42"
         ]
       },
       "channel_capabilities": [
@@ -1144,7 +2006,7 @@
           "api_version": "v27.0",
           "checked_on": "2026-12-01",
           "connector_ticket": "NRC-14",
-          "collecting": false,
+          "collecting": true,
           "metrics": [
             {
               "metric": "views",
@@ -1178,15 +2040,19 @@
             },
             {
               "metric": "comments",
-              "support": "unverified",
-              "provider_metrics": [],
-              "note": "Not an insights metric; likely a Post field, not checked."
+              "support": "supported",
+              "provider_metrics": [
+                "comments.summary.total_count"
+              ],
+              "note": "A Post field (comments.summary), not an insights metric."
             },
             {
               "metric": "shares",
-              "support": "unverified",
-              "provider_metrics": [],
-              "note": "Not an insights metric; likely a Post field, not checked."
+              "support": "supported",
+              "provider_metrics": [
+                "shares.count"
+              ],
+              "note": "A Post field; Meta leaves it out when nobody shared the post."
             },
             {
               "metric": "saves",
@@ -1229,7 +2095,7 @@
           "api_version": "v27.0",
           "checked_on": "2026-12-01",
           "connector_ticket": "NRC-15",
-          "collecting": false,
+          "collecting": true,
           "metrics": [
             {
               "metric": "views",

@@ -70,7 +70,13 @@ from app.core.config import OwnerDatabaseSettings
 from app.db.session import TenantSession, bind_tenant
 from app.models import Study, StudySnapshot, Tenant
 from app.models.enums import Language, RecruitmentStatus, TitleSource
-from app.schemas.tenancy import WORDING_KEY_PATTERN, ApprovedWording, StudyFacts, wording_sha256
+from app.schemas.tenancy import (
+    MAX_IRB_TERMS,
+    WORDING_KEY_PATTERN,
+    ApprovedWording,
+    StudyFacts,
+    wording_sha256,
+)
 from app.services.domain_events import StudyChange, add_study_changed
 from app.services.study_locks import lock_study_for_change
 from scripts.grant_access import UnknownTenantError
@@ -148,6 +154,11 @@ class SnapshotFacts(BaseModel):
     required_disclosures: Wordings = Field(max_length=20)
     compensation_statement: Statement | None = None
     contact_url: Annotated[HttpUrl, AfterValidator(_https)] | None = None
+    # IRB flag (NRC-67): the sponsor and the study's own product or laboratory names a post must
+    # not name without a "Needs IRB" flag, and the sponsor's wish to flag every post.
+    sponsor: ShortText | None = None
+    irb_terms: list[ShortText] = Field(default_factory=list, max_length=MAX_IRB_TERMS)
+    irb_review_every_post: bool = False
 
     @model_validator(mode="after")
     def _ages_in_order(self) -> Self:
@@ -266,7 +277,9 @@ def _stored_content(snapshot: StudySnapshot) -> tuple[object, ...]:
         _utc(snapshot.recruitment_starts_at),
         _utc(snapshot.recruitment_ends_at),
         snapshot.language,
-        snapshot.facts,
+        # Read through StudyFacts so a snapshot stored before a fact existed compares equal to the
+        # same file with that fact at its default (NRC-67: the IRB facts).
+        StudyFacts.model_validate(snapshot.facts).model_dump(mode="json"),
         snapshot.approved_by,
         _utc(snapshot.approved_at),
     )
