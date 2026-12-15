@@ -2371,6 +2371,7 @@
           "creatives"
         ],
         "summary": "Download the review draft (D5)",
+        "description": "Defaults to the current version. Bundles the version's text, its newest image (generated, or an upload attached with POST /creatives/{id}/media) with a short-lived download link, and the newest stored run of each check with its outcome and coverage gaps. Reads stored data only: no check runs and no model or provider is called. A FAIL, NEEDS_REVIEW or unfinished check is exported as it stands; the draft is never an approval. 409 EXPORT_NOT_READY means the version has no image yet.",
         "operationId": "export_creative",
         "security": [
           {
@@ -2387,6 +2388,25 @@
               "format": "uuid",
               "title": "Creative Id"
             }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the current one.",
+              "title": "Version"
+            },
+            "description": "Defaults to the current one."
           },
           {
             "name": "X-Tenant-Id",
@@ -2443,14 +2463,14 @@
             }
           },
           "404": {
+            "description": "Creative or version not found or not permitted.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            },
-            "description": "Not Found"
+            }
           },
           "409": {
             "description": "EXPORT_NOT_READY: no image for this version.",
@@ -2462,8 +2482,8 @@
               }
             }
           },
-          "501": {
-            "description": "Not implemented yet (DEMO_STUBS is off).",
+          "503": {
+            "description": "Object storage is not configured or temporarily unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -33062,6 +33082,87 @@
         "title": "ExecutionState",
         "description": "Execution state of a job. It says nothing about whether content passed validation."
       },
+      "ExportCheck": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until the run finishes."
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "False once the creative or its inputs have changed."
+          },
+          "evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated At"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "Image runs: the image that was checked. Null for text runs."
+          },
+          "coverage_gaps": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageGap"
+            },
+            "type": "array",
+            "title": "Coverage Gaps",
+            "description": "What the run could not assess; any gap on a mandatory rule blocks a PASS."
+          }
+        },
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "input_kind",
+          "creative_version",
+          "state",
+          "outcome",
+          "is_current",
+          "evaluated_at",
+          "coverage_gaps"
+        ],
+        "title": "ExportCheck",
+        "description": "The newest stored run of one check of the exported version, as it ended.\n\nA FAIL or NEEDS_REVIEW outcome, an unfinished run and every coverage gap are exported as they\nare: a draft with open findings is still a draft, never an approval."
+      },
       "ExportFormat": {
         "type": "string",
         "enum": [
@@ -33098,7 +33199,8 @@
             "title": "Caption"
           },
           "image": {
-            "$ref": "#/components/schemas/AssetRead"
+            "$ref": "#/components/schemas/AssetRead",
+            "description": "The newest image of the version: generated (origin GENERATED) or an upload attached with POST /creatives/{id}/media (origin CONVERTED)."
           },
           "study_snapshot_version": {
             "type": "integer",
@@ -33129,6 +33231,56 @@
             "type": "string",
             "format": "date-time",
             "title": "Exported At"
+          },
+          "image_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Text",
+            "description": "Text rendered in the image."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Language"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Channel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "post_format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCheck"
+            },
+            "type": "array",
+            "title": "Checks",
+            "description": "The newest stored run of each check (brief, text, image, image_text) of this version, in that order, with outcome and coverage gaps. A check that has not run is left out. Read outcome and is_current before relying on the draft."
           }
         },
         "type": "object",

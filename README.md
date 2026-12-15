@@ -368,7 +368,10 @@ simulated data in the real contract shapes. Brief and caption validation is alwa
 
 With `DEMO_STUBS=false`, generation jobs are the real durable jobs (NRC-6, run by the connector
 worker). Asset reads and `GET /media` use stored images and require configured object storage
-(503 if unavailable); image validation and export still answer `501`. The real media list returns
+(503 if unavailable); image validation still answers `501`. `GET /creatives/{id}/export` is
+real: it bundles the stored text, image (generated, or an attached upload) and each check's
+outcome and coverage gaps, reads stored data only and is never an approval
+(`contracts/examples/nrc11-export.json`). The real media list returns
 only successful generated images in the caller's tenant and permitted studies, with fresh,
 short-lived links. Pass its `next_cursor` unchanged for older images; timestamp ties stay on the
 same page, which may exceed the requested `limit`. Both generation paths use the same gate

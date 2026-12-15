@@ -12,12 +12,13 @@ from app.api.deps import (
     DemoStubsDep,
     IdempotencyKey,
     IfMatch,
+    OptionalStorageDep,
     RequestTime,
     SettingsDep,
     StorageDep,
+    require_storage,
 )
 from app.api.etags import etag, expected_version
-from app.core.errors import FeatureNotAvailableError
 from app.schemas.assets import ExportManifest
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import (
@@ -36,6 +37,7 @@ from app.services import (
     creative_media,
     creative_media_items,
     creatives,
+    draft_export,
     draft_search,
     eligibility,
 )
@@ -272,15 +274,33 @@ async def get_generation_eligibility(
 @router.get(
     "/{creative_id}/export",
     summary="Download the review draft (D5)",
+    description="Defaults to the current version. Bundles the version's text, its newest image "
+    "(generated, or an upload attached with POST /creatives/{id}/media) with a short-lived "
+    "download link, and the newest stored run of each check with its outcome and coverage "
+    "gaps. Reads stored data only: no check runs and no model or provider is called. A FAIL, "
+    "NEEDS_REVIEW or unfinished check is exported as it stands; the draft is never an approval. "
+    "409 EXPORT_NOT_READY means the version has no image yet.",
     responses={
-        404: {"model": ErrorBody},
+        404: {"model": ErrorBody, "description": "Creative or version not found or not permitted."},
         409: {"model": ErrorBody, "description": "EXPORT_NOT_READY: no image for this version."},
-        501: {"model": ErrorBody, "description": "Not implemented yet (DEMO_STUBS is off)."},
+        503: {
+            "model": ErrorBody,
+            "description": "Object storage is not configured or temporarily unavailable.",
+        },
     },
 )
 async def export_creative(
-    creative_id: UUID, ctx: CreativeReader, db: DbSession, stubs: DemoStubsDep
+    creative_id: UUID,
+    ctx: CreativeReader,
+    db: DbSession,
+    stubs: DemoStubsDep,
+    storage: OptionalStorageDep,
+    settings: SettingsDep,
+    version: Annotated[int | None, Query(ge=1, description="Defaults to the current one.")] = None,
 ) -> ExportManifest:
-    if stubs is None:
-        raise FeatureNotAvailableError("Draft export is not implemented yet.")
-    return await stubs.export(db, ctx, creative_id)
+    if stubs is not None:
+        # The local demo keeps its images in memory, so the stored-data export cannot see them.
+        return await stubs.export(db, ctx, creative_id)
+    return await draft_export.export_creative(
+        db, ctx, creative_id, version, require_storage(storage), settings
+    )
