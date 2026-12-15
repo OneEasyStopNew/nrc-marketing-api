@@ -25,6 +25,7 @@ from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
 from app.models import Job
 from app.models.enums import ExecutionState, JobStage, ModelCheckFailure, ValidationInputKind
+from app.schemas.tenancy import StudyFacts
 from app.services import irb_judging, judging, policies, rules, validations
 from app.services.jobs import transition
 from app.services.policy_context import PolicyContextProvider, StoredManifest
@@ -116,6 +117,7 @@ async def run(
                 now,
                 heartbeat,
                 retry_delay,
+                facts=target.facts,
             )
             if outcome is None or isinstance(outcome, float):
                 return outcome
@@ -196,6 +198,8 @@ async def review_text(
     now: datetime,
     heartbeat: Callable[[AsyncSession], Awaitable[None]],
     retry_delay: Callable[[int], float],
+    *,
+    facts: StudyFacts,
 ) -> tuple[rules.ModelReview, validations.Judged] | float | None:
     # The model's verified answers, a failed review to store, a delay before trying again, or
     # None when another path finished the job meanwhile.
@@ -213,6 +217,7 @@ async def review_text(
             text,
             context,
             kind=kind,
+            facts=facts,
             max_output_tokens=settings.validation_model_max_output_tokens,
             max_attempts=settings.validation_model_max_attempts,
             before_call=lambda: heartbeat(db),

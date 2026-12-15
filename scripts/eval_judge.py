@@ -43,18 +43,23 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.config import Settings
 from app.models.enums import PolicyEdgeType, PolicyLanguage, ValidationInputKind
+from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import RuleResultValue
 from app.services import judging
 from app.services.providers.base import ProviderConfigError, ProviderError
 from app.services.providers.bedrock_judge import BedrockTextJudge
 from app.services.providers.text_judge import JudgeAnswer, JudgeReply, JudgeRequest, TextJudge
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
+from scripts.seed_demo import SYNTHETIC_FACTS
 
 DATA = Path(__file__).parent / "data"
 DEFAULT_CASES: Final = DATA / "judge_eval_synthetic.json"
 SCENE_CASES: Final = DATA / "judge_eval_scenes.json"
 DEFAULT_PRICES: Final = DATA / "bedrock_judge_prices.json"
 DEFAULT_BUDGET_USD: Final = Decimal("1.0")
+# The judge is always given a study's approved facts (NRC-94). The evaluation cases are written
+# for the seeded demo study, so its facts are the ones sent with every case.
+EVAL_FACTS: Final = StudyFacts.model_validate(SYNTHETIC_FACTS)
 # Characters per input token for the pre-run estimate: low, so the estimate is on the high side.
 CHARS_PER_TOKEN: Final = 3
 _TOKENS_PER_PRICE_UNIT: Final = 1_000_000
@@ -210,7 +215,9 @@ def worst_case_usd(
     # Every answer at the output cap, and input counted generously from its characters.
     total = Decimal(0)
     for case in cases.cases:
-        request = judging.build_request(case.text, case.input_kind, context, max_output_tokens)
+        request = judging.build_request(
+            case.text, case.input_kind, context, max_output_tokens, facts=EVAL_FACTS
+        )
         input_tokens = math.ceil(len(request.system + request.user) / CHARS_PER_TOKEN)
         total += input_tokens * price.input + max_output_tokens * price.output
     return total / _TOKENS_PER_PRICE_UNIT
@@ -340,7 +347,9 @@ async def evaluate_model(
     for case in cases.cases:
         if spend.exhausted:
             break
-        request = judging.build_request(case.text, case.input_kind, context, max_output_tokens)
+        request = judging.build_request(
+            case.text, case.input_kind, context, max_output_tokens, facts=EVAL_FACTS
+        )
         result = CaseResult(case_id=case.id, valid=False)
         started = time.monotonic()
         try:

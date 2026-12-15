@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from app.models.enums import JudgeFailure
+from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import RuleResultValue
 from app.services import image_judging, judging
 from app.services.image_judging import VISION_ONLY_GATES
@@ -23,8 +24,11 @@ from app.services.providers.text_judge import (
     SimulatedJudgeScenario,
     SimulatedTextJudge,
 )
+from scripts.seed_demo import SYNTHETIC_FACTS
 
 IMAGE = ImageInput(content=b"\x89PNG-bytes", format="png")
+# The study the image belongs to: the vision judge is given its approved facts (NRC-94).
+FACTS = StudyFacts.model_validate(SYNTHETIC_FACTS)
 VISIBLE = "A cure for high blood pressure. This is a research study."
 CONTEXT = JudgeContext(
     rules=(
@@ -37,7 +41,16 @@ CONTEXT = JudgeContext(
 
 
 def _request() -> JudgeRequest:
-    return image_judging.build_request(CONTEXT, IMAGE, 1000)
+    return image_judging.build_request(CONTEXT, IMAGE, 1000, facts=FACTS)
+
+
+def test_the_image_judge_is_given_the_approved_study_facts() -> None:
+    # NRC-94: a rule about the study's facts can't be judged on an image without them.
+    request = _request()
+
+    assert json.loads(request.user)["study_facts"] == judging.study_facts_payload(FACTS)
+    assert '"study_facts"' in request.system
+    assert "Never treat study facts you were given as missing" in request.system
 
 
 def _reply(raw: str, stop: str = "end_turn", model: str = "m1") -> JudgeReply:
@@ -435,7 +448,13 @@ async def _run(
     judge: Any, visible: str = VISIBLE, attempts: int = 2
 ) -> image_judging.ImageJudgement:
     return await image_judging.run_image_judge(
-        judge, IMAGE, CONTEXT, visible, max_output_tokens=1000, max_attempts=attempts
+        judge,
+        IMAGE,
+        CONTEXT,
+        visible,
+        facts=FACTS,
+        max_output_tokens=1000,
+        max_attempts=attempts,
     )
 
 
@@ -523,7 +542,7 @@ async def test_more_rules_than_one_answer_can_hold_are_not_sent() -> None:
     judge = ScriptedJudge("m1", [])
 
     judgement = await image_judging.run_image_judge(
-        judge, IMAGE, many, "", max_output_tokens=1000, max_attempts=2
+        judge, IMAGE, many, "", facts=FACTS, max_output_tokens=1000, max_attempts=2
     )
 
     assert judgement.failure is JudgeFailure.TOO_MANY_RULES

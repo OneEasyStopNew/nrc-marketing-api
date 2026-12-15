@@ -561,6 +561,7 @@ async def _review(
             ctx.current(),
             tools.heartbeat,
             tools.retry_delay,
+            facts=ctx.target.facts,
         )
         if outcome is None or isinstance(outcome, float):
             return outcome
@@ -623,6 +624,7 @@ async def _vision_review(
             image,
             context,
             text,
+            facts=ctx.target.facts,
             max_output_tokens=ctx.settings.validation_model_max_output_tokens,
             max_attempts=ctx.settings.validation_model_max_attempts,
             before_call=lambda: tools.heartbeat(db),

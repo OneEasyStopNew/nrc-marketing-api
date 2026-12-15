@@ -144,7 +144,9 @@ def test_every_case_is_sent_under_the_instructions_of_its_own_field() -> None:
     context = eval_judge.judge_context(load_synthetic_graph(), cases.rules)
 
     for case in cases.cases:
-        request = judging.build_request(case.text, case.input_kind, context, 1000)
+        request = judging.build_request(
+            case.text, case.input_kind, context, 1000, facts=eval_judge.EVAL_FACTS
+        )
         assert request.system == judging.system_prompt(case.input_kind), case.id
 
 
