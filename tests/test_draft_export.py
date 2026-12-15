@@ -79,8 +79,13 @@ async def _create(
 
 
 async def _store_generated(
-    connection: AsyncConnection, tenant: SeededTenant, creative_id: str, version: int
+    connection: AsyncConnection,
+    tenant: SeededTenant,
+    creative_id: str,
+    version: int,
+    created_at: datetime | None = None,
 ) -> str:
+    # created_at is explicit where a test stores two images: now() is fixed per transaction.
     async with _session(connection) as db:
         await bind_tenant(db, tenant.tenant_id)
         job = Job(
@@ -114,6 +119,7 @@ async def _store_generated(
             provider="simulator",
             model="simulated-image",
             created_by="creator-a",
+            created_at=created_at or datetime.now(UTC),
         )
         db.add(asset)
         await db.commit()
@@ -421,11 +427,14 @@ async def test_an_image_check_of_an_older_image_is_marked_as_not_the_exported_on
     auth: AuthHeaders,
 ) -> None:
     created = await _create(client, auth, world.a)
-    checked = await _store_generated(connection, world.a, created["id"], 1)
+    now = datetime.now(UTC)
+    checked = await _store_generated(
+        connection, world.a, created["id"], 1, created_at=now - timedelta(minutes=5)
+    )
     await _store_run(
         connection, world.a, created["id"], ValidationInputKind.IMAGE, asset_id=checked
     )
-    exported = await _store_generated(connection, world.a, created["id"], 1)
+    exported = await _store_generated(connection, world.a, created["id"], 1, created_at=now)
 
     response = await _export(client, auth, world.a, created["id"])
 
@@ -456,14 +465,21 @@ async def test_an_image_check_of_the_exported_image_says_so_and_text_checks_say_
     assert flags == {"brief": None, "image": True}
 
 
-async def test_missing_object_storage_is_503(
+@pytest.fixture
+def without_storage(
     app_overrides: dict[Callable[..., object], Callable[..., object]],
+) -> None:
+    # Requested before `client`, which reads the overrides when it builds the app.
+    app_overrides[get_optional_storage] = lambda: None
+
+
+async def test_missing_object_storage_is_503(
+    without_storage: None,
     client: httpx.AsyncClient,
     connection: AsyncConnection,
     world: World,
     auth: AuthHeaders,
 ) -> None:
-    app_overrides[get_optional_storage] = lambda: None
     created = await _create(client, auth, world.a)
     await _store_generated(connection, world.a, created["id"], 1)
 
