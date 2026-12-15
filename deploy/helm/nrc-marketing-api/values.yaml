@@ -108,6 +108,9 @@ worker:
   name: ""
   # One worker is enough for the demo load; leases make more replicas safe.
   replicas: 1
+  # true runs the connector worker on the media worker's image (docker build --target worker),
+  # which has ffmpeg. Needed while VIDEO_MODELS or VIDEO_VALIDATION_MODE is set.
+  mediaWorkerImage: false
   serviceAccount:
     create: true
     name: nrc-marketing-worker
