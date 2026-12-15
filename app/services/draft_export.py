@@ -71,18 +71,13 @@ async def _checks(
     if not runs:
         return []
     # One query for the stored results of all runs (at most one per input kind).
-    results = dict(
-        (
-            await db.execute(
-                select(ValidationRun.id, ValidationRun.result).where(
-                    ValidationRun.tenant_id == ctx.tenant_id,
-                    ValidationRun.id.in_([run.validation_run_id for run in runs]),
-                )
-            )
+    rows = await db.execute(
+        select(ValidationRun.id, ValidationRun.result).where(
+            ValidationRun.tenant_id == ctx.tenant_id,
+            ValidationRun.id.in_([run.validation_run_id for run in runs]),
         )
-        .tuples()
-        .all()
     )
+    results = {run_id: result for run_id, result in rows.all()}
     return [
         ExportCheck(**run.model_dump(), coverage_gaps=_gaps(results.get(run.validation_run_id)))
         for run in runs
