@@ -382,11 +382,21 @@ jobs:
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" > "$staging"
           expect "no channel Secrets annotation without a hash" \
             '[select(.kind == "Deployment") | .spec.template.metadata.annotations."checksum/channel-secrets" // "none"] | unique | join(",")' none
-          # Other environments can leave the media and policy workers out.
+          # The real staging values with the media worker switched off: the connector worker
+          # asks for the worker image (video is on), so the render is refused instead of
+          # falling back to the API image, which has no ffprobe (Vishnu, #147).
+          refuses "worker.mediaWorkerImage is true but mediaWorker.enabled is false" \
+            -f "$chart/values-staging.yaml" "${images[@]}" --set mediaWorker.enabled=false
+          # Other environments can leave the media and policy workers out, with the connector
+          # worker on the API image.
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
-            --set mediaWorker.enabled=false --set policyWorker.enabled=false > "$staging"
+            --set mediaWorker.enabled=false --set policyWorker.enabled=false \
+            --set worker.mediaWorkerImage=false > "$staging"
           expect "no media or policy worker when disabled" \
             '[select(.kind == "Deployment") | .metadata.name] | sort | join(",")' connector-worker,marketing-api
+          expect "connector worker on the API image without the media worker" \
+            '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec.template.spec.containers[0].image] | join(",")' \
+            694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api:ci
 
       # Production (values-production.yaml) renders as it is, placeholders included: the deploy
       # refuses them (scripts/check_placeholders.py), the render checks the rest.
@@ -420,6 +430,10 @@ jobs:
           expect "production images from the nrc-prod repositories" \
             '[select(.kind == "Deployment") | .spec.template.spec.containers[0].image] | unique | sort | join(",")' \
             "694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/marketing-api:ci,694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/media-worker:ci-worker"
+          # Video is off in production, so the connector worker stays on the API image.
+          expect "production connector worker runs the API image (video off)" \
+            '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec.template.spec.containers[0].image] | join(",")' \
+            694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/marketing-api:ci
           expect "production modes in the ConfigMap" \
             '[select(.kind == "ConfigMap") | .data | .APP_ENV + " " + .PUBLISHING_MODE + " " + .ADS_MODE + " " + .GENERATION_MODE + " " + .AD_SPEND_SYNC_ENABLED] | join(",")' \
             "production live off live false"

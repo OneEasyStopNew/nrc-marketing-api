@@ -45,8 +45,13 @@ spec:
           # The worker image (ffmpeg) when video is on: video validation samples frames with
           # ffmpeg and every finished clip is probed with ffprobe, and the worker refuses to start
           # without it while VIDEO_MODELS is set (app.workers.connector).
-          # Only while the media worker is deployed, since its image is built for it.
-          image: {{ if and .Values.worker.mediaWorkerImage .Values.mediaWorker.enabled }}{{ include "nrc.mediaWorkerImage" . }}{{ else }}{{ include "nrc.image" . }}{{ end }}
+          # The worker image is built for the media worker, so asking for it without the media
+          # worker is refused at render time (Vishnu, #147): falling back to the API image would
+          # render fine and then leave a connector that refuses to start.
+          {{- if and .Values.worker.mediaWorkerImage (not .Values.mediaWorker.enabled) }}
+          {{- fail "worker.mediaWorkerImage is true but mediaWorker.enabled is false: the connector worker needs the worker image (ffmpeg, ffprobe) while video is on. Enable the media worker, or set worker.mediaWorkerImage=false and clear VIDEO_MODELS." }}
+          {{- end }}
+          image: {{ if .Values.worker.mediaWorkerImage }}{{ include "nrc.mediaWorkerImage" . }}{{ else }}{{ include "nrc.image" . }}{{ end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           # Leases outbox events from the database; no HTTP port, so no probes. A crash restarts
           # the container and an expired lease is picked up again.

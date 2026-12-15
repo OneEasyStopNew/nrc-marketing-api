@@ -518,7 +518,7 @@ def test_real_staging_chart_is_read_as_live(tmp_path: Path) -> None:
 
     modes = {mode.setting: mode.value for mode in report.deployment.providers}
     assert modes["VALIDATION_MODEL_MODE"] == "live"
-    # Embeddings and video are on for staging (Firoz, 15 Dec).
+    # Embeddings are on for staging: the active rulebook has an index (see values-staging.yaml).
     assert modes["EMBEDDING_MODE"] == "live"
     assert report.deployment.app_env == "staging"
     assert all(item.pinned is not False for item in report.deployment.pinned)
