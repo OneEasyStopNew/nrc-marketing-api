@@ -612,6 +612,9 @@ async def _vision_review(
         validations.judged_rules(open_rules),
         stored.manifest.evidence,
         stored.manifest.exceptions,
+        # The clauses search matched to the OCR text belong to the text judge: shown to the
+        # vision judge, a model answers their rules too.
+        include_matches=False,
     )
     try:
         judgement = await image_judging.run_image_judge(
@@ -662,9 +665,19 @@ def _with_regions(
             finding.rule_id in vision_answers
             and vision_answers[finding.rule_id].result is RuleResultValue.FAIL
         ):
-            region = image_judging.region_of(vision_answers[finding.rule_id])
+            answer = vision_answers[finding.rule_id]
+            # Words the finding quotes have exact OCR boxes; the model's own box is only a guess,
+            # kept for what has no words (a picture).
+            region = image_judging.quoted_region(answer, read)
             if region is not None:
-                update = {"image_region": region, "region_source": RegionSource.MODEL_ESTIMATE}
+                update = {"image_region": region, "region_source": RegionSource.OCR}
+            else:
+                region = image_judging.region_of(answer)
+                if region is not None:
+                    update = {
+                        "image_region": region,
+                        "region_source": RegionSource.MODEL_ESTIMATE,
+                    }
         findings.append(finding.model_copy(update=update) if update else finding)
     return replace(evaluation, findings=findings)
 

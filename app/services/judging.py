@@ -45,7 +45,8 @@ from app.services.providers.text_judge import (
 PROMPT_TEMPLATE_VERSION: Final = "judge-prompt-v3"
 # The vision judge's prompt (app.services.image_judging.IMAGE_SYSTEM_PROMPT), recorded on each
 # image run and part of its reuse key. Change it whenever that prompt or its answer layout changes.
-IMAGE_PROMPT_TEMPLATE_VERSION: Final = "image-judge-prompt-v1"
+# v2: the prompt's evidence holds only the asked rules' own clauses (no search matches).
+IMAGE_PROMPT_TEMPLATE_VERSION: Final = "image-judge-prompt-v2"
 # Bounds on what one prompt carries: the rules' own evidence first, then search matches.
 MAX_EVIDENCE_ITEMS: Final = 40
 MAX_EXCERPT_CHARS: Final = 600
@@ -187,14 +188,21 @@ def judge_context(
     rules: Sequence[JudgedRule],
     evidence: Sequence[EvidenceItem],
     exceptions: Sequence[ExceptionItem],
+    *,
+    include_matches: bool = True,
 ) -> JudgeContext:
     # The evidence and applicable exceptions for these rules, from the run's context manifest,
-    # bounded for one prompt.
+    # bounded for one prompt. include_matches=False leaves out the clauses that search matched to
+    # the text for other rules: the vision judge shown them answers those rules too.
     rule_keys = {rule.node_key for rule in rules}
     rule_ids = {rule.rule_id for rule in rules}
     own = [item for item in evidence if any(p and p[0] in rule_keys for p in item.paths)]
     own_keys = {item.node_key for item in own}
-    found = [item for item in evidence if item.matches and item.node_key not in own_keys]
+    found = [
+        item
+        for item in evidence
+        if include_matches and item.matches and item.node_key not in own_keys
+    ]
     excerpts = {
         item.node_key: item.excerpt[:MAX_EXCERPT_CHARS]
         for item in [*own, *found][:MAX_EVIDENCE_ITEMS]

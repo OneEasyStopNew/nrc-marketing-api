@@ -26,6 +26,7 @@ from app.schemas.validations import ImageRegion, RuleResultValue
 from app.services import judging
 from app.services.judging import InvalidJudgeAnswerError, JudgeContext
 from app.services.providers import text_judge
+from app.services.providers.ocr import OcrResult
 from app.services.providers.text_judge import (
     ImageAnswer,
     ImageInput,
@@ -118,14 +119,27 @@ def verify(
         answer = ImageAnswer.model_validate_json(judging.unfenced(reply.raw))
     except ValidationError:
         raise InvalidJudgeAnswerError(JudgeFailure.MALFORMED) from None
-    ids = [result.rule_id for result in answer.results]
-    if len(ids) != len(set(ids)) or set(ids) != set(request.rule_ids):
+    asked = set(request.rule_ids)
+    # An answer for a rule that was not asked is dropped, not fatal: a model shown other rules'
+    # clauses answers them too (Mistral Large 3, staging 15 Dec), and an unused answer can never
+    # turn into a PASS. A missing or repeated rule still voids the answer.
+    results = [result for result in answer.results if result.rule_id in asked]
+    ids = [result.rule_id for result in results]
+    if len(ids) != len(set(ids)) or set(ids) != asked:
         raise InvalidJudgeAnswerError(JudgeFailure.WRONG_RULES)
+    if len(results) != len(answer.results):
+        # Ids and counts only: never the answer's text.
+        logger.warning(
+            "image judge answered rules that were not asked model=%s dropped=%d ids=%s",
+            reply.model_id,
+            len(answer.results) - len(results),
+            sorted({r.rule_id for r in answer.results if r.rule_id not in asked}),
+        )
     # Padded with spaces, so a quote must match whole words ("cure" is not in "secure").
     visible = f" {' '.join(_words(visible_text))} "
-    for result in answer.results:
+    for result in results:
         _check(result, context, visible)
-    return {result.rule_id: result for result in answer.results}
+    return {result.rule_id: result for result in results}
 
 
 def _check(result: ImageRuleAnswer, context: JudgeContext, visible: str) -> None:
@@ -156,6 +170,38 @@ def region_of(answer: ImageRuleAnswer) -> ImageRegion | None:
         region = estimated_region(finding.box)
         if region is not None:
             return region
+    return None
+
+
+def quoted_region(answer: ImageRuleAnswer, read: OcrResult) -> ImageRegion | None:
+    """The box of the first finding whose quote OCR read, from the OCR words; None when no finding
+    has a quote found as whole words in the OCR text (a picture, or a quote OCR read differently).
+
+    A model's own box is a guess and is often far off; the words it quotes have exact boxes.
+    """
+    text = read.text()
+    for finding in answer.findings:
+        if finding.excerpt is None:
+            continue
+        span = _quote_span(finding.excerpt, text)
+        if span is not None:
+            region = read.region_of(*span)
+            if region is not None:
+                return region
+    return None
+
+
+def _quote_span(quote: str, text: str) -> tuple[int, int] | None:
+    # [start, end) code-point offsets in text of the quote's words, matched whole and in order,
+    # ignoring case and punctuation (as verify does), first occurrence.
+    wanted = _words(quote)
+    if not wanted:
+        return None
+    found = [(m.start(), m.end(), m.group().casefold()) for m in _WORD.finditer(text)]
+    for first in range(len(found) - len(wanted) + 1):
+        window = found[first : first + len(wanted)]
+        if [word for _, _, word in window] == wanted:
+            return window[0][0], window[-1][1]
     return None
 
 

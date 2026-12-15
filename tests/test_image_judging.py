@@ -12,6 +12,7 @@ from app.services import image_judging, judging
 from app.services.image_judging import VISION_ONLY_GATES
 from app.services.judging import JudgeContext, JudgedRule
 from app.services.providers.base import ProviderConfigError, ProviderError
+from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.text_judge import (
     FallbackTextJudge,
     ImageInput,
@@ -183,15 +184,142 @@ def test_an_exception_of_the_rule_is_accepted_for_not_applicable() -> None:
     assert _verify(raw)["REC-06"].result is RuleResultValue.NOT_APPLICABLE
 
 
-@pytest.mark.parametrize(
-    "rules", [["REC-09"], ["REC-09", "REC-06", "REC-01"], ["REC-09", "REC-09"]]
-)
-def test_a_missing_extra_or_repeated_rule_is_invalid(rules: list[str]) -> None:
-    raw = json.dumps(
+def _results(rules: list[str]) -> str:
+    return json.dumps(
         {"results": [{"rule_id": r, "result": "PASS", "explanation": "ok"} for r in rules]}
     )
 
-    assert _failure(raw) is JudgeFailure.WRONG_RULES
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        ["REC-09"],
+        ["REC-09", "REC-09"],
+        ["REC-09", "REC-06", "REC-06"],
+        # An extra rule does not make up for a missing one.
+        ["REC-09", "REC-01"],
+    ],
+)
+def test_a_missing_or_repeated_rule_is_invalid(rules: list[str]) -> None:
+    assert _failure(_results(rules)) is JudgeFailure.WRONG_RULES
+
+
+def test_an_answer_for_a_rule_that_was_not_asked_is_dropped_not_fatal(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Mistral Large 3 answered every rule of the clauses it was shown, not only the ones asked
+    # (staging, 15 Dec). The asked rules' answers are good; the extra one is never used.
+    with caplog.at_level("WARNING", logger="app.services.image_judging"):
+        answers = _verify(_results(["REC-09", "REC-01", "REC-06", "REC-02"]))
+
+    assert set(answers) == {"REC-09", "REC-06"}
+    message = " ".join(record.getMessage() for record in caplog.records)
+    assert "dropped=2" in message
+    assert "REC-01" in message
+    assert "REC-02" in message
+
+
+def test_an_answer_for_every_asked_rule_logs_nothing_dropped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING", logger="app.services.image_judging"):
+        _verify(_results(["REC-09", "REC-06"]))
+
+    assert not caplog.records
+
+
+def test_an_extra_answer_is_not_checked_against_the_context() -> None:
+    # An unasked answer that cites unknown evidence would otherwise void the asked ones.
+    raw = json.dumps(
+        {
+            "results": [
+                {"rule_id": "REC-09", "result": "PASS", "explanation": "ok"},
+                {"rule_id": "REC-06", "result": "PASS", "explanation": "ok"},
+                {
+                    "rule_id": "REC-01",
+                    "result": "PASS",
+                    "explanation": "ok",
+                    "evidence_node_keys": ["NOT-IN-CONTEXT"],
+                },
+            ]
+        }
+    )
+
+    assert set(_verify(raw)) == {"REC-09", "REC-06"}
+
+
+# ---- where a vision finding is placed
+
+
+def _ocr() -> OcrResult:
+    # "Guaranteed lower blood pressure" on row 0, "Guaranteed" again on row 2.
+    def row(index: int, line: str) -> tuple[OcrWord, ...]:
+        return tuple(
+            OcrWord(word, (0.1 * n, 0.1 * index, 0.1 * n + 0.08, 0.1 * index + 0.05), 99.0)
+            for n, word in enumerate(line.split(), start=1)
+        )
+
+    return OcrResult(
+        lines=(
+            row(0, "Guaranteed lower blood pressure"),
+            row(1, "Join our study today"),
+            row(2, "Guaranteed results"),
+        ),
+        engine_version="test-ocr",
+    )
+
+
+def _fail(*findings: dict[str, Any]) -> ImageRuleAnswer:
+    raw = _answer(result="FAIL", findings=list(findings))
+    answers: dict[str, ImageRuleAnswer] = _verify(raw, visible=_ocr().text())
+    return answers["REC-09"]
+
+
+def test_a_quote_the_ocr_read_is_placed_by_the_ocr_words() -> None:
+    answer = _fail({"excerpt": "lower blood", "box": [0.1, 0.8, 0.9, 0.95]})
+
+    region = image_judging.quoted_region(answer, _ocr())
+
+    assert region is not None
+    # Words 2 and 3 of row 0, not the model's box.
+    assert (region.x, region.y) == pytest.approx((0.2, 0.0))
+    assert (region.width, region.height) == pytest.approx((0.18, 0.05))
+
+
+def test_a_quote_found_twice_is_placed_at_its_first_place() -> None:
+    region = image_judging.quoted_region(_fail({"excerpt": "Guaranteed"}), _ocr())
+
+    assert region is not None
+    assert region.y == pytest.approx(0.0)
+
+
+def test_a_quote_is_matched_on_whole_words_ignoring_case_and_punctuation() -> None:
+    region = image_judging.quoted_region(_fail({"excerpt": "JOIN, our STUDY"}), _ocr())
+
+    assert region is not None
+    assert region.y == pytest.approx(0.1)
+
+
+def test_a_finding_without_a_quote_has_no_ocr_place() -> None:
+    answer = _fail({"box": [0.2, 0.2, 0.6, 0.6]})
+
+    assert image_judging.quoted_region(answer, _ocr()) is None
+
+
+def test_a_quote_that_is_only_part_of_a_word_has_no_ocr_place() -> None:
+    # The quote passed verification against another text; "ure" is no word of this image.
+    answer = _verify(_answer(result="FAIL", findings=[{"excerpt": "ure"}]), visible="ure")["REC-09"]
+
+    assert image_judging.quoted_region(answer, _ocr()) is None
+
+
+def test_the_first_finding_with_an_ocr_place_wins() -> None:
+    answer = _fail({"box": [0.2, 0.2, 0.6, 0.6]}, {"excerpt": "Join our"})
+
+    region = image_judging.quoted_region(answer, _ocr())
+
+    assert region is not None
+    assert region.y == pytest.approx(0.1)
 
 
 def test_a_quote_must_be_whole_words_of_the_ocr_text() -> None:
