@@ -209,7 +209,7 @@ def test_an_answer_for_a_rule_that_was_not_asked_is_dropped_not_fatal(
 ) -> None:
     # Mistral Large 3 answered every rule of the clauses it was shown, not only the ones asked
     # (staging, 15 Dec). The asked rules' answers are good; the extra one is never used.
-    with caplog.at_level("WARNING", logger="app.services.image_judging"):
+    with caplog.at_level("INFO", logger="app.services.image_judging"):
         answers = _verify(_results(["REC-09", "REC-01", "REC-06", "REC-02"]))
 
     assert set(answers) == {"REC-09", "REC-06"}
@@ -222,7 +222,7 @@ def test_an_answer_for_a_rule_that_was_not_asked_is_dropped_not_fatal(
 def test_an_answer_for_every_asked_rule_logs_nothing_dropped(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    with caplog.at_level("WARNING", logger="app.services.image_judging"):
+    with caplog.at_level("INFO", logger="app.services.image_judging"):
         _verify(_results(["REC-09", "REC-06"]))
 
     assert not caplog.records
@@ -288,6 +288,25 @@ def test_a_quote_the_ocr_read_is_placed_by_the_ocr_words() -> None:
 
 def test_a_quote_found_twice_is_placed_at_its_first_place() -> None:
     region = image_judging.quoted_region(_fail({"excerpt": "Guaranteed"}), _ocr())
+
+    assert region is not None
+    assert region.y == pytest.approx(0.0)
+
+
+def test_a_quote_found_twice_is_placed_at_the_place_nearest_the_models_box() -> None:
+    # The model means the second "Guaranteed" (row 2, y 0.2); its box is near that row.
+    answer = _fail({"excerpt": "Guaranteed", "box": [0.1, 0.18, 0.5, 0.28]})
+
+    region = image_judging.quoted_region(answer, _ocr())
+
+    assert region is not None
+    assert region.y == pytest.approx(0.2)
+
+
+def test_a_quote_found_twice_ignores_a_box_that_is_not_a_box() -> None:
+    answer = _fail({"excerpt": "Guaranteed", "box": [5, 5, 6, 6]})
+
+    region = image_judging.quoted_region(answer, _ocr())
 
     assert region is not None
     assert region.y == pytest.approx(0.0)

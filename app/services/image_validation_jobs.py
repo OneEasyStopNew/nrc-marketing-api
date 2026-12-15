@@ -12,7 +12,8 @@ report (NRC-40) queues the same job for a client creative version's upload. Here
    finding's text span back to the words' boxes (region_source ocr);
 4. asks the vision judge about every semantic rule the code left open (the imagery rules, which only
    it judges, and the text rules, a second opinion on the picture), the stricter answer winning;
-   its findings carry the model's box as an estimate (region_source model_estimate);
+   a finding that quotes words OCR read is placed by those words (region_source ocr), any other
+   carries the model's box as an estimate (region_source model_estimate);
 5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction,
    with the text OCR read (result.ocr: validation-only cross-media checks read it with the
    caption).

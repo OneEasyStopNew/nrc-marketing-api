@@ -129,7 +129,9 @@ def verify(
         raise InvalidJudgeAnswerError(JudgeFailure.WRONG_RULES)
     if len(results) != len(answer.results):
         # Ids and counts only: never the answer's text.
-        logger.warning(
+        # INFO, not WARNING: one model does this on ordinary images, so an alert on warnings
+        # would fire on normal runs; the stored run still holds only the asked rules' answers.
+        logger.info(
             "image judge answered rules that were not asked model=%s dropped=%d ids=%s",
             reply.model_id,
             len(answer.results) - len(results),
@@ -177,32 +179,49 @@ def quoted_region(answer: ImageRuleAnswer, read: OcrResult) -> ImageRegion | Non
     """The box of the first finding whose quote OCR read, from the OCR words; None when no finding
     has a quote found as whole words in the OCR text (a picture, or a quote OCR read differently).
 
-    A model's own box is a guess and is often far off; the words it quotes have exact boxes.
+    A model's own box is a guess and is often far off; the words it quotes have exact boxes. When
+    the quote appears more than once, the occurrence nearest the model's box is taken (the first
+    one when the model gave no usable box).
     """
     text = read.text()
     for finding in answer.findings:
         if finding.excerpt is None:
             continue
-        span = _quote_span(finding.excerpt, text)
-        if span is not None:
-            region = read.region_of(*span)
-            if region is not None:
-                return region
+        regions = [
+            region
+            for span in _quote_spans(finding.excerpt, text)
+            if (region := read.region_of(*span)) is not None
+        ]
+        if regions:
+            return _nearest(regions, estimated_region(finding.box))
     return None
 
 
-def _quote_span(quote: str, text: str) -> tuple[int, int] | None:
-    # [start, end) code-point offsets in text of the quote's words, matched whole and in order,
-    # ignoring case and punctuation (as verify does), first occurrence.
+def _nearest(regions: list[ImageRegion], guess: ImageRegion | None) -> ImageRegion:
+    if guess is None:
+        return regions[0]
+
+    def distance(region: ImageRegion) -> float:
+        dx = (region.x + region.width / 2) - (guess.x + guess.width / 2)
+        dy = (region.y + region.height / 2) - (guess.y + guess.height / 2)
+        return dx * dx + dy * dy
+
+    return min(regions, key=distance)
+
+
+def _quote_spans(quote: str, text: str) -> list[tuple[int, int]]:
+    # [start, end) code-point offsets in text of each place the quote's words occur, matched whole
+    # and in order, ignoring case and punctuation (as verify does).
     wanted = _words(quote)
     if not wanted:
-        return None
+        return []
     found = [(m.start(), m.end(), m.group().casefold()) for m in _WORD.finditer(text)]
+    spans = []
     for first in range(len(found) - len(wanted) + 1):
         window = found[first : first + len(wanted)]
         if [word for _, _, word in window] == wanted:
-            return window[0][0], window[-1][1]
-    return None
+            spans.append((window[0][0], window[-1][1]))
+    return spans
 
 
 def estimated_region(box: Sequence[float] | None) -> ImageRegion | None:
