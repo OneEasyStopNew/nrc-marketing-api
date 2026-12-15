@@ -371,7 +371,7 @@ async def test_a_clean_image_passes_and_the_run_records_its_pins(
     assert run.judge_attempts == 1
     assert (run.vision_model_id, run.vision_prompt_version) == (
         "image-model",
-        "image-judge-prompt-v2",
+        "image-judge-prompt-v3",
     )
     assert run.vision_attempts == 1
     assert run.source_run_id is None

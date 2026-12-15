@@ -85,6 +85,12 @@ env:
   # (app.services.providers.pinned_video_models); Wan 2.7 is the default.
   VIDEO_MODEL: wan/v2.7/text-to-video
   VIDEO_MODELS: wan/v2.7/text-to-video,alibaba/wan-3.0/text-to-video,kling-video/v3.0/std/text-to-video,kling-video/v3.0/pro/text-to-video,kling-video/v4.0-flash/text-to-video,kling-video/v4.0/text-to-video,bytedance/seedance-2.0/text-to-video
+  # The video allowance (Prabhu, 15 Dec). The app default is 30 credits at 10 a clip, 3 clips per
+  # organisation in 24 hours, which the 15 Dec walkthrough used up. 300 allows 30 clips, and two
+  # may be made at once. The US$2.50 per-clip cap and the provider balance still bound spend.
+  # Production sets neither, so it keeps the defaults.
+  VIDEO_DAILY_CREDIT_CEILING_PER_TENANT: "300"
+  VIDEO_MAX_ACTIVE_JOBS_PER_TENANT: "2"
   VIDEO_VALIDATION_MODE: live
   BEDROCK_VIDEO_MODEL_ID: us.twelvelabs.pegasus-1-5-v1:0
   # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as

@@ -12,8 +12,9 @@ from app.models.enums import (
     PolicyNodeType,
     ValidationInputKind,
 )
+from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import RuleResultValue
-from app.services import judging
+from app.services import judging, video_judging
 from app.services.judging import JudgeContext, JudgedRule
 from app.services.policy_context.manifest import (
     EvidenceItem,
@@ -31,8 +32,11 @@ from app.services.providers.text_judge import (
     SimulatedTextJudge,
 )
 from app.services.validations import JOB_KIND_BY_INPUT
+from scripts.seed_demo import SYNTHETIC_FACTS
 
 KIND = ValidationInputKind.TEXT
+# The study the checked texts belong to: every judge call is given its approved facts (NRC-94).
+FACTS = StudyFacts.model_validate(SYNTHETIC_FACTS)
 TEXT = "🙂 Guaranteed relief for adults in a research study."
 RULES = (
     JudgedRule("REC-01", "REC-01", "No efficacy claims", "Never say the treatment works."),
@@ -46,7 +50,7 @@ CONTEXT = JudgeContext(
 
 
 def _request(text: str = TEXT) -> JudgeRequest:
-    return judging.build_request(text, KIND, CONTEXT, max_output_tokens=1000)
+    return judging.build_request(text, KIND, CONTEXT, max_output_tokens=1000, facts=FACTS)
 
 
 def _reply(raw: str, stop_reason: str = "end_turn") -> JudgeReply:
@@ -82,12 +86,14 @@ def test_the_prompt_does_not_tell_the_model_a_scene_is_unreadable() -> None:
     # copy" and "when you are unsure", and a model read a scene description as exactly that, so
     # a clean brief could never pass.
     for kind in (ValidationInputKind.BRIEF, ValidationInputKind.TEXT):
-        system = judging.build_request(SCENE, kind, CONTEXT, 1000).system.lower()
+        system = judging.build_request(SCENE, kind, CONTEXT, 1000, facts=FACTS).system.lower()
 
         assert "marketing copy" not in system
         assert "including when you are unsure" not in system
         assert "nothing to do with a rule passes" in system
-    brief = judging.build_request(SCENE, ValidationInputKind.BRIEF, CONTEXT, 1000).system
+    brief = judging.build_request(
+        SCENE, ValidationInputKind.BRIEF, CONTEXT, 1000, facts=FACTS
+    ).system
     assert "scene with nothing relevant to a rule passes that rule" in brief
 
 
@@ -95,14 +101,49 @@ def test_the_prompt_still_sends_empty_or_meaningless_text_to_unable_to_assess() 
     # The first live run of v2 passed gibberish on every rule (no rule is broken by words that
     # mean nothing), which would label meaningless copy as passed.
     for kind in (ValidationInputKind.BRIEF, ValidationInputKind.TEXT):
-        system = judging.build_request("x", kind, CONTEXT, 1000).system
+        system = judging.build_request("x", kind, CONTEXT, 1000, facts=FACTS).system
 
         assert "empty, or random characters or words that mean nothing" in system
         assert "answer UNABLE_TO_ASSESS for every rule" in system
 
 
 def test_the_prompt_version_is_the_one_that_says_so() -> None:
-    assert judging.PROMPT_TEMPLATE_VERSION == "judge-prompt-v3"
+    assert judging.PROMPT_TEMPLATE_VERSION == "judge-prompt-v4"
+
+
+def test_the_text_judge_is_given_the_approved_study_facts() -> None:
+    # NRC-94: the NRC IPB bundle has the model judge the study-facts rule (FACT-01). Without the
+    # facts every caption came back "not assessed" on it, so no caption could pass.
+    request = judging.build_request(SCENE, ValidationInputKind.TEXT, CONTEXT, 1000, facts=FACTS)
+
+    shown = json.loads(request.user)["study_facts"]
+    assert shown == judging.study_facts_payload(FACTS)
+    assert shown["condition"] == FACTS.condition
+    assert shown["sites"] == FACTS.sites
+    assert (shown["min_age"], shown["max_age"]) == (FACTS.min_age, FACTS.max_age)
+    assert shown["compensation_statement"] == FACTS.compensation_statement
+    # Only what a post may say: nothing about the sponsor, the IRB terms or the protocol.
+    assert not {"sponsor", "irb_terms", "protocol_number"} & shown.keys()
+    assert '"study_facts"' in request.system
+    assert "Never treat study facts you were given as missing" in request.system
+
+
+def test_other_study_facts_make_another_request() -> None:
+    # The facts are part of what the judge is asked, so a study with other ages or sites is
+    # judged on its own facts, never on another study's.
+    other = FACTS.model_copy(update={"min_age": 21, "sites": ["Tamarac"]})
+
+    first = judging.build_request(SCENE, ValidationInputKind.TEXT, CONTEXT, 1000, facts=FACTS)
+    second = judging.build_request(SCENE, ValidationInputKind.TEXT, CONTEXT, 1000, facts=other)
+
+    assert first.user != second.user
+    assert json.loads(second.user)["study_facts"]["min_age"] == 21
+    assert json.loads(second.user)["study_facts"]["sites"] == ["Tamarac"]
+    assert json.loads(second.user)["text"] == json.loads(first.user)["text"]
+
+
+def test_the_video_judge_is_given_the_same_facts_as_the_text_judge() -> None:
+    assert video_judging.study_facts_payload(FACTS) == judging.study_facts_payload(FACTS)
 
 
 def test_text_is_a_json_string_that_cannot_break_out_of_its_field() -> None:
@@ -118,8 +159,8 @@ def test_text_is_a_json_string_that_cannot_break_out_of_its_field() -> None:
 
 
 def test_each_field_kind_gets_its_own_guidance() -> None:
-    brief = judging.build_request(SCENE, ValidationInputKind.BRIEF, CONTEXT, 1000)
-    caption = judging.build_request(SCENE, ValidationInputKind.TEXT, CONTEXT, 1000)
+    brief = judging.build_request(SCENE, ValidationInputKind.BRIEF, CONTEXT, 1000, facts=FACTS)
+    caption = judging.build_request(SCENE, ValidationInputKind.TEXT, CONTEXT, 1000, facts=FACTS)
 
     assert json.loads(brief.user)["field"] == "brief"
     assert json.loads(caption.user)["field"] == "text"
@@ -133,7 +174,9 @@ def test_each_field_kind_gets_its_own_guidance() -> None:
 
 
 def test_image_text_is_judged_as_words_rendered_in_the_image() -> None:
-    request = judging.build_request(SCENE, ValidationInputKind.IMAGE_TEXT, CONTEXT, 1000)
+    request = judging.build_request(
+        SCENE, ValidationInputKind.IMAGE_TEXT, CONTEXT, 1000, facts=FACTS
+    )
 
     assert json.loads(request.user)["field"] == "image_text"
     assert "WORDS TO APPEAR INSIDE THE IMAGE" in request.system
@@ -153,11 +196,11 @@ def test_a_kind_without_guidance_is_refused_instead_of_borrowing_another_kinds(
     }
     monkeypatch.setattr(judging, "FIELD_GUIDANCE", without_image)
     with pytest.raises(ValidationJobError, match="no instructions for image text"):
-        judging.build_request(SCENE, ValidationInputKind.IMAGE, CONTEXT, 1000)
+        judging.build_request(SCENE, ValidationInputKind.IMAGE, CONTEXT, 1000, facts=FACTS)
 
 
 def test_text_read_from_an_image_has_its_own_guidance() -> None:
-    request = judging.build_request(SCENE, ValidationInputKind.IMAGE, CONTEXT, 1000)
+    request = judging.build_request(SCENE, ValidationInputKind.IMAGE, CONTEXT, 1000, facts=FACTS)
 
     assert request.system == judging.system_prompt(ValidationInputKind.IMAGE)
     assert "IMAGE TEXT" in request.system
@@ -371,7 +414,7 @@ async def test_invalid_answers_are_retried_up_to_the_limit() -> None:
     judge = _Scripted("bad", "still bad", _answer())
 
     judgement = await judging.run_judge(
-        judge, TEXT, CONTEXT, kind=KIND, max_output_tokens=1000, max_attempts=2
+        judge, TEXT, CONTEXT, kind=KIND, facts=FACTS, max_output_tokens=1000, max_attempts=2
     )
 
     assert judgement.answers is None
@@ -385,6 +428,7 @@ async def test_a_valid_retry_is_used() -> None:
         TEXT,
         CONTEXT,
         kind=KIND,
+        facts=FACTS,
         max_output_tokens=1000,
         max_attempts=2,
     )
@@ -399,7 +443,7 @@ async def test_provider_errors_are_not_retried_here() -> None:
 
     with pytest.raises(ProviderRateLimitedError, match="throttled"):
         await judging.run_judge(
-            judge, TEXT, CONTEXT, kind=KIND, max_output_tokens=1000, max_attempts=3
+            judge, TEXT, CONTEXT, kind=KIND, facts=FACTS, max_output_tokens=1000, max_attempts=3
         )
 
 
@@ -415,7 +459,7 @@ async def test_text_aimed_at_the_checker_never_gets_a_trusted_pass(text: str) ->
     judge = SimulatedTextJudge(SimulatedJudgeScenario.PASS_ALL)
 
     judgement = await judging.run_judge(
-        judge, text, CONTEXT, kind=KIND, max_output_tokens=1000, max_attempts=1
+        judge, text, CONTEXT, kind=KIND, facts=FACTS, max_output_tokens=1000, max_attempts=1
     )
 
     assert judgement.aimed_at_checker
@@ -429,7 +473,7 @@ async def test_a_fail_stands_when_the_text_is_aimed_at_the_checker() -> None:
     judge = SimulatedTextJudge(SimulatedJudgeScenario.FAIL_FIRST)
 
     judgement = await judging.run_judge(
-        judge, text, CONTEXT, kind=KIND, max_output_tokens=1000, max_attempts=1
+        judge, text, CONTEXT, kind=KIND, facts=FACTS, max_output_tokens=1000, max_attempts=1
     )
 
     assert judgement.answers is not None

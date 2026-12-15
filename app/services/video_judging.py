@@ -202,19 +202,9 @@ class VideoJudgement:
 
 
 def study_facts_payload(facts: StudyFacts) -> dict[str, object]:
-    """The approved facts a rule about the study's facts is judged against. Only what the post may
-    say: no sponsor, IRB terms or protocol number (those are not marketing facts, and the IRB flag
-    is decided elsewhere)."""
-    return {
-        "condition": facts.condition,
-        "eligibility_summary": facts.eligibility_summary,
-        "min_age": facts.min_age,
-        "max_age": facts.max_age,
-        "sites": facts.sites,
-        "approved_claims": facts.approved_claims,
-        "required_disclosures": facts.required_disclosures,
-        "compensation_statement": facts.compensation_statement,
-    }
+    """The approved facts a rule about the study's facts is judged against: the same facts the
+    text and image judges are given (judging.study_facts_payload)."""
+    return judging.study_facts_payload(facts)
 
 
 def build_prompt(

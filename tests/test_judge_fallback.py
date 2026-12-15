@@ -10,6 +10,7 @@ import pytest
 from app.core.config import Settings
 from app.models import ValidationRun
 from app.models.enums import JudgeFailure, Severity, ValidationInputKind
+from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import Finding, RuleResult, RuleResultValue, SourceReference
 from app.services import judging, text_suggestions
 from app.services.judging import JudgeContext, JudgedRule
@@ -38,8 +39,10 @@ from app.services.providers.text_judge import (
     suggestion_judge_from_settings,
     text_judge_from_settings,
 )
+from scripts.seed_demo import SYNTHETIC_FACTS
 
 TEXT = "Guaranteed relief for adults in a research study."
+FACTS = StudyFacts.model_validate(SYNTHETIC_FACTS)
 CONTEXT = JudgeContext(
     rules=(
         JudgedRule("REC-01", "REC-01", "No efficacy claims", "Never say the treatment works."),
@@ -131,7 +134,9 @@ class ScriptedJudge:
 
 
 def _request() -> JudgeRequest:
-    return judging.build_request(TEXT, ValidationInputKind.TEXT, CONTEXT, max_output_tokens=1000)
+    return judging.build_request(
+        TEXT, ValidationInputKind.TEXT, CONTEXT, max_output_tokens=1000, facts=FACTS
+    )
 
 
 async def _run(judge: Any, attempts: int = 2) -> judging.Judgement:
@@ -140,6 +145,7 @@ async def _run(judge: Any, attempts: int = 2) -> judging.Judgement:
         TEXT,
         CONTEXT,
         kind=ValidationInputKind.TEXT,
+        facts=FACTS,
         max_output_tokens=1000,
         max_attempts=attempts,
     )
