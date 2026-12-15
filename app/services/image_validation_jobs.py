@@ -12,7 +12,8 @@ report (NRC-40) queues the same job for a client creative version's upload. Here
    finding's text span back to the words' boxes (region_source ocr);
 4. asks the vision judge about every semantic rule the code left open (the imagery rules, which only
    it judges, and the text rules, a second opinion on the picture), the stricter answer winning;
-   its findings carry the model's box as an estimate (region_source model_estimate);
+   a finding that quotes words OCR read is placed by those words (region_source ocr), any other
+   carries the model's box as an estimate (region_source model_estimate);
 5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction,
    with the text OCR read (result.ocr: validation-only cross-media checks read it with the
    caption).
@@ -612,6 +613,9 @@ async def _vision_review(
         validations.judged_rules(open_rules),
         stored.manifest.evidence,
         stored.manifest.exceptions,
+        # The clauses search matched to the OCR text belong to the text judge: shown to the
+        # vision judge, a model answers their rules too.
+        include_matches=False,
     )
     try:
         judgement = await image_judging.run_image_judge(
@@ -662,9 +666,19 @@ def _with_regions(
             finding.rule_id in vision_answers
             and vision_answers[finding.rule_id].result is RuleResultValue.FAIL
         ):
-            region = image_judging.region_of(vision_answers[finding.rule_id])
+            answer = vision_answers[finding.rule_id]
+            # Words the finding quotes have exact OCR boxes; the model's own box is only a guess,
+            # kept for what has no words (a picture).
+            region = image_judging.quoted_region(answer, read)
             if region is not None:
-                update = {"image_region": region, "region_source": RegionSource.MODEL_ESTIMATE}
+                update = {"image_region": region, "region_source": RegionSource.OCR}
+            else:
+                region = image_judging.region_of(answer)
+                if region is not None:
+                    update = {
+                        "image_region": region,
+                        "region_source": RegionSource.MODEL_ESTIMATE,
+                    }
         findings.append(finding.model_copy(update=update) if update else finding)
     return replace(evaluation, findings=findings)
 

@@ -144,6 +144,8 @@ class RulesJudge:
     is_simulated: bool = False
     # Names it suggests when asked the IRB question (NRC-67), each quoted from the text.
     irb_names: list[str] = field(default_factory=list)
+    # Rules it answers although it was not asked about them (a model that read other clauses).
+    extra_rules: list[str] = field(default_factory=list)
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
         self.requests.append(request)
@@ -162,6 +164,10 @@ class RulesJudge:
             if rule_id in self.fail:
                 item |= {"result": "FAIL", "explanation": "breaks the rule", **self.fail[rule_id]}
             results.append(item)
+        results.extend(
+            {"rule_id": rule_id, "result": "PASS", "explanation": "ok", "evidence_node_keys": []}
+            for rule_id in self.extra_rules
+        )
         return JudgeReply(
             raw=self.raw if self.raw is not None else json.dumps({"results": results}),
             model_id=self.model_id,
@@ -365,7 +371,7 @@ async def test_a_clean_image_passes_and_the_run_records_its_pins(
     assert run.judge_attempts == 1
     assert (run.vision_model_id, run.vision_prompt_version) == (
         "image-model",
-        "image-judge-prompt-v1",
+        "image-judge-prompt-v2",
     )
     assert run.vision_attempts == 1
     assert run.source_run_id is None
@@ -607,6 +613,81 @@ async def test_a_vision_fail_is_a_finding_with_a_labelled_estimated_box(
         {"x": 0.2, "y": 0.3, "width": 0.4, "height": 0.6}
     )
     assert finding["text_span"] is None
+
+
+async def test_a_vision_fail_that_quotes_the_image_is_placed_by_the_ocr_words_not_the_models_box(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # The model's box is far from the words it quotes (staging, 15 Dec); OCR knows where they are.
+    vision = RulesJudge(
+        "image-model",
+        fail={"REC-09": {"findings": [{"excerpt": "aged 18", "box": [0.5, 0.5, 0.9, 0.9]}]}},
+    )
+    rig = _rig(image_judge=vision)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    [finding] = [f for f in done["findings"] if f["rule_id"] == "REC-09"]
+    assert finding["region_source"] == "ocr"
+    # Words 2 and 3 of the first line (_ocr_of puts word n at x 0.1 * n, row 0 at y 0).
+    assert finding["image_region"] == pytest.approx(
+        {"x": 0.2, "y": 0.0, "width": 0.18, "height": 0.05}
+    )
+
+
+async def test_an_answer_for_a_rule_not_asked_does_not_void_the_asked_ones(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # REC-08 is checked by code, so it is not among the rules the vision judge is asked about.
+    vision = RulesJudge("image-model", extra_rules=["REC-08"])
+    rig = _rig(image_judge=vision)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    [request] = vision.requests
+    assert "REC-08" not in request.rule_ids
+    assert (done["outcome"], _results(done)["REC-09"]) == ("PASS", "PASS")
+    assert len(vision.requests) == 1
+
+
+async def test_the_vision_judge_is_shown_only_the_clauses_of_the_rules_it_is_asked_about(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    graph: PolicyGraphImport,
+) -> None:
+    rig = _rig()
+    await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    [vision] = rig.image_judge.requests
+    [reading] = rig.text_judge.requests
+    node_of = {rule.rule_id: rule.node_key for rule in graph.rules}
+    own = {
+        edge.to_node_key
+        for edge in graph.edges
+        if edge.edge_type.value == "supported_by"
+        and edge.from_node_key in {node_of[rule_id] for rule_id in vision.rule_ids}
+    }
+    shown = {item["node_key"] for item in json.loads(vision.user)["evidence"]}
+    # The text judge may be shown clauses that search matched to the text; the vision judge never.
+    assert shown <= own
+    assert {item["node_key"] for item in json.loads(reading.user)["evidence"]} >= shown
 
 
 async def test_a_vision_fail_with_a_box_outside_the_image_is_kept_without_a_region(

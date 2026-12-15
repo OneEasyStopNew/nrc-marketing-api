@@ -26,6 +26,7 @@ from app.schemas.validations import ImageRegion, RuleResultValue
 from app.services import judging
 from app.services.judging import InvalidJudgeAnswerError, JudgeContext
 from app.services.providers import text_judge
+from app.services.providers.ocr import OcrResult
 from app.services.providers.text_judge import (
     ImageAnswer,
     ImageInput,
@@ -118,14 +119,29 @@ def verify(
         answer = ImageAnswer.model_validate_json(judging.unfenced(reply.raw))
     except ValidationError:
         raise InvalidJudgeAnswerError(JudgeFailure.MALFORMED) from None
-    ids = [result.rule_id for result in answer.results]
-    if len(ids) != len(set(ids)) or set(ids) != set(request.rule_ids):
+    asked = set(request.rule_ids)
+    # An answer for a rule that was not asked is dropped, not fatal: a model shown other rules'
+    # clauses answers them too (Mistral Large 3, staging 15 Dec), and an unused answer can never
+    # turn into a PASS. A missing or repeated rule still voids the answer.
+    results = [result for result in answer.results if result.rule_id in asked]
+    ids = [result.rule_id for result in results]
+    if len(ids) != len(set(ids)) or set(ids) != asked:
         raise InvalidJudgeAnswerError(JudgeFailure.WRONG_RULES)
+    if len(results) != len(answer.results):
+        # Ids and counts only: never the answer's text.
+        # INFO, not WARNING: one model does this on ordinary images, so an alert on warnings
+        # would fire on normal runs; the stored run still holds only the asked rules' answers.
+        logger.info(
+            "image judge answered rules that were not asked model=%s dropped=%d ids=%s",
+            reply.model_id,
+            len(answer.results) - len(results),
+            sorted({r.rule_id for r in answer.results if r.rule_id not in asked}),
+        )
     # Padded with spaces, so a quote must match whole words ("cure" is not in "secure").
     visible = f" {' '.join(_words(visible_text))} "
-    for result in answer.results:
+    for result in results:
         _check(result, context, visible)
-    return {result.rule_id: result for result in answer.results}
+    return {result.rule_id: result for result in results}
 
 
 def _check(result: ImageRuleAnswer, context: JudgeContext, visible: str) -> None:
@@ -157,6 +173,55 @@ def region_of(answer: ImageRuleAnswer) -> ImageRegion | None:
         if region is not None:
             return region
     return None
+
+
+def quoted_region(answer: ImageRuleAnswer, read: OcrResult) -> ImageRegion | None:
+    """The box of the first finding whose quote OCR read, from the OCR words; None when no finding
+    has a quote found as whole words in the OCR text (a picture, or a quote OCR read differently).
+
+    A model's own box is a guess and is often far off; the words it quotes have exact boxes. When
+    the quote appears more than once, the occurrence nearest the model's box is taken (the first
+    one when the model gave no usable box).
+    """
+    text = read.text()
+    for finding in answer.findings:
+        if finding.excerpt is None:
+            continue
+        regions = [
+            region
+            for span in _quote_spans(finding.excerpt, text)
+            if (region := read.region_of(*span)) is not None
+        ]
+        if regions:
+            return _nearest(regions, estimated_region(finding.box))
+    return None
+
+
+def _nearest(regions: list[ImageRegion], guess: ImageRegion | None) -> ImageRegion:
+    if guess is None:
+        return regions[0]
+
+    def distance(region: ImageRegion) -> float:
+        dx = (region.x + region.width / 2) - (guess.x + guess.width / 2)
+        dy = (region.y + region.height / 2) - (guess.y + guess.height / 2)
+        return dx * dx + dy * dy
+
+    return min(regions, key=distance)
+
+
+def _quote_spans(quote: str, text: str) -> list[tuple[int, int]]:
+    # [start, end) code-point offsets in text of each place the quote's words occur, matched whole
+    # and in order, ignoring case and punctuation (as verify does).
+    wanted = _words(quote)
+    if not wanted:
+        return []
+    found = [(m.start(), m.end(), m.group().casefold()) for m in _WORD.finditer(text)]
+    spans = []
+    for first in range(len(found) - len(wanted) + 1):
+        window = found[first : first + len(wanted)]
+        if [word for _, _, word in window] == wanted:
+            spans.append((window[0][0], window[-1][1]))
+    return spans
 
 
 def estimated_region(box: Sequence[float] | None) -> ImageRegion | None:

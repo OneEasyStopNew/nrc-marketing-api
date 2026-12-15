@@ -244,7 +244,8 @@ class MediaCheck(ApiModel):
     findings: list[Finding] = Field(
         default_factory=list,
         description="Text read from the image is evidence here: offending_excerpt, with "
-        "image_region and region_source ocr (or model_estimate for a vision finding).",
+        "image_region and region_source ocr; a vision finding gets ocr when it quotes words OCR "
+        "read, else model_estimate (the model's box, approximate).",
     )
     coverage_gaps: list[CoverageGap] = Field(default_factory=list)
     overrides: list[RuleOverride] = Field(default_factory=list, description=_OVERRIDES_DESCRIPTION)

@@ -486,3 +486,17 @@ def test_context_holds_the_rules_evidence_then_matches_and_applicable_exceptions
     assert list(context.evidence) == ["CL-OWN", "CL-FOUND"]
     assert len(context.evidence["CL-OWN"]) == judging.MAX_EXCERPT_CHARS
     assert context.exceptions == {"REC-04": {"EX-YES": "e"}}
+
+
+def test_context_without_matches_holds_only_the_asked_rules_own_evidence() -> None:
+    # The vision judge must not see clauses that search matched to the OCR text for other rules:
+    # shown them, a model answers those rules too (NRC-8, staging 15 Dec: WRONG_RULES).
+    evidence = (
+        _evidence("CL-OWN", path_from="REC-04"),
+        _evidence("CL-FOUND", matched=True),
+        _evidence("CL-OWN-AND-FOUND", path_from="REC-04", matched=True),
+    )
+
+    context = judging.judge_context([RULES[1]], evidence, (), include_matches=False)
+
+    assert list(context.evidence) == ["CL-OWN", "CL-OWN-AND-FOUND"]

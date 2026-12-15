@@ -36606,7 +36606,7 @@
             },
             "type": "array",
             "title": "Findings",
-            "description": "Text read from the image is evidence here: offending_excerpt, with image_region and region_source ocr (or model_estimate for a vision finding)."
+            "description": "Text read from the image is evidence here: offending_excerpt, with image_region and region_source ocr; a vision finding gets ocr when it quotes words OCR read, else model_estimate (the model's box, approximate)."
           },
           "coverage_gaps": {
             "items": {

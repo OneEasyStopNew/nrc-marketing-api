@@ -31,10 +31,11 @@ validation is switched off for the environment.
   width and height, top-left origin. Multiply by the size you draw the image at; an image shown
   scaled or rotated keeps the same fractions (turn the overlay with the image).
 - `region_source` tells how much to trust a box:
-  - `ocr`: the box around the words the text finding is about, read by OCR. Exact for the words
-    read; draw it as a precise highlight.
-  - `model_estimate`: a vision model's guess at a picture or layout problem (for example a drawn
-    cure or a clinician endorsement). Draw it as approximate (dashed or soft), and say so.
+  - `ocr`: the box around the words the finding is about, read by OCR (a text finding, or a vision
+    finding that quotes words OCR read). Exact for the words read; draw it as a precise highlight.
+  - `model_estimate`: a vision model's guess at a picture or layout problem with no words to
+    quote (for example a drawn cure or a clinician endorsement). Draw it as approximate (dashed or
+    soft), and say so.
   - `null` with `image_region: null`: the finding has no place (for example a missing disclosure).
     List it beside the image instead of on it.
 - `text_span` is always `null` for an image. Use `offending_excerpt` to show the words.
