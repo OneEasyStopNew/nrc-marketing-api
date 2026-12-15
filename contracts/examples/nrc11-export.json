@@ -57,7 +57,8 @@
           "is_current": true,
           "evaluated_at": "2026-12-15T09:41:00Z",
           "asset_id": null,
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "checked_exported_image": null
         },
         {
           "validation_run_id": "b2e1d3c5-8c46-4f97-8d21-e3f5a7b9c124",
@@ -68,7 +69,8 @@
           "is_current": true,
           "evaluated_at": "2026-12-15T09:41:00Z",
           "asset_id": null,
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "checked_exported_image": null
         },
         {
           "validation_run_id": "c3d2e4f6-9d57-4a08-9e32-f4a6b8c0d235",
@@ -85,7 +87,8 @@
               "reason": "Some words in the image were read below the minimum confidence; a person reading the image settles it.",
               "code": "LOW_OCR_CONFIDENCE"
             }
-          ]
+          ],
+          "checked_exported_image": true
         }
       ]
     }

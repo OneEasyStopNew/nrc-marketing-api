@@ -147,6 +147,12 @@ class ExportCheck(ValidationRunSummary):
     coverage_gaps: list[CoverageGap] = Field(
         description="What the run could not assess; any gap on a mandatory rule blocks a PASS."
     )
+    checked_exported_image: bool | None = Field(
+        default=None,
+        description="Image runs only: whether the run checked the image exported here. False "
+        "when a newer image was generated for the version after the check; read the outcome as "
+        "belonging to another image. Null for text checks.",
+    )
 
 
 class ExportManifest(ApiModel):

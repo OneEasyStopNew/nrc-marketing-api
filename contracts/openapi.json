@@ -33147,6 +33147,18 @@
             "type": "array",
             "title": "Coverage Gaps",
             "description": "What the run could not assess; any gap on a mandatory rule blocks a PASS."
+          },
+          "checked_exported_image": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Exported Image",
+            "description": "Image runs only: whether the run checked the image exported here. False when a newer image was generated for the version after the check; read the outcome as belonging to another image. Null for text checks."
           }
         },
         "type": "object",

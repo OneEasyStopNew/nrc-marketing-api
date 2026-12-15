@@ -15,6 +15,7 @@ from app.auth.access import TenantContext
 from app.core.config import Settings
 from app.core.errors import ExportNotReadyError
 from app.models import ValidationRun
+from app.models.enums import ValidationInputKind
 from app.schemas.assets import ExportCheck, ExportManifest
 from app.schemas.validations import CoverageGap, ValidationRunSummary
 from app.services import assets, creatives, policies, validations
@@ -40,7 +41,7 @@ async def export_creative(
     creative = await creatives.get_creative(db, ctx, creative_id, version)
     if creative.asset_id is None:
         raise ExportNotReadyError()
-    checks = await _checks(db, ctx, creative.validation_runs)
+    checks = await _checks(db, ctx, creative.validation_runs, creative.asset_id)
     latest = await validations.latest_summary(db, ctx, creative_id, creative.version)
     if latest is not None and creative.version != creative.current_version:
         # latest_summary treats the version it is given as the current one.
@@ -66,7 +67,7 @@ async def export_creative(
 
 
 async def _checks(
-    db: AsyncSession, ctx: TenantContext, runs: list[ValidationRunSummary]
+    db: AsyncSession, ctx: TenantContext, runs: list[ValidationRunSummary], image_id: UUID
 ) -> list[ExportCheck]:
     if not runs:
         return []
@@ -79,7 +80,13 @@ async def _checks(
     )
     results = {run_id: result for run_id, result in rows.all()}
     return [
-        ExportCheck(**run.model_dump(), coverage_gaps=_gaps(results.get(run.validation_run_id)))
+        ExportCheck(
+            **run.model_dump(),
+            coverage_gaps=_gaps(results.get(run.validation_run_id)),
+            checked_exported_image=(
+                run.asset_id == image_id if run.input_kind is ValidationInputKind.IMAGE else None
+            ),
+        )
         for run in runs
     ]
 

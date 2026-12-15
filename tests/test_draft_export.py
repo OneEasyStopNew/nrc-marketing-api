@@ -413,6 +413,65 @@ async def test_failed_and_review_checks_are_exported_with_their_labels_and_gaps(
     assert "approved" not in body
 
 
+async def test_an_image_check_of_an_older_image_is_marked_as_not_the_exported_one(
+    storage: SigningStorage,
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+) -> None:
+    created = await _create(client, auth, world.a)
+    checked = await _store_generated(connection, world.a, created["id"], 1)
+    await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.IMAGE, asset_id=checked
+    )
+    exported = await _store_generated(connection, world.a, created["id"], 1)
+
+    response = await _export(client, auth, world.a, created["id"])
+
+    body = response.json()
+    assert body["image"]["asset_id"] == exported
+    assert exported != checked
+    assert body["checks"][0]["asset_id"] == checked
+    assert body["checks"][0]["checked_exported_image"] is False
+
+
+async def test_an_image_check_of_the_exported_image_says_so_and_text_checks_say_null(
+    storage: SigningStorage,
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+) -> None:
+    created = await _create(client, auth, world.a)
+    asset_id = await _store_generated(connection, world.a, created["id"], 1)
+    await _store_run(connection, world.a, created["id"], ValidationInputKind.BRIEF)
+    await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.IMAGE, asset_id=asset_id
+    )
+
+    response = await _export(client, auth, world.a, created["id"])
+
+    flags = {c["input_kind"]: c["checked_exported_image"] for c in response.json()["checks"]}
+    assert flags == {"brief": None, "image": True}
+
+
+async def test_missing_object_storage_is_503(
+    app_overrides: dict[Callable[..., object], Callable[..., object]],
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+) -> None:
+    app_overrides[get_optional_storage] = lambda: None
+    created = await _create(client, auth, world.a)
+    await _store_generated(connection, world.a, created["id"], 1)
+
+    response = await _export(client, auth, world.a, created["id"])
+
+    assert response.status_code == 503
+
+
 async def test_export_calls_no_provider_and_stores_nothing(
     storage: SigningStorage,
     client: httpx.AsyncClient,
