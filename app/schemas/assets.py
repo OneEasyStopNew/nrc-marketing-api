@@ -9,10 +9,10 @@ from uuid import UUID
 from pydantic import AfterValidator, Field
 
 from app.models.assets import ARCHIVE_REASON_MAX_CHARS
-from app.models.enums import MediaKind
+from app.models.enums import Channel, Language, MediaKind, PostFormat
 from app.schemas.common import ApiModel, RequestModel
 from app.schemas.uploads import MediaAuthorization, VideoInfo
-from app.schemas.validations import ValidationRunSummary
+from app.schemas.validations import CoverageGap, ValidationRunSummary
 
 
 class AssetOrigin(StrEnum):
@@ -137,6 +137,28 @@ class MediaPage(ApiModel):
     next_cursor: datetime | None = Field(description="Pass as cursor for the next (older) page.")
 
 
+class ExportCheck(ValidationRunSummary):
+    """The newest stored run of one check of the exported version, as it ended.
+
+    A FAIL or NEEDS_REVIEW outcome, an unfinished run and every coverage gap are exported as they
+    are: a draft with open findings is still a draft, never an approval.
+    """
+
+    coverage_gaps: list[CoverageGap] = Field(
+        description="What the run could not assess; any gap on a mandatory rule blocks a PASS."
+    )
+    policy_bundle_version: int | None = Field(
+        description="The policy bundle this run was checked against, kept as stored: it does not "
+        "change when another bundle is activated later."
+    )
+    checked_exported_image: bool | None = Field(
+        default=None,
+        description="Image runs only: whether the run checked the image exported here. False "
+        "when a newer image was generated for the version after the check; read the outcome as "
+        "belonging to another image. Null for text checks.",
+    )
+
+
 class ExportManifest(ApiModel):
     """A review draft. It carries no approval and causes no publication."""
 
@@ -144,8 +166,30 @@ class ExportManifest(ApiModel):
     creative_id: UUID
     creative_version: int
     caption: str | None
-    image: AssetRead
+    image: AssetRead = Field(
+        description="The newest image of the version: generated (origin GENERATED) or an upload "
+        "attached with POST /creatives/{id}/media (origin CONVERTED)."
+    )
     study_snapshot_version: int
-    policy_bundle_version: int | None
+    policy_bundle_version: int | None = Field(
+        description="The one policy bundle every check in `checks` ran under, as stored. Null "
+        "when no check ran or the checks used different bundles: read `checks[].policy_bundle_"
+        "version`. Not the active bundle; see active_policy_bundle_version."
+    )
+    active_policy_bundle_version: int | None = Field(
+        default=None,
+        description="The bundle active when the draft was exported (null: none active). Compare "
+        "with the checks' bundles to see that the policy has changed since they ran.",
+    )
     latest_validation: ValidationRunSummary | None
     exported_at: datetime
+    image_text: str | None = Field(default=None, description="Text rendered in the image.")
+    language: Language | None = None
+    channel: Channel | None = None
+    post_format: PostFormat | None = None
+    checks: list[ExportCheck] = Field(
+        default_factory=list,
+        description="The newest stored run of each check (brief, text, image, image_text) of "
+        "this version, in that order, with outcome and coverage gaps. A check that has not run "
+        "is left out. Read outcome and is_current before relying on the draft.",
+    )

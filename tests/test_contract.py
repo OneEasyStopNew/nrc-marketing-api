@@ -34,7 +34,7 @@ from app.schemas.approvals import (
     ApprovalManifestRead,
     ApprovalRead,
 )
-from app.schemas.assets import ArchiveState, AssetRead, MediaPage
+from app.schemas.assets import ArchiveState, AssetRead, ExportManifest, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
     ChannelAccountPage,
@@ -192,6 +192,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeVersionPage,
         DraftPage,
         ErrorBody,
+        ExportManifest,
         Forecast,
         GenerationAnalytics,
         GenerationEligibility,

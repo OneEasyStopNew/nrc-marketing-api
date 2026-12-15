@@ -1,0 +1,112 @@
+{
+  "_note": "NRC-11 review draft export. All data is synthetic. GET /v1/marketing/creatives/{id}/export (optional ?version=, default the current one) reads stored data only: no check runs and no model is called. `checks` holds the newest stored run of each check of that version; a FAIL, a NEEDS_REVIEW or an unfinished check is exported as it stands, with its coverage gaps. The draft is never an approval. `image.origin` is `generated`, or `converted` for an upload attached with POST /creatives/{id}/media. `image.download_url` is short-lived: do not store or log it. The existing client keeps working: `image_text`, `language`, `channel`, `post_format` and `checks` are new optional fields.",
+  "export_review_draft_with_open_checks": {
+    "request": "GET /v1/marketing/creatives/9c1e5a73-2d48-4b60-8f17-a3b6e0d2c945/export",
+    "status": 200,
+    "schema": "ExportManifest",
+    "body": {
+      "status": "DRAFT",
+      "creative_id": "9c1e5a73-2d48-4b60-8f17-a3b6e0d2c945",
+      "creative_version": 1,
+      "caption": "Learn about a research study near you.",
+      "image": {
+        "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+        "creative_id": "9c1e5a73-2d48-4b60-8f17-a3b6e0d2c945",
+        "origin": "generated",
+        "study_id": null,
+        "name": null,
+        "authorization": null,
+        "mime_type": "image/png",
+        "kind": "image",
+        "width_px": 1080,
+        "height_px": 1350,
+        "video": null,
+        "size_bytes": 482113,
+        "checksum_sha256": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+        "provider": "simulator",
+        "model": "simulated-image",
+        "created_at": "2026-12-15T09:30:00Z",
+        "download_url": "https://example.invalid/synthetic-download-link",
+        "download_url_expires_at": "2026-12-15T09:56:00Z",
+        "archived": null
+      },
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "active_policy_bundle_version": 1,
+      "latest_validation": {
+        "validation_run_id": "c3d2e4f6-9d57-4a08-9e32-f4a6b8c0d235",
+        "input_kind": "image",
+        "creative_version": 1,
+        "state": "SUCCEEDED",
+        "outcome": "FAIL",
+        "is_current": true,
+        "evaluated_at": "2026-12-15T09:41:00Z",
+        "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28"
+      },
+      "exported_at": "2026-12-15T09:41:30Z",
+      "image_text": "Join the study",
+      "language": "en",
+      "channel": "instagram",
+      "post_format": "feed_image",
+      "checks": [
+        {
+          "validation_run_id": "a1f0c2d4-7b35-4e86-9c10-d2e4f6a8b013",
+          "input_kind": "brief",
+          "creative_version": 1,
+          "state": "SUCCEEDED",
+          "outcome": "PASS",
+          "is_current": true,
+          "evaluated_at": "2026-12-15T09:41:00Z",
+          "asset_id": null,
+          "coverage_gaps": [],
+          "policy_bundle_version": 1,
+          "checked_exported_image": null
+        },
+        {
+          "validation_run_id": "b2e1d3c5-8c46-4f97-8d21-e3f5a7b9c124",
+          "input_kind": "text",
+          "creative_version": 1,
+          "state": "SUCCEEDED",
+          "outcome": "NEEDS_REVIEW",
+          "is_current": true,
+          "evaluated_at": "2026-12-15T09:41:00Z",
+          "asset_id": null,
+          "coverage_gaps": [],
+          "policy_bundle_version": 1,
+          "checked_exported_image": null
+        },
+        {
+          "validation_run_id": "c3d2e4f6-9d57-4a08-9e32-f4a6b8c0d235",
+          "input_kind": "image",
+          "creative_version": 1,
+          "state": "SUCCEEDED",
+          "outcome": "FAIL",
+          "is_current": true,
+          "evaluated_at": "2026-12-15T09:41:00Z",
+          "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+          "coverage_gaps": [
+            {
+              "rule_id": null,
+              "reason": "Some words in the image were read below the minimum confidence; a person reading the image settles it.",
+              "code": "LOW_OCR_CONFIDENCE"
+            }
+          ],
+          "policy_bundle_version": 1,
+          "checked_exported_image": true
+        }
+      ]
+    }
+  },
+  "error_export_not_ready": {
+    "request": "GET /v1/marketing/creatives/9c1e5a73-2d48-4b60-8f17-a3b6e0d2c945/export (the version has no image yet)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "EXPORT_NOT_READY",
+      "message": "Generate an image for the current version before exporting.",
+      "request_id": "req-example-0111",
+      "details": null,
+      "retryable": false
+    }
+  }
+}
