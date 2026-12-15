@@ -104,7 +104,13 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     assert settings.malware_scan_mode == "live"
     # Ads run live with the Doral test site (NRC-52).
     assert settings.ads_mode == "live"
-    assert list(settings.ads_site_presets) == ["doral"]
+    # The prototype sites; each label must equal a site name of the study (ad_audience).
+    assert {key: preset.label for key, preset in settings.ads_site_presets.items()} == {
+        "miami-bird-road": "Miami (Bird Road)",
+        "doral": "Doral",
+        "tamarac": "Tamarac",
+        "west-palm-beach": "West Palm Beach",
+    }
     # Apply links may only point at NRC's study and apply pages.
     assert settings.ads_apply_hosts == ("www.nrcinc.com",)
 
@@ -205,7 +211,7 @@ async def test_staging_publishes_live_through_the_approval_guard(
     assert publishing.media is not None
 
 
-async def test_staging_runs_live_ads_with_the_doral_test_site(
+async def test_staging_runs_live_ads_at_the_four_prototype_sites(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # NRC-52 (#91, held until the capped stop-all rehearsal): replaces #111's simulator. The API
@@ -213,7 +219,13 @@ async def test_staging_runs_live_ads_with_the_doral_test_site(
     settings = _staging_settings(monkeypatch)
     assert _staging_env()["ADS_MODE"] == "live"
     assert settings.ads_mode == "live"
-    assert list(settings.ads_site_presets) == ["doral"]
+    # The prototype sites; each label must equal a site name of the study (ad_audience).
+    assert {key: preset.label for key, preset in settings.ads_site_presets.items()} == {
+        "miami-bird-road": "Miami (Bird Road)",
+        "doral": "Doral",
+        "tamarac": "Tamarac",
+        "west-palm-beach": "West Palm Beach",
+    }
 
     check_worker_settings(settings)
     async with httpx.AsyncClient() as http:

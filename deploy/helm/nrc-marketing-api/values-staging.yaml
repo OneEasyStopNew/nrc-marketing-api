@@ -124,10 +124,12 @@ env:
   META_INSIGHTS_SCOPES_ENABLED: "false"
   # Ads (NRC-52): live on staging, replacing #111's labelled simulator. Merge only after the
   # capped stop-all rehearsal. The Meta app must be Live too, because Meta won't advertise a
-  # post made by an app in development mode. Doral is a test site from Prabhu (9 Dec); NRC's
-  # real sites come with their study data. Radius and ages are set on each ad.
+  # post made by an app in development mode. The four prototype sites (Miami Bird Road HQ,
+  # Doral, Tamarac, West Palm Beach); labels match the study's site names. Points are the
+  # Bird Road HQ and city centres until NRC confirms each site's address (15 Dec).
+  # Radius and ages are set on each ad.
   ADS_MODE: live
-  ADS_SITE_PRESETS: '{"doral": {"label": "Doral, FL (test site)", "latitude": 25.8195, "longitude": -80.3553}}'
+  ADS_SITE_PRESETS: '{"miami-bird-road": {"label": "Miami (Bird Road)", "latitude": 25.733, "longitude": -80.334}, "doral": {"label": "Doral", "latitude": 25.8195, "longitude": -80.3553}, "tamarac": {"label": "Tamarac", "latitude": 26.2129, "longitude": -80.2498}, "west-palm-beach": {"label": "West Palm Beach", "latitude": 26.7153, "longitude": -80.0534}}'
   # NRC's study and apply pages live on www.nrcinc.com (decided 10 Dec): the only host an ad's
   # apply link may point to. Comma separated if more are added.
   ADS_APPLY_HOSTS: www.nrcinc.com
