@@ -54,10 +54,15 @@ env:
   USAGE_RECHARGE_URL: https://console.higgsfield.ai/
   # The worker reads the key at startup through its Pod Identity role; the API never needs it.
   HIGGSFIELD_SECRET_ID: nrc/stg/higgsfield
-  # On for staging (Firoz, 15 Dec) so the v1.2.0 bundle indexes with embeddings. The same value
-  # on the API and the policy worker (both read this env). The roles may call any Bedrock model
-  # since 4 Dec (nrc-platform-infra AiServices). Bundles approved before this stay lexical_only
-  # until they are approved again; the index build runs when a bundle is approved.
+  # On for staging (Firoz, 15 Dec): the active rulebook, Version 7 (NRC IPB 1.2.0), has an
+  # embedding index for this model. With an embedder the connector worker trusts only a READY
+  # index of the ACTIVE bundle (policy_context/provider.py, _require_index) and does not fall
+  # back to keyword search: a bundle built while this was "off" gives INDEX_NOT_READY on every
+  # text check until its index is built (NRC-84). So before activating or rolling back to a
+  # bundle, make sure it has an index (approve it while this is "live", or run
+  # scripts.build_policy_index for it). The same value on the API, the connector worker and the
+  # policy worker (one env map). The roles may call any Bedrock model since 4 Dec
+  # (nrc-platform-infra AiServices).
   EMBEDDING_MODE: live
   BEDROCK_EMBEDDING_MODEL_ID: amazon.titan-embed-text-v2:0
   # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't

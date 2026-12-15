@@ -54,15 +54,14 @@ async def test_lists_drafts_started_with_who_by_name_newest_first(
     assert response.status_code == 200, response.text
     body = response.json()
     assert (body["total"], body["page"], body["page_size"]) == (2, 1, 10)
-    # Newest first. Two drafts made in the same instant tie on "at", and the tie breaks on the
-    # random id, so the order is checked on "at" and the drafts are found by id (CI saw the tie).
-    assert {item["href"] for item in body["items"]} == {
+    # Newest first, as an exact sequence: the two drafts are stamped five minutes apart above,
+    # so a reversed sort or a dropped entry fails here. The tie has its own test below.
+    assert [item["href"] for item in body["items"]] == [
         f"/marketing/create/{second}",
         f"/marketing/create/{first}",
-    }
-    ats = [item["at"] for item in body["items"]]
-    assert ats == sorted(ats, reverse=True)
-    item = next(item for item in body["items"] if item["id"] == f"draft:{first}")
+    ]
+    item = body["items"][1]
+    assert item["id"] == f"draft:{first}"
     assert (item["actor"], item["action"]) == (CREATOR_A_NAME, "started a draft for")
     assert item["target"].endswith(": Adults with asthma may join a research study.")
 
