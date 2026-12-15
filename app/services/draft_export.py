@@ -42,6 +42,9 @@ async def export_creative(
     if creative.asset_id is None:
         raise ExportNotReadyError()
     checks = await _checks(db, ctx, creative.validation_runs, creative.asset_id)
+    # The bundle the checks ran under, not the one active today: a policy switch since then
+    # must not relabel stored evidence.
+    used = {check.policy_bundle_version for check in checks}
     latest = await validations.latest_summary(db, ctx, creative_id, creative.version)
     if latest is not None and creative.version != creative.current_version:
         # latest_summary treats the version it is given as the current one.
@@ -55,7 +58,8 @@ async def export_creative(
         caption=creative.caption,
         image=image,
         study_snapshot_version=creative.study_snapshot_version,
-        policy_bundle_version=None if policy is None else policy.version,
+        policy_bundle_version=used.pop() if len(used) == 1 else None,
+        active_policy_bundle_version=None if policy is None else policy.version,
         latest_validation=latest,
         exported_at=datetime.now(tz=UTC),
         image_text=creative.image_text,
@@ -73,16 +77,17 @@ async def _checks(
         return []
     # One query for the stored results of all runs (at most one per input kind).
     rows = await db.execute(
-        select(ValidationRun.id, ValidationRun.result).where(
+        select(ValidationRun.id, ValidationRun.result, ValidationRun.policy_bundle_version).where(
             ValidationRun.tenant_id == ctx.tenant_id,
             ValidationRun.id.in_([run.validation_run_id for run in runs]),
         )
     )
-    results = {run_id: result for run_id, result in rows.all()}
+    stored = {run_id: (result, bundle) for run_id, result, bundle in rows.all()}
     return [
         ExportCheck(
             **run.model_dump(),
-            coverage_gaps=_gaps(results.get(run.validation_run_id)),
+            coverage_gaps=_gaps(stored[run.validation_run_id][0]),
+            policy_bundle_version=stored[run.validation_run_id][1],
             checked_exported_image=(
                 run.asset_id == image_id if run.input_kind is ValidationInputKind.IMAGE else None
             ),

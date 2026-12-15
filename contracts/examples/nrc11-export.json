@@ -32,6 +32,7 @@
       },
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
+      "active_policy_bundle_version": 1,
       "latest_validation": {
         "validation_run_id": "c3d2e4f6-9d57-4a08-9e32-f4a6b8c0d235",
         "input_kind": "image",
@@ -58,6 +59,7 @@
           "evaluated_at": "2026-12-15T09:41:00Z",
           "asset_id": null,
           "coverage_gaps": [],
+          "policy_bundle_version": 1,
           "checked_exported_image": null
         },
         {
@@ -70,6 +72,7 @@
           "evaluated_at": "2026-12-15T09:41:00Z",
           "asset_id": null,
           "coverage_gaps": [],
+          "policy_bundle_version": 1,
           "checked_exported_image": null
         },
         {
@@ -88,6 +91,7 @@
               "code": "LOW_OCR_CONFIDENCE"
             }
           ],
+          "policy_bundle_version": 1,
           "checked_exported_image": true
         }
       ]

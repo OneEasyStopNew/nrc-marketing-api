@@ -358,6 +358,7 @@ class DemoStubs:
             image=self._asset_view(record),
             study_snapshot_version=creative.study_snapshot_version,
             policy_bundle_version=None if policy is None else policy.version,
+            active_policy_bundle_version=None if policy is None else policy.version,
             latest_validation=latest,
             exported_at=datetime.now(tz=UTC),
         )

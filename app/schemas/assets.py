@@ -147,6 +147,10 @@ class ExportCheck(ValidationRunSummary):
     coverage_gaps: list[CoverageGap] = Field(
         description="What the run could not assess; any gap on a mandatory rule blocks a PASS."
     )
+    policy_bundle_version: int | None = Field(
+        description="The policy bundle this run was checked against, kept as stored: it does not "
+        "change when another bundle is activated later."
+    )
     checked_exported_image: bool | None = Field(
         default=None,
         description="Image runs only: whether the run checked the image exported here. False "
@@ -167,7 +171,16 @@ class ExportManifest(ApiModel):
         "attached with POST /creatives/{id}/media (origin CONVERTED)."
     )
     study_snapshot_version: int
-    policy_bundle_version: int | None
+    policy_bundle_version: int | None = Field(
+        description="The one policy bundle every check in `checks` ran under, as stored. Null "
+        "when no check ran or the checks used different bundles: read `checks[].policy_bundle_"
+        "version`. Not the active bundle; see active_policy_bundle_version."
+    )
+    active_policy_bundle_version: int | None = Field(
+        default=None,
+        description="The bundle active when the draft was exported (null: none active). Compare "
+        "with the checks' bundles to see that the policy has changed since they ran.",
+    )
     latest_validation: ValidationRunSummary | None
     exported_at: datetime
     image_text: str | None = Field(default=None, description="Text rendered in the image.")

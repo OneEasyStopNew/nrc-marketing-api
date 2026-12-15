@@ -33148,6 +33148,18 @@
             "title": "Coverage Gaps",
             "description": "What the run could not assess; any gap on a mandatory rule blocks a PASS."
           },
+          "policy_bundle_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Bundle Version",
+            "description": "The policy bundle this run was checked against, kept as stored: it does not change when another bundle is activated later."
+          },
           "checked_exported_image": {
             "anyOf": [
               {
@@ -33170,7 +33182,8 @@
           "outcome",
           "is_current",
           "evaluated_at",
-          "coverage_gaps"
+          "coverage_gaps",
+          "policy_bundle_version"
         ],
         "title": "ExportCheck",
         "description": "The newest stored run of one check of the exported version, as it ended.\n\nA FAIL or NEEDS_REVIEW outcome, an unfinished run and every coverage gap are exported as they\nare: a draft with open findings is still a draft, never an approval."
@@ -33227,7 +33240,20 @@
                 "type": "null"
               }
             ],
-            "title": "Policy Bundle Version"
+            "title": "Policy Bundle Version",
+            "description": "The one policy bundle every check in `checks` ran under, as stored. Null when no check ran or the checks used different bundles: read `checks[].policy_bundle_version`. Not the active bundle; see active_policy_bundle_version."
+          },
+          "active_policy_bundle_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Policy Bundle Version",
+            "description": "The bundle active when the draft was exported (null: none active). Compare with the checks' bundles to see that the policy has changed since they ran."
           },
           "latest_validation": {
             "anyOf": [

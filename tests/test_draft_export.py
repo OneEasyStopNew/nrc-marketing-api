@@ -8,18 +8,20 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.deps import get_optional_storage
 from app.db.session import bind_tenant
-from app.models import Asset, Job, OutboxEvent, ValidationRun
-from app.models.enums import ExecutionState, Outcome, ValidationInputKind
+from app.models import Asset, Job, OutboxEvent, PolicyBundle, ValidationRun
+from app.models.enums import BundleLifecycleState, ExecutionState, Outcome, ValidationInputKind
 from tests.conftest import (
     AuthHeaders,
     SeededTenant,
     World,
     _session,
+    add_policy_bundle,
+    as_tenant_owner,
     owner_session,
     seed_uploaded_asset,
 )
@@ -166,8 +168,12 @@ async def _store_run(
     state: ExecutionState = ExecutionState.SUCCEEDED,
     gaps: list[dict[str, Any]] | None = None,
     asset_id: str | None = None,
+    bundle: tuple[UUID, int] | None = None,
 ) -> str:
-    assert tenant.policy_bundle_id is not None
+    # bundle is (id, version) of the policy bundle the run was checked against (default: the
+    # tenant's seeded bundle 1).
+    bundle_id, bundle_version = bundle or (tenant.policy_bundle_id, 1)
+    assert bundle_id is not None
     run_id = uuid4()
     now = datetime.now(UTC)
     async with owner_session(connection, tenant.tenant_id) as db:
@@ -183,8 +189,8 @@ async def _store_run(
                 input_hash="1" * 64,
                 asset_id=None if asset_id is None else UUID(asset_id),
                 asset_checksum_sha256=None if asset_id is None else "0" * 64,
-                policy_bundle_id=tenant.policy_bundle_id,
-                policy_bundle_version=1,
+                policy_bundle_id=bundle_id,
+                policy_bundle_version=bundle_version,
                 study_snapshot_version=1,
                 result={
                     "gates": [],
@@ -417,6 +423,95 @@ async def test_failed_and_review_checks_are_exported_with_their_labels_and_gaps(
     assert by_kind["image_text"]["state"] == "FAILED"
     assert by_kind["brief"]["coverage_gaps"] == []
     assert "approved" not in body
+
+
+async def _activate_bundle_2(connection: AsyncConnection, tenant: SeededTenant) -> UUID:
+    async with as_tenant_owner(connection, tenant.tenant_id):
+        return await add_policy_bundle(connection, tenant.tenant_id, 2)
+
+
+async def test_stored_checks_keep_their_own_policy_bundle_after_a_policy_switch(
+    storage: SigningStorage,
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+) -> None:
+    created = await _create(client, auth, world.a)
+    await _store_generated(connection, world.a, created["id"], 1)
+    await _store_run(connection, world.a, created["id"], ValidationInputKind.BRIEF)
+    await _activate_bundle_2(connection, world.a)
+
+    response = await _export(client, auth, world.a, created["id"])
+
+    body = response.json()
+    # The stored evidence stays bundle 1; only the separate field names the active bundle.
+    assert body["policy_bundle_version"] == 1
+    assert [check["policy_bundle_version"] for check in body["checks"]] == [1]
+    assert body["active_policy_bundle_version"] == 2
+    assert body["checks"][0]["is_current"] is False
+
+
+async def test_checks_run_under_different_bundles_are_each_traceable_in_an_older_version(
+    storage: SigningStorage,
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+) -> None:
+    created = await _create(client, auth, world.a)
+    asset_id = await _store_generated(connection, world.a, created["id"], 1)
+    await _store_run(connection, world.a, created["id"], ValidationInputKind.BRIEF)
+    bundle_2 = await _activate_bundle_2(connection, world.a)
+    await _store_run(
+        connection,
+        world.a,
+        created["id"],
+        ValidationInputKind.IMAGE,
+        asset_id=asset_id,
+        bundle=(bundle_2, 2),
+    )
+    edit = await client.patch(
+        f"{CREATIVES}/{created['id']}",
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"caption": "Second version caption."},
+    )
+    assert edit.status_code == 200
+
+    response = await _export(client, auth, world.a, created["id"], version=1)
+
+    body = response.json()
+    assert {c["input_kind"]: c["policy_bundle_version"] for c in body["checks"]} == {
+        "brief": 1,
+        "image": 2,
+    }
+    # No single bundle covers the whole draft, so the top-level field does not pick one.
+    assert body["policy_bundle_version"] is None
+    assert body["active_policy_bundle_version"] == 2
+
+
+async def test_with_no_active_policy_the_stored_bundle_is_still_exported(
+    storage: SigningStorage,
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+) -> None:
+    created = await _create(client, auth, world.a)
+    await _store_generated(connection, world.a, created["id"], 1)
+    await _store_run(connection, world.a, created["id"], ValidationInputKind.BRIEF)
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        await connection.execute(
+            update(PolicyBundle)
+            .where(PolicyBundle.tenant_id == world.a.tenant_id)
+            .values(lifecycle_state=BundleLifecycleState.RETIRED)
+        )
+
+    response = await _export(client, auth, world.a, created["id"])
+
+    body = response.json()
+    assert body["active_policy_bundle_version"] is None
+    assert body["policy_bundle_version"] == 1
 
 
 async def test_an_image_check_of_an_older_image_is_marked_as_not_the_exported_one(
