@@ -274,6 +274,11 @@ jobs:
           refuses "mediaWorker.image is the API image" -f "$chart/values-staging.yaml" \
             --set image.tag=ci --set mediaWorker.image.tag=ci \
             --set mediaWorker.image.repository=
+          # Video is on for staging: the connector worker runs the worker image (ffmpeg), or it
+          # refuses to start while VIDEO_MODELS is set.
+          expect "connector worker runs the worker image while video is on" \
+            '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec.template.spec.containers[0].image] | join(",")' \
+            694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker:ci-worker
           # Staging runs live ads (#91) on one API replica with no HPA or PDB until the capped
           # stop-all rehearsal is signed off. ADS_MODE=simulator keeps ad objects in one API pod's
           # memory (#111), so the render still refuses more than one replica or an HPA with it.

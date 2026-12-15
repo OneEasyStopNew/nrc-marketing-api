@@ -54,10 +54,12 @@ env:
   USAGE_RECHARGE_URL: https://console.higgsfield.ai/
   # The worker reads the key at startup through its Pod Identity role; the API never needs it.
   HIGGSFIELD_SECRET_ID: nrc/stg/higgsfield
-  # Off on purpose: policy search stays lexical and bundles are indexed lexical_only. The roles
-  # may call Bedrock since 4 Dec; turning embeddings on needs the embedding model settings and a
-  # rebuild of every bundle, so it is not a values-only change.
-  EMBEDDING_MODE: "off"
+  # On for staging (Firoz, 15 Dec) so the v1.2.0 bundle indexes with embeddings. The same value
+  # on the API and the policy worker (both read this env). The roles may call any Bedrock model
+  # since 4 Dec (nrc-platform-infra AiServices). Bundles approved before this stay lexical_only
+  # until they are approved again; the index build runs when a bundle is approved.
+  EMBEDDING_MODE: live
+  BEDROCK_EMBEDDING_MODEL_ID: amazon.titan-embed-text-v2:0
   # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't
   # be approved, and the simulator modes are refused outside local/demo. Model ids from Firoz
   # (4 Dec), pending Vishnu's confirmation. Mistral Large 3 is enabled on the account and the
@@ -72,6 +74,14 @@ env:
   VALIDATION_MAX_COST_USD_PER_CHECK: "0.05"
   VALIDATION_DAILY_BUDGET_USD_PER_TENANT: "15"
   VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE: "0.50"
+  # Video on for staging (Firoz, 15 Dec): generation in the connector worker and video checks
+  # with Transcribe and TwelveLabs Pegasus. The API and the worker read the same env. Production
+  # keeps video off until Vishnu signs off the proof run. Every model here is pinned
+  # (app.services.providers.pinned_video_models); Wan 2.7 is the default.
+  VIDEO_MODEL: wan/v2.7/text-to-video
+  VIDEO_MODELS: wan/v2.7/text-to-video,alibaba/wan-3.0/text-to-video,kling-video/v3.0/std/text-to-video,kling-video/v3.0/pro/text-to-video,kling-video/v4.0-flash/text-to-video,kling-video/v4.0/text-to-video,bytedance/seedance-2.0/text-to-video
+  VIDEO_VALIDATION_MODE: live
+  BEDROCK_VIDEO_MODEL_ID: us.twelvelabs.pegasus-1-5-v1:0
   # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
   # expired (blocked before anything is sent) in Monday's demo.
   APPROVAL_VALIDITY_DAYS: "1"
@@ -198,6 +208,13 @@ api:
 worker:
   name: connector-worker
   replicas: 1
+  # Video is on for staging (Firoz, 15 Dec): the worker needs ffmpeg and ffprobe, so it runs on
+  # the media worker's image, and the memory limit leaves room for one ffmpeg child
+  # (VIDEO_TOOL_MEMORY_BYTES, 2 GiB) like the media worker's.
+  mediaWorkerImage: true
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2560Mi}
   serviceAccount:
     # Existing account with the Pod Identity association nrc-stg-pod-connector-worker.
     create: false
