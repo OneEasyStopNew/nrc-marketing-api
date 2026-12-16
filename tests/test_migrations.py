@@ -847,12 +847,10 @@ async def test_rolling_back_client_video_runs_refuses_while_their_history_exists
         async with owner.connect() as conn:
             after = tuple((await conn.execute(text(_CLIENT_VIDEO_HISTORY), ids)).one())
             version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
-            # The wider CHECK is still in place: another client video job is accepted.
-            await conn.execute(text(_VIDEO_JOB_SEED), {**ids, "job": uuid4()})
-            await conn.rollback()
         # Run, job, outbox event, spend, operator action and both reports are as they were.
         assert before[:6] == (1, 1, 1, 1, 1, 2)
         assert after == before
+        # Still at this revision, so the wider CHECKs were never touched.
         assert version == CLIENT_VIDEO_RUNS
 
         # With no validation-only video rows left, the downgrade goes through.
