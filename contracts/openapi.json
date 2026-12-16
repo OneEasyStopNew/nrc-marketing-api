@@ -3448,7 +3448,7 @@
           "jobs"
         ],
         "summary": "Video models a creator may choose, with price, lengths and audio (NRC-10)",
-        "description": "Lists the enabled, pinned video models in the configured order. `audio=with` keeps models with a priced audio switch, `audio=without` those with none. `sort=price` orders by silent price per second; `sort=quality` by our own score, best first, with unmeasured models last. Prices are estimates, not billed amounts. Same list for every tenant.",
+        "description": "Lists the enabled, pinned video models in the configured order. `audio=with` keeps models with a priced audio switch, `audio=without` those with none. `sort=price` orders by silent price per second; `sort=quality` by our own score, best first, with unmeasured models last. Prices are estimates, not billed amounts. `may_contain_sound` is true for a model with no request field that turns sound off: its silent clips rest on the style template and may still carry sound. `aspect_ratios` lists every ratio the model accepts. Same list for every tenant.",
         "operationId": "list_video_models",
         "security": [
           {
@@ -34405,7 +34405,23 @@
           "text_in_image": {
             "type": "boolean",
             "title": "Text In Image",
-            "description": "True: used only for drafts with text to show in the image."
+            "description": "True: can render a draft's image text. With `without_text` false it is used only for drafts that carry image text."
+          },
+          "without_text": {
+            "type": "boolean",
+            "title": "Without Text",
+            "description": "True: also used for drafts with no image text. False (Ideogram 4.0): only for drafts with image text; a draft without it is refused with IMAGE_TEXT_REQUIRED."
+          },
+          "recommended_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`NO_TEXT` or `TEXT`: the model the picker leads with for that kind of draft; null for the others. `is_default` still marks the one used when a job names no model."
           },
           "aspect_ratios": {
             "items": {
@@ -34446,6 +34462,8 @@
           "model",
           "is_default",
           "text_in_image",
+          "without_text",
+          "recommended_for",
           "aspect_ratios",
           "max_brief_chars",
           "label",
@@ -34786,6 +34804,14 @@
         ],
         "title": "ImageAdjustment",
         "description": "What making an uploaded image ready for Instagram changed, beyond the re-encode itself\n(always a new baseline JPEG with no metadata). The reviewer approves the result."
+      },
+      "ImageKind": {
+        "type": "string",
+        "enum": [
+          "NO_TEXT",
+          "TEXT"
+        ],
+        "title": "ImageKind"
       },
       "ImageOutcomes": {
         "properties": {
