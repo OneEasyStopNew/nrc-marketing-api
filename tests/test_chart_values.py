@@ -144,7 +144,7 @@ def test_staging_validates_text_and_images_live_on_the_chosen_model(
     assert engine_version_for(settings) == TEXTRACT_ENGINE_VERSION
 
 
-def test_staging_lists_every_approved_image_model_with_soul_as_the_default(
+def test_staging_lists_every_approved_image_model_with_marketing_studio_as_the_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The picker shows what GET /generation-models lists: without a words-in-image model the
@@ -152,16 +152,21 @@ def test_staging_lists_every_approved_image_model_with_soul_as_the_default(
     settings = _staging_settings(monkeypatch)
 
     assert settings.enabled_image_models == (
-        "higgsfield-ai/soul/v2/standard",
         "marketing-studio/image",
         "ideogram/v4.0",
+        "higgsfield-ai/soul/v2/standard",
+        "recraft/v4.1/text-to-image",
+        "recraft/v4.1/utility/text-to-image",
+        "xai/grok-imagine-image-2.0",
     )
-    assert settings.higgsfield_model == "higgsfield-ai/soul/v2/standard"
+    assert settings.higgsfield_model == "marketing-studio/image"
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
     assert any(PINNED_MODELS[model].text_in_image for model in settings.enabled_image_models)
     # Without the templates switch a draft with image text is refused, so the words-in-image
     # model would be listed and unusable.
     assert settings.generation_prompt_templates_enabled is True
+    # Video clips get their style template too (sound or silent), on the same footing.
+    assert settings.video_prompt_templates_enabled is True
 
 
 async def test_staging_approvals_expire_after_one_day_with_a_separate_reviewer(
@@ -964,6 +969,7 @@ def test_production_holds_validation_off_and_generates_live(
     assert "haiku" not in str(settings.model_dump()).lower()
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
     assert settings.generation_prompt_templates_enabled is True
+    assert settings.video_prompt_templates_enabled is True
 
 
 @pytest.mark.parametrize("environment", ["staging", "production"])
