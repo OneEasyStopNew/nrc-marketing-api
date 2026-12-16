@@ -2,8 +2,8 @@
 
 - caption: NRC-7's caption validation job on the worker, which stores a run for each version
   (validation_only.captions).
-- disclosures: the policy's disclosure rules (those citing the study's required_disclosures)
-  run over every text the other components read; media that could not be read keeps it open.
+- disclosures: FACT-02 (the study's required wording) from the caption check's result, or found
+  in the text read from the media; media that could not be read keeps it open.
 - image: NRC-8's image validation job on each uploaded image (validation_only.images).
 - cross-media: the caption and each image's OCR text read together (CrossMediaValidator);
   content with a video is NOT_AVAILABLE until NRC-9 transcripts exist.
@@ -24,6 +24,7 @@ from app.models import ValidationRun
 from app.models.enums import Outcome, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind
 from app.schemas.policies import PolicyBundleRead, PolicyRule
+from app.schemas.tenancy import StudyFacts
 from app.schemas.validation_only import MediaCheck
 from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
 from app.services import rules, validations
@@ -47,10 +48,24 @@ from app.services.validation_only.ports import (
 )
 
 DISCLOSURE_PROVIDER: Final = "nrc7-rules"
-# Policy rules that cite this study-snapshot clause are disclosure rules (REC-07 in the seed).
-DISCLOSURE_CLAUSE: Final = "required_disclosures"
-# The caption's text is the content itself, read even while its validation job runs; media is
-# read by its own component.
+# The policy's disclosure rule: the bundle's FACT-02, or REC-07, its legacy id (the demo seed).
+_DISCLOSURE_RULE_IDS: Final = (rules.BUNDLE_DISCLOSURE_RULE_ID, rules.DISCLOSURE_RULE_ID)
+CAPTION_PENDING_DETAIL: Final = (
+    "Waiting for the caption check, which judges the study's required disclosure."
+)
+NO_DISCLOSURE_RULE_DETAIL: Final = (
+    "The policy has no FACT-02 rule (the study's required disclosure wording)."
+)
+NOT_JUDGED_REASON: Final = "The caption check did not judge {rule_id}."
+NOT_SETTLED_DETAIL: Final = (
+    "The caption check could not settle the required disclosure, and the media text does not "
+    "have it."
+)
+_DETAIL: Final[Mapping[RuleResultValue, str]] = {
+    RuleResultValue.PASS: "Required disclosure found.",
+    RuleResultValue.FAIL: "The required disclosure is missing from the caption and the media text.",
+}
+# Media is read by its own component; the caption's result comes from the caption check.
 _EXTRACTORS: Final = (ComponentKind.IMAGE, ComponentKind.VIDEO)
 # Which unread component the disclosure check reports first: a pending one makes it wait.
 _UNREAD_RANK: Final[Mapping[ComponentStatus, int]] = {
@@ -62,11 +77,14 @@ _UNREAD_RANK: Final[Mapping[ComponentStatus, int]] = {
 
 @dataclass(frozen=True, slots=True)
 class DisclosureCoverageValidator:
-    """Required disclosures across the whole content: caption and any text read from media.
+    """The policy's disclosure rule (FACT-02) over the whole content: the caption or the media.
 
-    Found in any one text: PASS. Not found and every text was read: FAIL (or needs review for
-    an optional rule). Not found while some media could not be read (yet): that component's
-    status, so the report waits for or is blocked by it. Never a pass on unread media.
+    The caption's result is FACT-02's result from the caption check, so this waits while that
+    check runs. Media counts too (NRC-40 decision, see disclosures): text read from an image or
+    video, or an NRC-8 run that passed the rule. Found anywhere: PASS. Not found and every
+    media item was read: the caption check's result (FAIL when the wording is missing). Not
+    found while some media could not be read (yet): that component's status, so the report
+    waits for or is blocked by it. Never a pass on unread media.
     """
 
     component: ComponentKind = ComponentKind.DISCLOSURES
@@ -80,28 +98,44 @@ class DisclosureCoverageValidator:
     ) -> ComponentResult:
         if subject.policy is None:
             return _rules_missing(self.component, "The tenant has no active policy.")
-        disclosure_rules = [
-            rule for rule in subject.policy.rules if rule.source.clause == DISCLOSURE_CLAUSE
-        ]
-        checkable = [rule for rule in disclosure_rules if rule.rule_id in rules.TEXT_CHECKS]
-        if not checkable:
-            return _rules_missing(
-                self.component, "No policy rule with an automated check requires a disclosure."
-            )
+        by_id = {rule.rule_id: rule for rule in subject.policy.rules}
+        rule = next((by_id[key] for key in _DISCLOSURE_RULE_IDS if key in by_id), None)
+        if rule is None:
+            return _rules_missing(self.component, NO_DISCLOSURE_RULE_DETAIL)
 
-        texts: list[str] = [] if subject.caption is None else [subject.caption]
+        caption = earlier.get(ComponentKind.CAPTION)
+        if caption is not None and caption.status is ComponentStatus.PENDING:
+            return ComponentResult(
+                component=self.component,
+                status=ComponentStatus.PENDING,
+                detail=CAPTION_PENDING_DETAIL,
+                waits_on=caption.waits_on,
+            )
+        judged: RuleResult | None = None
         unread: list[ComponentResult] = []
+        if caption is not None and caption.status is ComponentStatus.COMPLETED:
+            judged = next(
+                (item for item in caption.rule_results if item.rule_id == rule.rule_id), None
+            )
+        elif caption is not None and caption.status is not ComponentStatus.NOT_APPLICABLE:
+            unread.append(caption)
+
+        texts: list[str] = []
         found_in_media = False
         for kind in _EXTRACTORS:
             result = earlier.get(kind)
             if result is None or result.status is ComponentStatus.NOT_APPLICABLE:
                 continue
-            judged = _disclosure_judged(result, checkable)
+            media_judged = _disclosure_judged(result, rule)
             if result.status is ComponentStatus.COMPLETED and result.extracted_text is not None:
                 texts.append(result.extracted_text)
-            elif judged is not None:
-                # An image reports no text here; its NRC-8 run judged the same disclosure rules.
-                found_in_media = found_in_media or judged
+            elif media_judged is not None:
+                found_in_media = found_in_media or media_judged
+            elif result.media_checks:
+                # The text each image's NRC-8 run kept (that run does not judge FACT-02).
+                media = await _media_texts(db, subject, result)
+                texts.extend(part.text for part in media.parts)
+                unread.extend(media.unread)
             elif result.status is ComponentStatus.COMPLETED:
                 # Completed without reporting its text: treat as unreadable, never as clean.
                 unread.append(
@@ -116,9 +150,10 @@ class DisclosureCoverageValidator:
                 unread.append(result)
 
         facts = subject.study_facts or NO_FACTS
-        found = found_in_media or any(
-            all(not rules.TEXT_CHECKS[rule.rule_id](text, facts) for rule in checkable)
-            for text in texts
+        found = (
+            (judged is not None and judged.result is RuleResultValue.PASS)
+            or found_in_media
+            or any(_has_disclosure(text, rule.rule_id, facts) for text in texts)
         )
         if not found and unread:
             first = min(unread, key=lambda result: _UNREAD_RANK.get(result.status, 3))
@@ -129,64 +164,64 @@ class DisclosureCoverageValidator:
                 f"{first.component.value} content could not be read.",
                 waits_on=first.waits_on,
             )
-        value = RuleResultValue.PASS if found else RuleResultValue.FAIL
-        results = _results(disclosure_rules, checkable, value)
+        value, reason = _value(found, judged, caption, rule.rule_id)
         return ComponentResult(
             component=self.component,
             status=ComponentStatus.COMPLETED,
-            outcome=rules.outcome_of(
-                (rule, result.result)
-                for rule, result in zip(disclosure_rules, results, strict=True)
-            ),
-            detail="Required disclosure found."
-            if found
-            else "The required disclosure is missing from the caption and the media text.",
-            rule_results=tuple(results),
-            coverage_gaps=tuple(
-                CoverageGap(rule_id=rule.rule_id, reason=rules.NOT_CHECKED)
-                for rule in disclosure_rules
-                if rule not in checkable
+            outcome=rules.outcome_of([(rule, value)]),
+            detail=_DETAIL.get(value, NOT_SETTLED_DETAIL),
+            rule_results=(
+                RuleResult(
+                    rule_id=rule.rule_id,
+                    rule_version=rule.rule_version,
+                    mandatory=rule.mandatory,
+                    result=value,
+                    reason=reason,
+                ),
             ),
             provider=DISCLOSURE_PROVIDER,
         )
 
 
-def _disclosure_judged(result: ComponentResult, checkable: list[PolicyRule]) -> bool | None:
+def _value(
+    found: bool, judged: RuleResult | None, caption: ComponentResult | None, rule_id: str
+) -> tuple[RuleResultValue, str | None]:
+    # Found anywhere passes; otherwise the caption check's result, or FAIL without a caption.
+    if found:
+        return RuleResultValue.PASS, None
+    if judged is not None:
+        return judged.result, judged.reason
+    if caption is None or caption.status is ComponentStatus.NOT_APPLICABLE:
+        return RuleResultValue.FAIL, None
+    return RuleResultValue.UNABLE_TO_ASSESS, NOT_JUDGED_REASON.format(rule_id=rule_id)
+
+
+def _has_disclosure(text: str, rule_id: str, facts: StudyFacts) -> bool:
+    # FACT-02 with no required wording finds nothing missing, which is not finding it.
+    if rule_id == rules.BUNDLE_DISCLOSURE_RULE_ID and not any(
+        wording.strip() for wording in facts.required_disclosures
+    ):
+        return False
+    return not rules.TEXT_CHECKS[rule_id](text, facts)
+
+
+def _disclosure_judged(result: ComponentResult, rule: PolicyRule) -> bool | None:
     """Whether a media component that keeps no text found the disclosure, from its own results.
 
     Each media item is judged on its own (a carousel needs it in one image, like one text).
-    True: every checkable disclosure rule passed on some item. False: each item was judged on
-    each rule (PASS or FAIL) and none had them all. None: it has text, did not complete, or left
-    a rule unjudged (then it counts as unread).
+    True: some item passed the rule. False: every item was judged on it (PASS or FAIL) and
+    none passed. None: it has text, did not complete, or left the rule unjudged on an item.
     """
     if result.status is not ComponentStatus.COMPLETED or result.extracted_text is not None:
         return None
     items = [check.rule_results for check in result.media_checks] or [list(result.rule_results)]
-    found = False
-    for rule_results in items:
-        judged = {item.rule_id: item.result for item in rule_results}
-        values = [judged.get(rule.rule_id) for rule in checkable]
-        if any(value not in {RuleResultValue.PASS, RuleResultValue.FAIL} for value in values):
-            return None
-        found = found or all(value is RuleResultValue.PASS for value in values)
-    return found
-
-
-def _results(
-    disclosure_rules: list[PolicyRule], checkable: list[PolicyRule], value: RuleResultValue
-) -> list[RuleResult]:
-    # A disclosure rule without an automated check can't be assessed, whatever the others say.
-    checked_ids = {rule.rule_id for rule in checkable}
-    return [
-        RuleResult(
-            rule_id=rule.rule_id,
-            rule_version=rule.rule_version,
-            mandatory=rule.mandatory,
-            result=value if rule.rule_id in checked_ids else RuleResultValue.UNABLE_TO_ASSESS,
-            reason=None if rule.rule_id in checked_ids else rules.NOT_CHECKED,
-        )
-        for rule in disclosure_rules
+    values = [
+        next((item.result for item in rule_results if item.rule_id == rule.rule_id), None)
+        for rule_results in items
     ]
+    if any(value not in {RuleResultValue.PASS, RuleResultValue.FAIL} for value in values):
+        return None
+    return RuleResultValue.PASS in values
 
 
 def _rules_missing(component: ComponentKind, detail: str) -> ComponentResult:
@@ -317,9 +352,6 @@ class CrossMediaValidator:
     ) -> tuple[rules.Evaluation, list[CoverageGap], str]:
         # The rules the policy context selects for the texts together (the caption's path), or the
         # legacy rules without context; disclosure rules left out either way.
-        disclosure_ids = {
-            rule.rule_id for rule in policy.rules if rule.source.clause == DISCLOSURE_CLAUSE
-        }
         # The statement only adds evidence (rules are selected by scope, not by it), so long
         # media text is cut to its limit rather than losing the policy context.
         statement = rules.ACROSS_SEPARATOR.join(part.text for part in texts)[:MAX_STATEMENT_CHARS]
@@ -341,7 +373,7 @@ class CrossMediaValidator:
                 for rule_id, rule in rules.applicable_rules(
                     policy, ValidationInputKind.TEXT
                 ).items()
-                if rule_id not in disclosure_ids
+                if rule_id not in _DISCLOSURE_RULE_IDS
             }
             across = rules.evaluate_text_across(texts, legacy, target.facts)
             evaluation = rules.apply_missing_policy_context(
@@ -354,7 +386,7 @@ class CrossMediaValidator:
             for rule in await validations.graph_rules(
                 db, subject.tenant_id, stored.manifest, policy
             )
-            if rule.rule_id not in disclosure_ids
+            if rule.rule_id not in _DISCLOSURE_RULE_IDS
         ]
         across = rules.evaluate_graph_rules_across(texts, selected, target.facts)
         evaluation = rules.apply_policy_context(
