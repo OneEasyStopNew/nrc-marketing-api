@@ -382,6 +382,12 @@ invalidates every report naming one of them (`components[].job_id` or `validatio
 `invalidation_reason` starting "Caption checks removed by a rollback") and clears those ids,
 then deletes those jobs, their outbox events and their runs, and restores the image-only CHECKs.
 
+`e5b8d2c4a917` widens them again for video checks (`video_validation` jobs, input kind `video`
+runs). Its rollback does not delete anything: while any validation-only video job or run exists
+it refuses before changing anything, because their spend, operator actions and outbox events are
+the audit trail and upgrading again could not bring them back. Archive them under a reviewed plan
+first. With none, it only restores the narrower CHECKs.
+
 `c9e4b7a1d3f6` lets `approvals` and `publications` belong to a validation-only version (same
 columns, foreign keys and `one_creative` CHECK as `jobs`), allows a `publication` carrier job
 for one, and grants the worker SELECT on `client_creatives` (and UPDATE of `updated_at`, for

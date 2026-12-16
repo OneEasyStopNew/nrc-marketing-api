@@ -784,10 +784,26 @@ _CLIENT_VIDEO_SEED: Final = (
     "INSERT INTO validation_spend (id, tenant_id, job_id, purpose, model_id,"
     " estimate_usd_micros, cost_usd_micros, usage_reported, state) VALUES (gen_random_uuid(),"
     " :tenant, :job, 'judge', 'model-a', 10, 10, true, 'settled')",
+    "INSERT INTO job_operator_actions (id, tenant_id, job_id, action, operator, reason,"
+    " job_state_before, job_state_after, reservation_state_before, reservation_state_after)"
+    " VALUES (gen_random_uuid(), :tenant, :job, 'settle_not_billed', 'operator-1', 'checked',"
+    " 'UNKNOWN', 'FAILED', 'HELD', 'RELEASED')",
+)
+# What the populated downgrade must leave untouched: the video run, its job and everything that
+# references the job, and both reports as they were.
+_CLIENT_VIDEO_HISTORY: Final = (
+    "SELECT (SELECT count(*) FROM validation_runs WHERE id = :run),"
+    " (SELECT count(*) FROM jobs WHERE id = :job),"
+    " (SELECT count(*) FROM outbox_events WHERE job_id = :job),"
+    " (SELECT count(*) FROM validation_spend WHERE job_id = :job),"
+    " (SELECT count(*) FROM job_operator_actions WHERE job_id = :job),"
+    " (SELECT count(*) FROM validation_reports WHERE invalidated_at IS NULL"
+    " AND id IN (:report, :other_report)),"
+    " (SELECT components::text FROM validation_reports WHERE id = :report)"
 )
 
 
-async def test_rolling_back_client_video_runs_invalidates_the_reports_that_used_them(
+async def test_rolling_back_client_video_runs_refuses_while_their_history_exists(
     scratch_database: URL,
 ) -> None:
     config = Config(str(ROOT / "alembic.ini"))
@@ -822,42 +838,45 @@ async def test_rolling_back_client_video_runs_invalidates_the_reports_that_used_
         async with owner.begin() as conn:
             for statement in _CLIENT_VIDEO_SEED:
                 await conn.execute(text(statement), params)
+            before = tuple((await conn.execute(text(_CLIENT_VIDEO_HISTORY), ids)).one())
 
-        await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
+        # One video job and one video run exist, so the downgrade refuses before any change.
+        with pytest.raises(RuntimeError, match="Refusing to downgrade e5b8d2c4a917: 2 "):
+            await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
 
         async with owner.connect() as conn:
-            reports = {
-                row.id: row
-                for row in await conn.execute(
-                    text(
-                        "SELECT id, invalidated_at, invalidation_reason, components::text AS c"
-                        " FROM validation_reports"
-                    )
-                )
-            }
-            leftovers = await conn.execute(
-                text(
-                    "SELECT (SELECT count(*) FROM validation_runs WHERE id = :run),"
-                    " (SELECT count(*) FROM jobs WHERE id = :job),"
-                    " (SELECT count(*) FROM outbox_events WHERE job_id = :job),"
-                    " (SELECT count(*) FROM validation_spend WHERE job_id = :job),"
-                    " (SELECT count(*) FROM jobs WHERE id = :image_job)"
-                ),
-                ids,
-            )
+            after = tuple((await conn.execute(text(_CLIENT_VIDEO_HISTORY), ids)).one())
+            version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+            # The wider CHECK is still in place: another client video job is accepted.
+            await conn.execute(text(_VIDEO_JOB_SEED), {**ids, "job": uuid4()})
+            await conn.rollback()
+        # Run, job, outbox event, spend, operator action and both reports are as they were.
+        assert before[:6] == (1, 1, 1, 1, 1, 2)
+        assert after == before
+        assert version == CLIENT_VIDEO_RUNS
+
+        # With no validation-only video rows left, the downgrade goes through.
+        async with owner.begin() as conn:
+            for statement in (
+                "DELETE FROM job_operator_actions WHERE job_id = :job",
+                "DELETE FROM validation_spend WHERE job_id = :job",
+                "DELETE FROM outbox_events WHERE job_id = :job",
+            ):
+                await conn.execute(text(statement), ids)
+            await conn.execute(text("DELETE FROM jobs WHERE id = :job"), ids)
+            await conn.execute(text("DELETE FROM validation_runs WHERE id = :run"), ids)
+        await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
+
         # The narrower CHECK is back: a video job can't belong to a client creative.
         with pytest.raises(IntegrityError, match="ck_jobs_one_creative"):
             async with owner.begin() as conn:
                 await conn.execute(text(_VIDEO_JOB_SEED), {**ids, "job": uuid4()})
-        used = reports[ids["report"]]
-        assert used.invalidated_at is not None
-        assert used.invalidation_reason.startswith("Video checks removed by a rollback")
-        assert str(ids["run"]) not in used.c
-        assert str(ids["job"]) not in used.c
-        other = reports[ids["other_report"]]
-        assert (other.invalidated_at, other.invalidation_reason) == (None, None)
-        # The video rows are gone; the image job (an earlier revision's) stays.
-        assert tuple(leftovers.one()) == (0, 0, 0, 0, 1)
+        async with owner.connect() as conn:
+            image_jobs = await conn.scalar(
+                text("SELECT count(*) FROM jobs WHERE id = :image_job"), ids
+            )
+        # The image job (an earlier revision's) stays.
+        assert image_jobs == 1
 
         await asyncio.to_thread(_migrate, scratch_database, CLIENT_VIDEO_RUNS)
         async with owner.connect() as conn:
