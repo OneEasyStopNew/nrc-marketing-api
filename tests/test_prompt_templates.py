@@ -204,13 +204,17 @@ def test_video_audio_template_pastes_the_brief_as_typed_and_adds_a_sound_line() 
     assert "speech or conversation when the brief calls for it" in prompt
 
 
-def test_video_silent_template_is_the_audio_one_without_the_sound_line() -> None:
+def test_video_silent_template_says_there_is_no_sound_and_the_audio_one_does_not() -> None:
     audio = build_prompt(PromptTemplate.VIDEO_AUDIO_V1, BRIEF_WITH_BRACES, "16:9")
     silent = build_prompt(PromptTemplate.VIDEO_SILENT_V1, BRIEF_WITH_BRACES, "16:9")
 
+    sentence = "No sound: no speech, voices, music or sound effects; completely silent."
+    assert silent.endswith(sentence)
     assert "Sound:" not in silent
-    assert audio.startswith(silent)
-    assert audio[len(silent) :].startswith("\nSound:")
+    assert sentence not in audio
+    assert "completely silent" not in audio
+    # Everything before the last line is the same style, so only the sound line differs.
+    assert silent.removesuffix("\n" + sentence) == audio.split("\nSound:")[0]
 
 
 @pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
@@ -237,13 +241,15 @@ def test_the_video_template_follows_the_audio_choice() -> None:
     assert video_template(audio=False) is PromptTemplate.VIDEO_SILENT_V1
 
 
-def test_video_templates_state_no_prohibitions_on_speech_or_camera() -> None:
-    # Firoz, 9 Dec: the template helps the model; it does not fence the brief.
+def test_video_templates_state_no_prohibitions_on_camera_and_the_audio_one_none_on_speech() -> None:
+    # Firoz, 9 Dec: the template helps the model; it does not fence the brief. Since 16 Dec the
+    # silent version states the one rule he asked for (no sound), and nothing else is fenced.
     for version in (PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1):
         prompt = build_prompt(version, "brief", "16:9").lower()
-        assert "no speech" not in prompt
-        assert "no music" not in prompt
         assert "no cuts" not in prompt
+    audio = build_prompt(PromptTemplate.VIDEO_AUDIO_V1, "brief", "16:9").lower()
+    assert "no speech" not in audio
+    assert "no music" not in audio
 
 
 @pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
