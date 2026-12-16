@@ -198,6 +198,18 @@ class StoredVideoSink:
                 asked_ms,
                 info.duration_ms,
             )
+        if job.audio is False and info.has_audio:
+            # A silent clip came back with an audio track. Some models have no request field that
+            # turns sound off (Wan 2.7), and the track may be silent itself (Wan 2.6): the log
+            # makes a model that ignores both the field and the template visible. The clip is
+            # kept; its video check (speech) still runs.
+            logger.warning(
+                "silent clip has an audio track job=%s tenant=%s model=%s codec=%s",
+                job.id,
+                job.tenant_id,
+                model,
+                info.audio_codec,
+            )
         await heartbeat()
         try:
             stored = await self._storage.save_generated_video(
