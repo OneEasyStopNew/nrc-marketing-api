@@ -10,6 +10,8 @@
           "model": "higgsfield-ai/soul/v2/standard",
           "is_default": true,
           "text_in_image": false,
+          "without_text": true,
+          "recommended_for": null,
           "aspect_ratios": [
             "16:9",
             "1:1",
@@ -29,6 +31,8 @@
           "model": "marketing-studio/image",
           "is_default": false,
           "text_in_image": false,
+          "without_text": true,
+          "recommended_for": "NO_TEXT",
           "aspect_ratios": [
             "16:9",
             "1:1",
@@ -46,6 +50,8 @@
           "model": "ideogram/v4.0",
           "is_default": false,
           "text_in_image": true,
+          "without_text": false,
+          "recommended_for": "TEXT",
           "aspect_ratios": [
             "16:9",
             "1:1",

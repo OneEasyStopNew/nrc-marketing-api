@@ -791,6 +791,84 @@ async def test_a_format_the_template_has_no_layout_for_is_refused_at_admission(
     assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
 
 
+RECRAFT = "recraft/v4.1/text-to-image"
+RECRAFT_UTILITY = "recraft/v4.1/utility/text-to-image"
+GROK = "xai/grok-imagine-image-2.0"
+
+
+@pytest.fixture
+def six_models_with_templates() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HIGGSFIELD_MODEL", STUDIO)
+        patch.setenv(
+            "HIGGSFIELD_MODELS", f"{STUDIO},{SOUL},{IDEOGRAM},{RECRAFT},{RECRAFT_UTILITY},{GROK}"
+        )
+        patch.setenv("GENERATION_PROMPT_TEMPLATES_ENABLED", "true")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("six_models_with_templates")
+@pytest.mark.parametrize("image_text", [None, IMAGE_TEXT], ids=["no_text", "text"])
+async def test_recraft_takes_a_draft_with_or_without_image_text(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    image_text: str | None,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=image_text)
+
+    response = await _start(client, auth, world, creative_id, RECRAFT)
+
+    assert response.status_code == 202, response.text
+
+
+@pytest.mark.usefixtures("six_models_with_templates")
+@pytest.mark.parametrize("model", [RECRAFT_UTILITY, GROK])
+async def test_a_no_text_only_model_refuses_image_text_and_takes_a_plain_draft(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions, model: str
+) -> None:
+    with_text = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+    refused = await _start(client, auth, world, with_text, model)
+    plain = await _creative(client, auth, world.a, sessions)
+    accepted = await _start(client, auth, world, plain, model)
+
+    assert refused.status_code == 422
+    assert refused.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
+    assert accepted.status_code == 202, accepted.text
+
+
+@pytest.mark.usefixtures("six_models_with_templates")
+async def test_the_model_list_says_which_kinds_each_model_takes_and_which_it_recommends(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    response = await client.get(MODELS, headers=auth("creator-a", world.a.tenant_id))
+
+    models = {item["model"]: item for item in response.json()["items"]}
+    assert {
+        model: (item["text_in_image"], item["without_text"], item["recommended_for"])
+        for model, item in models.items()
+    } == {
+        STUDIO: (False, True, "NO_TEXT"),
+        SOUL: (False, True, None),
+        IDEOGRAM: (True, False, "TEXT"),
+        RECRAFT: (True, True, None),
+        RECRAFT_UTILITY: (False, True, None),
+        GROK: (False, True, None),
+    }
+    # A model that does both is not hidden from a draft without text: the text-only flag is off.
+    assert models[RECRAFT]["without_text"] is True
+
+
+def test_only_one_model_is_recommended_for_each_kind() -> None:
+    recommended = [pinned.recommended_for for pinned in PINNED_MODELS.values()]
+    assert sorted(kind for kind in recommended if kind is not None) == ["NO_TEXT", "TEXT"]
+    assert PINNED_MODELS[STUDIO].recommended_for == "NO_TEXT"
+    assert PINNED_MODELS[IDEOGRAM].recommended_for == "TEXT"
+
+
 @pytest.mark.usefixtures("three_models")
 async def test_the_model_list_reports_brief_room_and_mode(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders

@@ -47,12 +47,66 @@ No other words, letters, numbers, logos or watermarks.
 Never show: needles, pills, medical procedures, anyone ill, before/after, charts, money."""  # noqa: E501
 
 
-def test_each_model_names_its_template_and_soul_2_has_none() -> None:
-    # Vishnu, 4 Dec 2026: Marketing Studio without text on NT-A, Ideogram with text on TA, and
-    # Soul 2 stays on its current behaviour (the brief as typed).
-    assert PINNED_MODELS[MARKETING_STUDIO].prompt_template == PromptTemplate.NT_A_V1
-    assert PINNED_MODELS[IDEOGRAM].prompt_template == PromptTemplate.TA_V1
-    assert PINNED_MODELS[SOUL].prompt_template is None
+def test_each_model_names_the_templates_it_is_used_with() -> None:
+    # Vishnu, 4 Dec 2026: Marketing Studio without text on NT-A, Ideogram with text on TA. Soul 2
+    # kept sending the brief as typed then; Firoz, 16 Dec: every generation gets a style prompt, so
+    # Soul 2 takes NT-A too (the PR says it was missing). Recraft 4.1 does both kinds.
+    nt, ta = PromptTemplate.NT_A_V1, PromptTemplate.TA_V1
+    expected = {
+        SOUL: (nt, None),
+        MARKETING_STUDIO: (nt, None),
+        IDEOGRAM: (None, ta),
+        "recraft/v4.1/text-to-image": (nt, ta),
+        "recraft/v4.1/utility/text-to-image": (nt, None),
+        "xai/grok-imagine-image-2.0": (nt, None),
+    }
+    assert {
+        model: (pinned.no_text_template, pinned.text_template)
+        for model, pinned in PINNED_MODELS.items()
+    } == expected
+
+
+def test_every_model_has_a_template_for_at_least_one_kind_of_draft() -> None:
+    # A model with neither would send a bare brief (or nothing): it fails here, not in a worker.
+    for model, pinned in PINNED_MODELS.items():
+        assert pinned.no_text_template or pinned.text_template, model
+
+
+def test_the_template_follows_the_draft_not_the_model() -> None:
+    both = PINNED_MODELS["recraft/v4.1/text-to-image"]
+    assert both.template_for(image_text=False) is PromptTemplate.NT_A_V1
+    assert both.template_for(image_text=True) is PromptTemplate.TA_V1
+    only_text = PINNED_MODELS[IDEOGRAM]
+    assert only_text.template_for(image_text=False) is None
+
+
+def _longest_image_text(line_count: int) -> list[str]:
+    per_line, rest = divmod(MAX_IMAGE_TEXT_CHARS - (line_count - 1), line_count)
+    lines = ["y" * per_line] * line_count
+    lines[0] += "y" * rest
+    return lines
+
+
+@pytest.mark.parametrize("ratio", ["1:1", "9:16"])
+@pytest.mark.parametrize("model", sorted(PINNED_MODELS))
+def test_every_template_of_every_model_fits_its_prompt_limit_at_the_longest_brief(
+    model: str, ratio: str
+) -> None:
+    # The estimate and the submit get this exact prompt: the template, a brief at the model's own
+    # brief limit and, for a text template, the longest image text, must stay inside the model's
+    # limit for each ratio the post formats use (FORMAT_SPECS: 1:1 and 9:16).
+    pinned = PINNED_MODELS[model]
+    brief = "x" * max_brief_chars(model)
+    for template, lines in (
+        (pinned.no_text_template, []),
+        *(
+            (pinned.text_template, _longest_image_text(count))
+            for count in (1, MAX_IMAGE_TEXT_LINES)
+        ),
+    ):
+        if template is None:
+            continue
+        assert len(build_prompt(template, brief, ratio, lines)) <= pinned.max_prompt_chars
 
 
 def test_nt_a_is_exactly_the_tested_wording() -> None:

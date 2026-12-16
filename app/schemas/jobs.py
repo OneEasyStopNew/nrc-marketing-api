@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, AliasChoices, AwareDatetime, Field, model_validator
 
-from app.models.enums import ExecutionState, JobStage
+from app.models.enums import ExecutionState, ImageKind, JobStage
 from app.models.jobs import REASON_MAX_CHARS, OperatorAction, ReservationState
 from app.schemas.common import ApiModel, RequestModel
 
@@ -61,7 +61,17 @@ class GenerationModel(ApiModel):
     model: str
     is_default: bool
     text_in_image: bool = Field(
-        description="True: used only for drafts with text to show in the image."
+        description="True: can render a draft's image text. With `without_text` false it is "
+        "used only for drafts that carry image text."
+    )
+    without_text: bool = Field(
+        description="True: also used for drafts with no image text. False (Ideogram 4.0): only "
+        "for drafts with image text; a draft without it is refused with IMAGE_TEXT_REQUIRED."
+    )
+    recommended_for: ImageKind | None = Field(
+        description="`NO_TEXT` or `TEXT`: the model the picker leads with for that kind of "
+        "draft; null for the others. `is_default` still marks the one used when a job names no "
+        "model."
     )
     aspect_ratios: list[str]
     max_brief_chars: int = Field(
