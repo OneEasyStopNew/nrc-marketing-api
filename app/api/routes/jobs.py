@@ -118,7 +118,10 @@ async def list_generation_models(ctx: CreativeReader, settings: SettingsDep) -> 
     description="Lists the enabled, pinned video models in the configured order. `audio=with` "
     "keeps models with a priced audio switch, `audio=without` those with none. `sort=price` "
     "orders by silent price per second; `sort=quality` by our own score, best first, with "
-    "unmeasured models last. Prices are estimates, not billed amounts. Same list for every "
+    "unmeasured models last. Prices are estimates, not billed amounts. `may_contain_sound` is "
+    "true for a model with no request field that turns sound off: its silent clips rest on the "
+    "style template and may still carry sound. `aspect_ratios` lists every ratio the model "
+    "accepts. Same list for every "
     "tenant.",
 )
 async def list_video_models(

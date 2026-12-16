@@ -199,12 +199,12 @@ class StoredVideoSink:
                 info.duration_ms,
             )
         if job.audio is False and info.has_audio:
-            # A silent clip came back with an audio track. Some models have no request field that
-            # turns sound off (Wan 2.7), and the track may be silent itself (Wan 2.6): the log
-            # makes a model that ignores both the field and the template visible. The clip is
-            # kept; its video check (speech) still runs.
+            # A silent request came back with an audio stream. Some models have no request field
+            # that turns sound off (Wan 2.7), and the stream may be an empty track (Wan 2.6): this
+            # only says a stream exists, not that it is audible. The clip is kept; its video check
+            # (speech) still runs.
             logger.warning(
-                "silent clip has an audio track job=%s tenant=%s model=%s codec=%s",
+                "silent request, clip has an audio stream job=%s tenant=%s model=%s codec=%s",
                 job.id,
                 job.tenant_id,
                 model,

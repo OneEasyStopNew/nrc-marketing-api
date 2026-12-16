@@ -160,8 +160,8 @@ def _factories(
     settings: Settings, videos: Iterable[str]
 ) -> tuple[ImageProviderFactory, VideoProviderFactory]:
     models = tuple(videos)
-    # One provider set for every video model, each closed by its own check.
-    providers = create_video_providers(settings, models)
+    # One provider set for every video model (none built when there is no video model to check).
+    providers = create_video_providers(settings, models) if models else {}
     return (lambda model: create_provider(settings, model=model)), lambda model: providers[model]
 
 

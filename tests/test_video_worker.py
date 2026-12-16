@@ -829,7 +829,7 @@ class TestStoredVideoSink:
                 )
             await db.rollback()
 
-        messages = [r.getMessage() for r in caplog.records if "audio track" in r.getMessage()]
+        messages = [r.getMessage() for r in caplog.records if "audio stream" in r.getMessage()]
         assert bool(messages) is warned
         if warned:
             assert f"job={video_job}" in messages[0]
