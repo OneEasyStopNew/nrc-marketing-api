@@ -33,10 +33,25 @@ from tests.validation_only_world import (
     report_and_refresh,
     upload_image,
 )
+from tests.web_zod import (
+    APPROVAL_REQUEST,
+    DRAFT_SUMMARY,
+    DRAFT_VALIDATION,
+    REVIEW_STATE,
+    check_page,
+)
 
 APPROVALS = "/v1/marketing/approvals"
+DRAFTS = "/v1/marketing/creatives/search"
+QUEUE = f"{APPROVALS}/search"
 KIND = "client_creative"
 AUTHOR = "author-reviewer-a"
+IRB = {
+    "reference": "IRB-2026-0412",
+    "board_name": "Synthetic Regional Research Ethics Board",
+    "approval_date": "2026-11-20",
+    "note": "Approved for paid placement on Facebook through 31 March 2027.",
+}
 
 
 @pytest.fixture
@@ -112,8 +127,38 @@ async def _manifest(
     )
 
 
+async def _listed(
+    scene: Scene, creative: str, *, sub: str = "reviewer-a", tenant: UUID | None = None
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    # The post's row in the Posts list (drafts search) and in the review queue, or None.
+    headers = scene.auth(sub, tenant or scene.tenant)
+    found: list[dict[str, Any] | None] = []
+    for path, sort, item, keys in (
+        (DRAFTS, "updated_at", DRAFT_SUMMARY, DRAFT_VALIDATION),
+        (QUEUE, "submitted_at", APPROVAL_REQUEST, REVIEW_STATE),
+    ):
+        response = await scene.client.post(
+            path,
+            headers=headers,
+            json={"sort": sort, "direction": "desc", "page": 1, "page_size": 50},
+        )
+        assert response.status_code == 200, response.text
+        page = response.json()
+        # The web app's zod schemas still parse it.
+        assert check_page(page, item, keys) == []
+        rows = [row for row in page["items"] if creative in (row.get("id"), row.get("creative_id"))]
+        assert len(rows) <= 1, rows
+        found.append(rows[0] if rows else None)
+    return found[0], found[1]
+
+
 async def _decide(
-    scene: Scene, view: dict[str, Any], *, sub: str = "reviewer-a", tenant: UUID | None = None
+    scene: Scene,
+    view: dict[str, Any],
+    *,
+    sub: str = "reviewer-a",
+    tenant: UUID | None = None,
+    **extra: object,
 ) -> httpx.Response:
     return await scene.client.post(
         APPROVALS,
@@ -126,7 +171,8 @@ async def _decide(
             "manifest_sha256": view["manifest_sha256"],
             "decision": "APPROVE",
             "expected_sequence": view["latest_sequence"],
-        },
+        }
+        | extra,
     )
 
 
@@ -191,10 +237,99 @@ async def test_a_passing_client_post_is_approved_and_published_to_each_page(
     assert [item["creative_kind"] for item in listed.json()["items"]] == [KIND, KIND]
 
 
+async def test_a_passing_checked_post_is_listed_and_sent_through_the_review_queue(
+    scene: Scene,
+) -> None:
+    creative, _, done = await _validated(scene)
+
+    draft, entry = await _listed(scene, creative)
+    assert draft is not None
+    assert entry is not None
+    assert (draft["creative_kind"], draft["version"], draft["has_image"]) == (KIND, 1, True)
+    assert (draft["validation"], draft["review"]) == ("PASS", "PENDING")
+    assert draft["prompt_preview"] == CAPTION[:80]
+    # Waiting for its first decision, with the report as its check.
+    assert (entry["approval_id"], entry["state"]) == (f"{creative}:v1", "PENDING")
+    assert (entry["creative_kind"], entry["prompt"], entry["is_own"]) == (KIND, "", False)
+    check = entry["validation"]
+    assert (check["outcome"], check["is_current"], check["run_id"]) == (
+        "PASS",
+        True,
+        done["report_id"],
+    )
+
+    view = (await _manifest(scene, creative, scene.account)).json()
+    assert view["approvable"], view["blockers"]
+    decided = await _decide(scene, view, post_for_ad=True, irb=IRB)
+    assert decided.status_code == 201, decided.text
+    approval = decided.json()
+    assert (approval["post_for_ad"], approval["irb"]) == (True, IRB)
+
+    draft, entry = await _listed(scene, creative)
+    assert draft is not None
+    assert entry is not None
+    assert draft["review"] == "APPROVED"
+    assert (entry["approval_id"], entry["state"]) == (approval["approval_id"], "APPROVED")
+    assert (entry["decided_by"], entry["post_for_ad"]) == ("reviewer-a", True)
+
+
+async def test_a_post_checked_on_an_older_version_is_stale_and_refused(scene: Scene) -> None:
+    creative, _, _ = await _validated(scene)
+    old = (await _manifest(scene, creative, scene.account)).json()
+    assert old["approvable"], old["blockers"]
+
+    # A new caption makes version 2; its report waits on the image job, not run here.
+    replaced = await scene.client.post(
+        f"{CLIENT}/{creative}/versions",
+        headers=scene.auth(
+            "creator-a", scene.tenant, **{"Idempotency-Key": uuid4().hex, "If-Match": '"1"'}
+        ),
+        json={"caption": f"Adults may be able to join a study near you. {DISCLOSURE}"},
+    )
+    assert replaced.status_code == 201, replaced.text
+
+    draft, entry = await _listed(scene, creative)
+    assert draft is not None
+    assert (draft["version"], draft["validation"], draft["review"]) == (
+        2,
+        "RUNNING",
+        "NOT_SUBMITTED",
+    )
+    assert entry is None
+
+    # The manifest the reviewer loaded for version 1 no longer approves anything (its report
+    # was invalidated by the edit, so the rebuilt manifest differs, or it is not current).
+    refused = await _decide(scene, old)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] in {"APPROVAL_MANIFEST_MISMATCH", "APPROVAL_NOT_ALLOWED"}
+    response = await scene.client.get(
+        f"{CLIENT}/{creative}/approval-manifest",
+        headers=scene.auth("reviewer-a", scene.tenant),
+        params={"channel_account_id": str(scene.account), "version": 1},
+    )
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert "NOT_CURRENT_VERSION" in [b["code"] for b in view["blockers"]]
+    refused = await _decide(scene, view)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "APPROVAL_NOT_ALLOWED"
+
+    current = (await _manifest(scene, creative, scene.account)).json()
+    assert [b["code"] for b in current["blockers"]] == ["VALIDATION_MISSING"]
+
+
 async def test_a_failed_report_cannot_be_approved_or_published(scene: Scene) -> None:
     # No disclosure in the caption and a cure claim: the report fails.
     creative, asset, done = await _validated(scene, caption="A cure for high blood pressure.")
     assert (done["outcome"], done["ready_for_approval"]) == ("FAIL", False)
+    draft, entry = await _listed(scene, creative)
+    assert draft is not None
+    assert (draft["creative_kind"], draft["validation"], draft["review"]) == (
+        KIND,
+        "FAIL",
+        "NOT_SUBMITTED",
+    )
+    assert entry is None
 
     response = await _manifest(scene, creative, scene.account)
     assert response.status_code == 200, response.text
@@ -287,6 +422,9 @@ async def test_another_tenant_sees_nothing_of_the_post(scene: Scene) -> None:
 
     seen = await scene.client.get(f"{CLIENT}/{creative}", headers=scene.auth("creator-b", other))
     assert seen.status_code == 404, seen.text
+    assert await _listed(scene, creative, sub="creator-b", tenant=other) == (None, None)
+    manifest = await _manifest(scene, creative, scene.account, tenant=other)
+    assert manifest.status_code == 404, manifest.text
     response = await scene.client.post(
         "/v1/marketing/publications",
         headers=scene.auth("publisher-b", other, **{"Idempotency-Key": uuid4().hex}),

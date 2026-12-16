@@ -1,5 +1,5 @@
 {
-  "_note": "Workspace list searches for the web app (PR #17): POST /creatives/search and POST /approvals/search. All data is synthetic. Read-only POSTs with no Idempotency-Key, so the search words stay out of URLs and logs (OR-102). Validated against the API schemas and against the web app's zod schemas (tests/web_zod.py) by tests/test_contract.py. See docs/workspace-search.md for where each field comes from.",
+  "_note": "Workspace list searches for the web app (PR #17): POST /creatives/search and POST /approvals/search. All data is synthetic. Read-only POSTs with no Idempotency-Key, so the search words stay out of URLs and logs (OR-102). Validated against the API schemas and against the web app's zod schemas (tests/web_zod.py) by tests/test_contract.py. NRC-40: both lists also hold the client's own checked posts (creative_kind client_creative; open them under /client-creatives). See docs/workspace-search.md for where each field comes from.",
   "draft_page": {
     "request": "POST /v1/marketing/creatives/search  (creator, X-Tenant-Id: 7b0e6a52-...)  {\"sort\": \"updated_at\", \"direction\": \"desc\", \"page\": 1, \"page_size\": 20, \"review\": [\"NOT_SUBMITTED\", \"PENDING\"], \"q\": \"blood pressure\"}",
     "status": 200,
@@ -8,6 +8,7 @@
       "items": [
         {
           "id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "creative_kind": "creative",
           "study_id": "8c1e4f7a-2b5d-4c9e-a0f3-6d8b1e4a7c25",
           "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
           "version": 3,
@@ -20,7 +21,22 @@
           "has_image": false
         },
         {
+          "id": "6a8c0e2f-4b1d-4f93-a7e5-3c9b1d7f5e24",
+          "creative_kind": "client_creative",
+          "study_id": "8c1e4f7a-2b5d-4c9e-a0f3-6d8b1e4a7c25",
+          "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
+          "version": 2,
+          "prompt_preview": "Living with high blood pressure? Adults 40 to 70 may be able to join a research ",
+          "updated_at": "2026-12-05T11:20:14Z",
+          "created_at": "2026-12-04T17:02:39Z",
+          "created_by": "creator-marco",
+          "validation": "PASS",
+          "review": "PENDING",
+          "has_image": true
+        },
+        {
           "id": "9e3a7c1d-5f2b-4e84-8a6c-0b1d3f5e7a90",
+          "creative_kind": "creative",
           "study_id": "8c1e4f7a-2b5d-4c9e-a0f3-6d8b1e4a7c25",
           "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
           "version": 1,
@@ -34,6 +50,7 @@
         },
         {
           "id": "1b6d9f2e-8a4c-4d37-b5e0-7c2a4e6f8b13",
+          "creative_kind": "creative",
           "study_id": "3a5c7e9b-1d2f-4a6b-8c0d-2e4f6a8b0c19",
           "study_title": "[SYNTHETIC] Sleep and Blood Pressure Study",
           "version": 2,
@@ -46,11 +63,11 @@
           "has_image": false
         }
       ],
-      "total": 3,
+      "total": 4,
       "page": 1,
       "page_size": 20,
       "counts": {
-        "PASS": 1,
+        "PASS": 2,
         "FAIL": 1,
         "RUNNING": 1
       }
@@ -64,6 +81,7 @@
       "items": [
         {
           "approval_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02:v3",
+          "creative_kind": "creative",
           "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
           "creative_version": 3,
           "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
@@ -87,7 +105,33 @@
           "is_own": false
         },
         {
+          "approval_id": "6a8c0e2f-4b1d-4f93-a7e5-3c9b1d7f5e24:v2",
+          "creative_kind": "client_creative",
+          "creative_id": "6a8c0e2f-4b1d-4f93-a7e5-3c9b1d7f5e24",
+          "creative_version": 2,
+          "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
+          "caption": "Living with high blood pressure? Adults 40 to 70 may be able to join a research study near Austin. This is a research study. Taking part is voluntary.",
+          "prompt": "",
+          "channel_label": "Facebook · Feed image",
+          "submitted_by": "creator-marco",
+          "submitted_at": "2026-12-05T11:20:14Z",
+          "due_at": null,
+          "state": "PENDING",
+          "validation": {
+            "outcome": "PASS",
+            "is_current": true,
+            "run_id": "2f4a6c8e-0b1d-4e3f-a5c7-9e1b3d5f7a92",
+            "open_findings": 0
+          },
+          "decided_by": null,
+          "decided_at": null,
+          "reason": null,
+          "post_for_ad": false,
+          "is_own": false
+        },
+        {
           "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+          "creative_kind": "creative",
           "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
           "creative_version": 2,
           "study_title": "[SYNTHETIC] Sleep and Blood Pressure Study",
@@ -112,6 +156,7 @@
         },
         {
           "approval_id": "0f9e8d7c-6b5a-4f3e-9d2c-1b0a9f8e7d6c",
+          "creative_kind": "creative",
           "creative_id": "9e3a7c1d-5f2b-4e84-8a6c-0b1d3f5e7a90",
           "creative_version": 1,
           "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
@@ -135,11 +180,11 @@
           "is_own": false
         }
       ],
-      "total": 3,
+      "total": 4,
       "page": 1,
       "page_size": 20,
       "counts": {
-        "PENDING": 1,
+        "PENDING": 2,
         "APPROVED": 1,
         "STALE": 1
       }

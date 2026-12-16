@@ -12,6 +12,11 @@ a caption; image for an image format, video for a video format) each have a run 
 active policy, none FAILED, and its study is recruiting with the snapshot the version was written
 against. A version with an image list (NRC-32) also needs, for every image in its current list, a
 run that clears that image now (approval_gate.current_image_run) whose newest one did not FAIL.
+
+A validation-only version (NRC-40, the client_* functions) has one check instead: the newest valid
+validation report of the version, as approval_gate_client reads it. It is ready for review when
+that report checked what the version holds, finished, passed with ready_for_approval, is against
+the active policy, and the study recruits on the version's snapshot.
 """
 
 from dataclasses import dataclass
@@ -23,6 +28,7 @@ from sqlalchemy import (
     CTE,
     ColumnElement,
     Integer,
+    Select,
     String,
     and_,
     case,
@@ -42,11 +48,15 @@ from app.models import (
     Approval,
     ApprovalInvalidation,
     Asset,
+    ClientCreative,
+    ClientCreativeMedia,
+    ClientCreativeVersion,
     Creative,
     CreativeMediaItem,
     CreativeVersion,
     Job,
     StudySnapshot,
+    ValidationReport,
     ValidationRun,
 )
 from app.models.enums import (
@@ -62,6 +72,7 @@ from app.schemas.policies import PolicySummary
 from app.schemas.workspace_search import ApprovalCheck, DraftValidation, ReviewStatus
 from app.services.approval_gate import IMAGE_POST_FORMATS, current_image_run
 from app.services.creatives import visible_to
+from app.services.validation_only import versions as client_versions
 from app.services.validations import IMAGE_JOB_KIND, INPUT_BY_JOB_KIND, VIDEO_JOB_KIND
 
 # A validation job in one of these states has not stored its run yet.
@@ -105,8 +116,8 @@ def outcome_of(level: ColumnElement[int]) -> ColumnElement[str]:
 
 
 def _on_policy(
-    bundle_id: Column[UUID],
-    version: Column[int],
+    bundle_id: Column[UUID] | Column[UUID | None],
+    version: Column[int] | Column[int | None],
     policy: PolicySummary | None,
 ) -> ColumnElement[bool]:
     if policy is None:
@@ -400,15 +411,6 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
         .cte("ranked_decisions")
     )
     tenant_id = scope.ctx.tenant_id
-    policy = scope.policy
-    same_policy: ColumnElement[bool] = (
-        false()
-        if policy is None
-        else and_(
-            ranked.c.policy_bundle_id == str(policy.policy_bundle_id),
-            ranked.c.policy_version == str(policy.version),
-        )
-    )
     newest_image = (
         select(cast(Asset.id, String))
         .where(
@@ -445,13 +447,7 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
             ranked.c.sequence == ranked.c.latest_sequence,
             ranked.c.creative_version == Creative.current_version,
             ranked.c.expires_at > scope.now,
-            same_policy,
-            studies.c.recruiting,
-            ranked.c.snapshot_id == cast(studies.c.snapshot_id, String),
-            ~exists().where(
-                ApprovalInvalidation.tenant_id == tenant_id,
-                ApprovalInvalidation.approval_id == ranked.c.id,
-            ),
+            _approved_still(ranked, studies, scope),
             # The gate's ASSET_CHANGED: the same list in the same order, or with no list the
             # version's chosen video or newest image.
             ranked.c.approved_list.is_not_distinct_from(current_ids),
@@ -478,28 +474,8 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
         ),
         false(),
     )
-    state = case(
-        (ranked.c.decision == ApprovalDecision.REJECT, ReviewStatus.REJECTED.value),
-        (
-            ranked.c.decision == ApprovalDecision.REQUEST_CHANGES,
-            ReviewStatus.CHANGES_REQUESTED.value,
-        ),
-        (fresh, ReviewStatus.APPROVED.value),
-        else_=ReviewStatus.STALE.value,
-    )
     return (
-        select(
-            cast(ranked.c.id, String).label("approval_id"),
-            ranked.c.creative_id,
-            ranked.c.creative_version,
-            ranked.c.decision,
-            (ranked.c.sequence == ranked.c.latest_sequence).label("is_latest"),
-            state.label("state"),
-            ranked.c.approver_sub,
-            ranked.c.reason,
-            ranked.c.post_for_ad,
-            ranked.c.created_at,
-        )
+        _decision_columns(ranked, fresh)
         .join(
             Creative,
             and_(Creative.tenant_id == tenant_id, Creative.id == ranked.c.creative_id),
@@ -509,7 +485,51 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
     )
 
 
-def draft_review(latest: CTE, *, ready: ColumnElement[bool]) -> ColumnElement[str]:
+def _approved_still(ranked: CTE, studies: CTE, scope: StatusScope) -> ColumnElement[bool]:
+    # The gate's POLICY_CHANGED, STUDY_* and recorded invalidations, for a decision in ranked.
+    policy = scope.policy
+    if policy is None:
+        return false()
+    return and_(
+        ranked.c.policy_bundle_id == str(policy.policy_bundle_id),
+        ranked.c.policy_version == str(policy.version),
+        studies.c.recruiting,
+        ranked.c.snapshot_id == cast(studies.c.snapshot_id, String),
+        ~exists().where(
+            ApprovalInvalidation.tenant_id == scope.ctx.tenant_id,
+            ApprovalInvalidation.approval_id == ranked.c.id,
+        ),
+    )
+
+
+def _decision_columns(ranked: CTE, fresh: ColumnElement[bool]) -> Select[*tuple[object, ...]]:
+    # What version_decisions and client_decisions give per decided version.
+    state = case(
+        (ranked.c.decision == ApprovalDecision.REJECT, ReviewStatus.REJECTED.value),
+        (
+            ranked.c.decision == ApprovalDecision.REQUEST_CHANGES,
+            ReviewStatus.CHANGES_REQUESTED.value,
+        ),
+        (fresh, ReviewStatus.APPROVED.value),
+        else_=ReviewStatus.STALE.value,
+    )
+    return select(
+        cast(ranked.c.id, String).label("approval_id"),
+        ranked.c.creative_id,
+        ranked.c.creative_version,
+        ranked.c.decision,
+        (ranked.c.sequence == ranked.c.latest_sequence).label("is_latest"),
+        state.label("state"),
+        ranked.c.approver_sub,
+        ranked.c.reason,
+        ranked.c.post_for_ad,
+        ranked.c.created_at,
+    )
+
+
+def draft_review(
+    latest: CTE, *, ready: ColumnElement[bool], current_version: Column[int]
+) -> ColumnElement[str]:
     # The drafts list's review state from the creative's latest decision (joined as `latest`)
     # and whether its current version waits for review.
     return case(
@@ -517,7 +537,7 @@ def draft_review(latest: CTE, *, ready: ColumnElement[bool]) -> ColumnElement[st
             latest.c.approval_id.is_(None),
             case((ready, ReviewStatus.PENDING.value), else_=ReviewStatus.NOT_SUBMITTED.value),
         ),
-        (latest.c.creative_version == Creative.current_version, latest.c.state),
+        (latest.c.creative_version == current_version, latest.c.state),
         (ready, ReviewStatus.PENDING.value),
         (
             latest.c.decision == ApprovalDecision.REQUEST_CHANGES,
@@ -547,3 +567,220 @@ def authored_by(
         Asset.created_by == sub,
     )
     return or_(wrote, generated)
+
+
+def client_reports(scope: StatusScope) -> CTE:
+    # Per visible validation-only version, its newest valid report: the one the gate reads.
+    # matches: it checked what the version holds (its content hash covers every media pin).
+    findings = func.jsonb_array_length(
+        func.jsonb_path_query_array(
+            ValidationReport.components, literal_column("'$[*].findings[*]'")
+        )
+    ) + func.jsonb_array_length(
+        func.jsonb_path_query_array(
+            ValidationReport.components, literal_column("'$[*].media_checks[*].findings[*]'")
+        )
+    )
+    return (
+        select(
+            ValidationReport.creative_id,
+            ValidationReport.creative_version,
+            cast(ValidationReport.id, String).label("run_id"),
+            ValidationReport.state,
+            ValidationReport.outcome,
+            ValidationReport.ready_for_approval,
+            (ValidationReport.content_sha256 == ClientCreativeVersion.content_sha256).label(
+                "matches"
+            ),
+            _on_policy(
+                ValidationReport.policy_bundle_id,
+                ValidationReport.policy_bundle_version,
+                scope.policy,
+            ).label("on_policy"),
+            findings.label("open_findings"),
+        )
+        .join(
+            ClientCreative,
+            and_(
+                ClientCreative.tenant_id == ValidationReport.tenant_id,
+                ClientCreative.id == ValidationReport.creative_id,
+            ),
+        )
+        .join(
+            ClientCreativeVersion,
+            and_(
+                ClientCreativeVersion.tenant_id == ValidationReport.tenant_id,
+                ClientCreativeVersion.creative_id == ValidationReport.creative_id,
+                ClientCreativeVersion.version == ValidationReport.creative_version,
+            ),
+        )
+        .where(*client_versions.visible_to(scope.ctx), ValidationReport.invalidated_at.is_(None))
+        .ext(distinct_on(ValidationReport.creative_id, ValidationReport.creative_version))
+        .order_by(
+            ValidationReport.creative_id,
+            ValidationReport.creative_version,
+            ValidationReport.created_at.desc(),
+            ValidationReport.id.desc(),
+        )
+        .cte("client_reports")
+    )
+
+
+def client_checks(reports: CTE) -> CTE:
+    """The columns of version_checks for validation-only versions (reports: client_reports).
+
+    Only a finished report that checked the version counts. PASS without ready_for_approval
+    (a check could not run) shows as NEEDS_REVIEW: the gate refuses it.
+    """
+    level = case(
+        (
+            and_(reports.c.outcome == Outcome.PASS, ~reports.c.ready_for_approval),
+            _NEEDS_REVIEW,
+        ),
+        else_=strictness(reports.c.outcome),
+    )
+    return (
+        select(
+            reports.c.creative_id,
+            reports.c.creative_version,
+            level.label("level"),
+            reports.c.on_policy,
+            cast(reports.c.open_findings, Integer).label("open_findings"),
+            reports.c.run_id,
+        )
+        .where(
+            reports.c.matches,
+            reports.c.state == ExecutionState.SUCCEEDED,
+            reports.c.outcome.is_not(None),
+        )
+        .cte("client_checks")
+    )
+
+
+def client_running(
+    reports: CTE, creative_id: Column[UUID], version: Column[int]
+) -> ColumnElement[bool]:
+    # The version's newest report is still collecting its components.
+    return exists().where(
+        reports.c.creative_id == creative_id,
+        reports.c.creative_version == version,
+        reports.c.state.in_(OPEN_JOB_STATES),
+    )
+
+
+def client_ready(
+    checks: CTE, studies: CTE, scope: StatusScope, *, running: ColumnElement[bool]
+) -> ColumnElement[bool]:
+    # The current validation-only version (joined as ClientCreativeVersion) waits for a reviewer.
+    if scope.policy is None:
+        return false()
+    return func.coalesce(
+        and_(
+            ~running,
+            checks.c.on_policy,
+            checks.c.level == _PASS,
+            studies.c.recruiting,
+            studies.c.snapshot_id == ClientCreativeVersion.study_snapshot_id,
+        ),
+        false(),
+    )
+
+
+def client_decisions(scope: StatusScope, studies: CTE, checks: CTE) -> CTE:
+    """version_decisions for validation-only versions (checks: client_checks).
+
+    Fresh as there, except that the evidence is the report: the approved manifest's report must
+    still be the version's report now (the gate's VALIDATION_CHANGED).
+    """
+    ranked = (
+        select(
+            Approval.id,
+            Approval.client_creative_id.label("creative_id"),
+            Approval.client_creative_version.label("creative_version"),
+            Approval.sequence,
+            Approval.decision,
+            Approval.approver_sub,
+            Approval.reason,
+            Approval.post_for_ad,
+            Approval.created_at,
+            Approval.expires_at,
+            Approval.manifest["policy"]["policy_bundle_id"].astext.label("policy_bundle_id"),
+            Approval.manifest["policy"]["version"].astext.label("policy_version"),
+            Approval.manifest["study"]["snapshot_id"].astext.label("snapshot_id"),
+            Approval.manifest["validation_report"]["report_id"].astext.label("report_id"),
+            func.max(Approval.sequence)
+            .over(partition_by=Approval.client_creative_id)
+            .label("latest_sequence"),
+        )
+        .join(
+            ClientCreative,
+            and_(
+                ClientCreative.tenant_id == Approval.tenant_id,
+                ClientCreative.id == Approval.client_creative_id,
+            ),
+        )
+        .where(*client_versions.visible_to(scope.ctx))
+        .ext(distinct_on(Approval.client_creative_id, Approval.client_creative_version))
+        .order_by(
+            Approval.client_creative_id,
+            Approval.client_creative_version,
+            Approval.sequence.desc(),
+        )
+        .cte("ranked_client_decisions")
+    )
+    fresh = func.coalesce(
+        and_(
+            ranked.c.decision == ApprovalDecision.APPROVE,
+            ranked.c.sequence == ranked.c.latest_sequence,
+            ranked.c.creative_version == ClientCreative.current_version,
+            ranked.c.expires_at > scope.now,
+            _approved_still(ranked, studies, scope),
+            ranked.c.report_id == checks.c.run_id,
+        ),
+        false(),
+    )
+    return (
+        _decision_columns(ranked, fresh)
+        .join(
+            ClientCreative,
+            and_(
+                ClientCreative.tenant_id == scope.ctx.tenant_id,
+                ClientCreative.id == ranked.c.creative_id,
+            ),
+        )
+        .outerjoin(studies, studies.c.study_id == ClientCreative.study_id)
+        .outerjoin(
+            checks,
+            and_(
+                checks.c.creative_id == ranked.c.creative_id,
+                checks.c.creative_version == ranked.c.creative_version,
+            ),
+        )
+        .cte("client_decisions")
+    )
+
+
+def client_authored_by(
+    sub: str, creative_id: Column[UUID], version: Column[int], scope: StatusScope
+) -> ColumnElement[bool]:
+    # approval_gate_client's authors: who wrote a version up to this one or stored its uploads.
+    written = aliased(ClientCreativeVersion, name="client_authored_versions")
+    this = aliased(ClientCreativeVersion, name="client_authored_this")
+    tenant_id = scope.ctx.tenant_id
+    wrote = exists().where(
+        written.tenant_id == tenant_id,
+        written.creative_id == creative_id,
+        written.version <= version,
+        written.created_by == sub,
+    )
+    stored = exists().where(
+        this.tenant_id == tenant_id,
+        this.creative_id == creative_id,
+        this.version == version,
+        ClientCreativeMedia.tenant_id == tenant_id,
+        ClientCreativeMedia.version_id == this.id,
+        Asset.tenant_id == tenant_id,
+        Asset.id == ClientCreativeMedia.asset_id,
+        Asset.created_by == sub,
+    )
+    return or_(wrote, stored)
