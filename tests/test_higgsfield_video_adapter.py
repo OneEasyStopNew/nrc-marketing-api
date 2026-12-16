@@ -116,11 +116,10 @@ async def test_submit_sends_the_pinned_body_and_the_key() -> None:
     sent = seen[0]
     assert str(sent.url) == f"https://api.higgsfield.ai/{WAN}"
     assert sent.headers["Idempotency-Key"] == "job-key-1"
-    # No audio switch on Wan 2.6, so no sound field; the pinned resolution is always sent.
+    # Wan 2.6 has no audio field and no aspect_ratio field in its schema: neither is sent.
     assert json.loads(sent.content) == {
         "prompt": "A parent and child read at a kitchen table.",
         "resolution": "720p",
-        "aspect_ratio": "16:9",
         "duration": 10,
     }
 
@@ -147,7 +146,8 @@ async def test_a_model_with_an_audio_switch_gets_sound_on_or_off(audio: bool, so
         (KLING, clip(seconds=2), "second clip"),
         (WAN, clip(seconds=7), "second clip"),
         (WAN, clip(audio=True), "no audio option"),
-        (KLING, clip(prompt="x" * 5001), "longer than"),
+        (KLING, clip(prompt="x" * 2501), "longer than"),
+        (WAN, clip(ratio="9:16"), "aspect ratio"),
     ],
 )
 async def test_a_clip_outside_the_pinned_limits_is_refused_before_any_request(
@@ -363,7 +363,8 @@ async def test_every_pinned_model_builds_a_body() -> None:
         provider = make(description(model), model)
         seconds = pinned.durations.allowed()[0]
         body = provider._body(clip(seconds=seconds))
-        assert body["resolution"] == pinned.resolution
+        assert body["prompt"]
+        assert ("resolution" in body) == pinned.spec.sends_resolution
 
 
 async def test_the_video_fetcher_takes_mp4_only() -> None:

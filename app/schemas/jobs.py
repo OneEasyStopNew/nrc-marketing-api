@@ -52,7 +52,8 @@ class CreativeJobCreate(RequestModel):
         default=None,
         min_length=3,
         max_length=8,
-        description="16:9, 9:16 or 1:1 (the model's aspect_ratios); required for a video.",
+        description="One of the model's aspect_ratios in GET /video-models (16:9, 9:16 and 1:1 "
+        "everywhere; 4:3, 3:4 and 21:9 on some models); required for a video.",
     )
 
 

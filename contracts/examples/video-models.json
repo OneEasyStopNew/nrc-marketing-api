@@ -18,6 +18,7 @@
             "9:16"
           ],
           "audio": "optional",
+          "may_contain_sound": false,
           "duration": {
             "allowed_seconds": [
               3,
@@ -36,8 +37,8 @@
             ],
             "is_fixed_list": false
           },
-          "max_prompt_chars": 5000,
-          "max_brief_chars": 3000,
+          "max_prompt_chars": 2500,
+          "max_brief_chars": 500,
           "usd_per_second": "0.0714",
           "usd_per_second_with_audio": "0.1071",
           "max_seconds_under_cap": 15,
@@ -51,11 +52,10 @@
           "label": "Wan 2.6",
           "resolution": "720p",
           "aspect_ratios": [
-            "16:9",
-            "1:1",
-            "9:16"
+            "16:9"
           ],
           "audio": "none",
+          "may_contain_sound": true,
           "duration": {
             "allowed_seconds": [
               5,
@@ -84,6 +84,7 @@
             "9:16"
           ],
           "audio": "optional",
+          "may_contain_sound": false,
           "duration": {
             "allowed_seconds": [
               5,

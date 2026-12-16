@@ -48,6 +48,12 @@ class VideoModel(ApiModel):
     audio: VideoAudioSupport = Field(
         description="`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
     )
+    may_contain_sound: bool = Field(
+        description="True: the model has no request field that turns sound off (Wan 2.7, Wan 2.6, "
+        "Kling 4.0 and 4.0 Flash), so a silent clip depends on the style template and the clip "
+        "can still carry sound; the stored clip says what it has. False: a silent request sends "
+        "the model's own off switch."
+    )
     duration: VideoDuration
     max_prompt_chars: int = Field(description="Longest whole prompt (style template plus brief).")
     max_brief_chars: int = Field(

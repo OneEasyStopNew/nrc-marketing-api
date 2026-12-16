@@ -38,6 +38,7 @@ def _read(
         resolution=pinned.resolution,
         aspect_ratios=sorted(pinned.aspect_ratios),
         audio=pinned.audio,
+        may_contain_sound=pinned.spec.audio_switch is None,
         duration=VideoDuration(
             allowed_seconds=list(pinned.durations.allowed()),
             is_fixed_list=bool(pinned.durations.fixed),

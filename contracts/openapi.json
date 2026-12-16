@@ -31512,7 +31512,7 @@
               }
             ],
             "title": "Aspect Ratio",
-            "description": "16:9, 9:16 or 1:1 (the model's aspect_ratios); required for a video."
+            "description": "One of the model's aspect_ratios in GET /video-models (16:9, 9:16 and 1:1 everywhere; 4:3, 3:4 and 21:9 on some models); required for a video."
           }
         },
         "additionalProperties": false,
@@ -49664,6 +49664,11 @@
             "$ref": "#/components/schemas/VideoAudioSupport",
             "description": "`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
           },
+          "may_contain_sound": {
+            "type": "boolean",
+            "title": "May Contain Sound",
+            "description": "True: the model has no request field that turns sound off (Wan 2.7, Wan 2.6, Kling 4.0 and 4.0 Flash), so a silent clip depends on the style template and the clip can still carry sound; the stored clip says what it has. False: a silent request sends the model's own off switch."
+          },
           "duration": {
             "$ref": "#/components/schemas/VideoDuration"
           },
@@ -49743,6 +49748,7 @@
           "resolution",
           "aspect_ratios",
           "audio",
+          "may_contain_sound",
           "duration",
           "max_prompt_chars",
           "max_brief_chars",
