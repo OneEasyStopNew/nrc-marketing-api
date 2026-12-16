@@ -13,7 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.config import get_settings
 from app.schemas.jobs import CreativeJobCreate, JobKind
 from app.services import idempotency
-from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
+from app.services.providers.pinned_video_models import (
+    PINNED_VIDEO_MODELS,
+    max_video_brief_chars,
+)
 from tests.conftest import (
     JOBS,
     AuthHeaders,
@@ -246,8 +249,9 @@ async def test_a_brief_may_fill_the_models_room_exactly(
     extra: int,
     status: int,
 ) -> None:
-    # 5,000 characters for the whole prompt, 2,000 kept for the style template.
-    room = PINNED_VIDEO_MODELS[KLING_3_STD].max_prompt_chars - 2000
+    # Kling 3.0: 2,500 characters for the whole prompt, 1,450 kept for the style template.
+    room = max_video_brief_chars(PINNED_VIDEO_MODELS[KLING_3_STD])
+    assert room == 1050
     creative_id = await _creative(client, auth, world.a, sessions, prompt="b" * (room + extra))
 
     response = await _post_video(client, auth, world, _body(creative_id))

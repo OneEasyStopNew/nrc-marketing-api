@@ -126,6 +126,9 @@ class PinnedVideoModel:
     usd_per_second_with_audio: Decimal | None
     price_checked_at: date
     spec: VideoRequestSpec
+    # Room kept for the style template; the brief gets the rest of max_prompt_chars. A model with
+    # a short prompt limit keeps less than the default, so its brief is not squeezed to nothing.
+    template_reserve_chars: int = VIDEO_TEMPLATE_RESERVE_CHARS
     quality: VideoQuality | None = field(default=None)
     # Every ratio the model's schema lists (adaptive and auto left out: they pick no shape).
     aspect_ratios: frozenset[str] = LAUNCH_ASPECT_RATIOS
@@ -159,6 +162,7 @@ def _model(
     rate_with_audio: str | None = None,
     max_prompt_chars: int = _PROMPT_CHARS,
     aspect_ratios: frozenset[str] = LAUNCH_ASPECT_RATIOS,
+    template_reserve_chars: int = VIDEO_TEMPLATE_RESERVE_CHARS,
 ) -> PinnedVideoModel:
     # Audio support follows from the audio price, so a row cannot show a sound price next to
     # "none" or an audio switch with no price.
@@ -173,12 +177,15 @@ def _model(
         price_checked_at=_CHECKED,
         spec=spec,
         aspect_ratios=aspect_ratios,
+        template_reserve_chars=template_reserve_chars,
     )
 
 
 # Kling 3.0 cuts a prompt at 2,500 characters without an error, and the sound sentence of the style
-# template is the last line: a longer prompt would lose it.
+# template is the last line: a longer prompt would lose it. The templates measure about 1,300
+# (silent) and 1,400 (with sound) characters, so 1,450 is kept and the brief gets 1,050.
 _KLING_3_PROMPT_CHARS: Final = 2500
+_KLING_3_TEMPLATE_RESERVE_CHARS: Final = 1450
 
 # Keyed by the Higgsfield endpoint, in the order GET /video-models lists them. Rates are the exact
 # per-second rates in Higgsfield's quote (9 Dec 2026). Kling 4.0 Flash quotes dollars, so its rate
@@ -194,6 +201,7 @@ PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
             _KLING_SPEC,
             "0.1071",
             max_prompt_chars=_KLING_3_PROMPT_CHARS,
+            template_reserve_chars=_KLING_3_TEMPLATE_RESERVE_CHARS,
         ),
         "kling-video/v3.0/pro/text-to-video": _model(
             "Kling 3.0 Pro",
@@ -203,6 +211,7 @@ PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
             _KLING_SPEC,
             "0.1443",
             max_prompt_chars=_KLING_3_PROMPT_CHARS,
+            template_reserve_chars=_KLING_3_TEMPLATE_RESERVE_CHARS,
         ),
         "kling-video/v2.6/pro/text-to-video": _model(
             "Kling 2.6 Pro", "1080p", _fixed(5, 10), "0.0666", _KLING_SPEC, "0.1332"
@@ -262,7 +271,7 @@ PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
 
 
 def max_video_brief_chars(model: PinnedVideoModel) -> int:
-    return model.max_prompt_chars - VIDEO_TEMPLATE_RESERVE_CHARS
+    return model.max_prompt_chars - model.template_reserve_chars
 
 
 def unpinned_video_models(enabled: tuple[str, ...]) -> tuple[str, ...]:

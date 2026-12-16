@@ -3,7 +3,11 @@ import pytest
 from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.schemas.common import MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
-from app.services.providers.pinned_video_models import VIDEO_TEMPLATE_RESERVE_CHARS
+from app.services.providers.pinned_video_models import (
+    PINNED_VIDEO_MODELS,
+    VIDEO_TEMPLATE_RESERVE_CHARS,
+    max_video_brief_chars,
+)
 from app.services.providers.prompt_templates import (
     PromptTemplate,
     PromptTemplateError,
@@ -310,3 +314,22 @@ def test_video_templates_state_no_prohibitions_on_camera_and_the_audio_one_none_
 def test_a_video_template_fits_the_room_kept_for_it(version: PromptTemplate) -> None:
     # The brief gets what is left of the prompt limit; a longer template would break that.
     assert len(build_prompt(version, "", "16:9")) <= VIDEO_TEMPLATE_RESERVE_CHARS
+
+
+@pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
+@pytest.mark.parametrize("model", sorted(PINNED_VIDEO_MODELS))
+def test_a_video_prompt_at_the_longest_brief_fits_every_models_limit(
+    version: PromptTemplate, model: str
+) -> None:
+    # Kling 3.0 keeps less room than the default and cuts a longer prompt silently, taking the
+    # last (sound) line with it: the template plus a brief at the model's limit must fit whole.
+    pinned = PINNED_VIDEO_MODELS[model]
+    template = len(build_prompt(version, "", "16:9"))
+    assert template <= pinned.template_reserve_chars
+    assert template + max_video_brief_chars(pinned) <= pinned.max_prompt_chars
+
+
+def test_kling_3_brief_room_is_the_prompt_limit_minus_its_own_reserve() -> None:
+    for model in ("kling-video/v3.0/std/text-to-video", "kling-video/v3.0/pro/text-to-video"):
+        assert max_video_brief_chars(PINNED_VIDEO_MODELS[model]) == 1050
+    assert max_video_brief_chars(PINNED_VIDEO_MODELS["kling-video/v2.6/pro/text-to-video"]) == 3000

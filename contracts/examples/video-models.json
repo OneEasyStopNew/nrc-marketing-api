@@ -38,7 +38,7 @@
             "is_fixed_list": false
           },
           "max_prompt_chars": 2500,
-          "max_brief_chars": 500,
+          "max_brief_chars": 1050,
           "usd_per_second": "0.0714",
           "usd_per_second_with_audio": "0.1071",
           "max_seconds_under_cap": 15,
