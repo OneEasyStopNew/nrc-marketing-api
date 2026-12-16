@@ -4,10 +4,10 @@
   (validation_only.captions).
 - disclosures: the policy's disclosure rules (those citing the study's required_disclosures)
   run over every text the other components read; media that could not be read keeps it open.
-- image: NRC-8's image validation job on each uploaded image (validation_only.images).
-- cross-media: the caption and each image's OCR text read together (CrossMediaValidator);
-  content with a video is NOT_AVAILABLE until NRC-9 transcripts exist.
-- video: not wired (NotAvailableValidator) until NRC-9.
+- image: NRC-8's image validation job on each uploaded image (validation_only.media_checks).
+- video: NRC-9's video validation job on each uploaded video (validation_only.media_checks).
+- cross-media: the caption, each image's OCR text and each video's on-screen text and speech read
+  together (CrossMediaValidator).
 """
 
 from collections.abc import Mapping, Sequence
@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.models import ValidationRun
 from app.models.enums import Outcome, ValidationInputKind
-from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind
+from app.models.validation_only import ComponentKind, ComponentStatus
 from app.schemas.policies import PolicyBundleRead, PolicyRule
 from app.schemas.validation_only import MediaCheck
 from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
@@ -33,16 +33,17 @@ from app.services.validation_only.captions import (
     NO_FACTS,
     CaptionRulesValidator,
 )
-from app.services.validation_only.images import (
-    IMAGE_WAITS_ON,
+from app.services.validation_only.media_checks import (
+    IMAGE,
     NO_SNAPSHOT_DETAIL,
-    UploadedImageValidator,
+    VIDEO,
+    MediaSpec,
+    UploadedMediaValidator,
     snapshot_target,
 )
 from app.services.validation_only.ports import (
     ComponentResult,
     ComponentValidator,
-    NotAvailableValidator,
     ValidationSubject,
 )
 
@@ -97,8 +98,12 @@ class DisclosureCoverageValidator:
             if result is None or result.status is ComponentStatus.NOT_APPLICABLE:
                 continue
             judged = _disclosure_judged(result, checkable)
+            # A video's speech and on-screen text, read in full, count as one more text.
+            read = await _video_texts(db, subject, result) if kind is ComponentKind.VIDEO else None
             if result.status is ComponentStatus.COMPLETED and result.extracted_text is not None:
                 texts.append(result.extracted_text)
+            elif read is not None:
+                texts.extend(read)
             elif judged is not None:
                 # An image reports no text here; its NRC-8 run judged the same disclosure rules.
                 found_in_media = found_in_media or judged
@@ -151,6 +156,19 @@ class DisclosureCoverageValidator:
         )
 
 
+async def _video_texts(
+    db: AsyncSession, subject: ValidationSubject, video: ComponentResult
+) -> list[str] | None:
+    # Each video's text when every video was read in full and with confidence; None otherwise
+    # (its NRC-9 run's own disclosure results decide then, as an image's do).
+    if video.status is not ComponentStatus.COMPLETED or not video.media_checks:
+        return None
+    media = await _media_texts(db, subject, VIDEO, video)
+    if media.unread or media.unsure:
+        return None
+    return [part.text for part in media.parts]
+
+
 def _disclosure_judged(result: ComponentResult, checkable: list[PolicyRule]) -> bool | None:
     """Whether a media component that keeps no text found the disclosure, from its own results.
 
@@ -194,11 +212,6 @@ def _rules_missing(component: ComponentKind, detail: str) -> ComponentResult:
 
 
 CROSS_MEDIA_PROVIDER: Final = "nrc7-rules-across+nrc5-context"
-VIDEO_WAITS_ON: Final = "NRC-9 video validation (Firoz)"
-CROSS_MEDIA_WAITS_ON: Final = "NRC-9 transcripts (Firoz)"
-CROSS_MEDIA_VIDEO_DETAIL: Final = (
-    "Checks across a video need its transcript, which does not exist yet (NRC-9)."
-)
 CROSS_MEDIA_NO_TEXT_DETAIL: Final = (
     "Fewer than two texts have words in them, so nothing could be split or contradicted across "
     "the caption and the media."
@@ -208,14 +221,15 @@ TEXT_NOT_KEPT_DETAIL: Final = (
 )
 TEXT_UNSURE_GAP: Final = (
     "The text read from {label} may be wrong (words read with low confidence, or by the "
-    "SIMULATED OCR engine), so the check across texts can't pass."
+    "SIMULATED OCR engine) or incomplete (part of a video not read), so the check across texts "
+    "can't pass."
 )
 
 
 @dataclass(frozen=True, slots=True)
 class _MediaTexts:
-    # What the image component's runs kept: the texts read, the items that were not (each as a
-    # result saying why), and the labels of texts that may be wrong.
+    # What the image or video component's runs kept: the texts read, the items that were not
+    # (each as a result saying why), and the labels of texts that may be wrong or incomplete.
     parts: list[rules.TextPart]
     unread: list[ComponentResult]
     unsure: list[str]
@@ -223,10 +237,11 @@ class _MediaTexts:
 
 @dataclass(frozen=True, slots=True)
 class CrossMediaValidator:
-    """The caption and each image's text read together (NRC-40 cross-media).
+    """The caption and each media item's text read together (NRC-40 cross-media).
 
     Each text is checked on its own by its component; this reads them together, with the text
-    each image's NRC-8 run kept (result.ocr), and reports only what no text shows alone
+    each image's NRC-8 run and each video's NRC-9 run (on-screen text and speech) kept
+    (result.ocr), and reports only what no text shows alone
     (rules.evaluate_graph_rules_across): a prohibited phrase or study fact split across two
     texts, and age ranges that differ between texts. Rules come from the policy context gathered
     for the texts together (NRC-5), as for the caption; without it the legacy rules decide and
@@ -234,10 +249,10 @@ class CrossMediaValidator:
     whole content (the caption or an image is enough). A semantic rule needs a model check,
     which does not run in the request, so then it needs review.
 
-    Never a pass on text not read: an image still being checked keeps it PENDING, one whose text
-    was not read makes it EXTRACTION_FAILED (or that image's status) unless a FAIL was found,
-    and text read with low confidence or by the simulated OCR can't pass. Content with a video
-    is NOT_AVAILABLE until NRC-9 transcripts exist.
+    Never a pass on text not read: an item still being checked keeps it PENDING, one whose text
+    was not read makes it EXTRACTION_FAILED (or that item's status) unless a FAIL was found, and
+    text read with low confidence, by a simulated reader, or from a video not read in full can't
+    pass.
     """
 
     context_provider: PolicyContextProvider
@@ -251,17 +266,16 @@ class CrossMediaValidator:
         earlier: Mapping[ComponentKind, ComponentResult],
         previous: ComponentResult | None,
     ) -> ComponentResult:
-        if subject.has(MediaKind.VIDEO):
-            return ComponentResult(
-                component=self.component,
-                status=ComponentStatus.NOT_AVAILABLE,
-                detail=CROSS_MEDIA_VIDEO_DETAIL,
-                waits_on=CROSS_MEDIA_WAITS_ON,
-            )
         policy = subject.policy
         if policy is None:
             return _rules_missing(self.component, "The tenant has no active policy.")
-        media = await _media_texts(db, subject, earlier.get(ComponentKind.IMAGE))
+        images = await _media_texts(db, subject, IMAGE, earlier.get(ComponentKind.IMAGE))
+        videos = await _media_texts(db, subject, VIDEO, earlier.get(ComponentKind.VIDEO))
+        media = _MediaTexts(
+            [*images.parts, *videos.parts],
+            [*images.unread, *videos.unread],
+            [*images.unsure, *videos.unsure],
+        )
         caption = (
             [] if subject.caption is None else [rules.TextPart("the caption", subject.caption)]
         )
@@ -278,7 +292,7 @@ class CrossMediaValidator:
             )
         target = snapshot_target(subject)
         if target is None:
-            # Unreachable while images need a snapshot to be read; never a pass without one.
+            # Unreachable while media needs a snapshot to be read; never a pass without one.
             return ComponentResult(
                 component=self.component,
                 status=ComponentStatus.NOT_AVAILABLE,
@@ -293,7 +307,7 @@ class CrossMediaValidator:
                 CoverageGap(reason=TEXT_UNSURE_GAP.format(label=label)) for label in media.unsure
             )
         gaps.extend(
-            CoverageGap(reason=item.detail or TEXT_NOT_KEPT_DETAIL.format(label="an image"))
+            CoverageGap(reason=item.detail or TEXT_NOT_KEPT_DETAIL.format(label="a media item"))
             for item in media.unread
         )
         return ComponentResult(
@@ -385,31 +399,32 @@ def _judged[Rule](checked: Mapping[str, Rule], evaluation: rules.Evaluation) -> 
 
 
 async def _media_texts(
-    db: AsyncSession, subject: ValidationSubject, image: ComponentResult | None
+    db: AsyncSession, subject: ValidationSubject, spec: MediaSpec, media: ComponentResult | None
 ) -> _MediaTexts:
-    # The text each image's stored NRC-8 run kept, read in one query, and what was not read.
-    if image is None or image.status is ComponentStatus.NOT_APPLICABLE:
+    # The text each item's stored run kept (an image's OCR, a video's on-screen text and speech),
+    # read in one query, and what was not read.
+    if media is None or media.status is ComponentStatus.NOT_APPLICABLE:
         return _MediaTexts([], [], [])
-    if not image.media_checks:
+    if not media.media_checks:
         # Not checked at all (switched off, no rules, no snapshot): the component's own status.
-        return _MediaTexts([], [] if image.status is ComponentStatus.COMPLETED else [image], [])
-    runs = await _runs(db, subject, image.media_checks)
-    several = len(image.media_checks) > 1
+        return _MediaTexts([], [] if media.status is ComponentStatus.COMPLETED else [media], [])
+    runs = await _runs(db, subject, media.media_checks)
+    several = len(media.media_checks) > 1
     texts = _MediaTexts([], [], [])
-    for check in image.media_checks:
-        label = f"image {check.position}" if several else "the image"
+    for check in media.media_checks:
+        label = f"{spec.noun} {check.position}" if several else f"the {spec.noun}"
         run = None if check.validation_run_id is None else runs.get(check.validation_run_id)
         ocr = None if run is None else validations.StoredResult.model_validate(run.result).ocr
         if check.status is ComponentStatus.COMPLETED and ocr is not None:
             texts.parts.append(rules.TextPart(label, ocr.text))
-            if ocr.low_confidence_words or ocr.is_simulated:
+            if ocr.low_confidence_words or ocr.is_simulated or not ocr.complete:
                 texts.unsure.append(label)
         elif check.status is ComponentStatus.COMPLETED:
             # Checked, but its run kept no text (it could not be read, or ran before text was
             # kept): never read, so never a pass.
             texts.unread.append(
                 ComponentResult(
-                    component=ComponentKind.IMAGE,
+                    component=spec.component,
                     status=ComponentStatus.EXTRACTION_FAILED,
                     detail=TEXT_NOT_KEPT_DETAIL.format(label=label),
                 )
@@ -417,10 +432,10 @@ async def _media_texts(
         else:
             texts.unread.append(
                 ComponentResult(
-                    component=ComponentKind.IMAGE,
+                    component=spec.component,
                     status=check.status,
                     detail=check.detail,
-                    waits_on=IMAGE_WAITS_ON if check.status is ComponentStatus.PENDING else None,
+                    waits_on=spec.waits_on if check.status is ComponentStatus.PENDING else None,
                 )
             )
     return texts
@@ -429,7 +444,7 @@ async def _media_texts(
 async def _runs(
     db: AsyncSession, subject: ValidationSubject, checks: Sequence[MediaCheck]
 ) -> dict[UUID, ValidationRun]:
-    # The stored runs of this creative's completed image checks, by id.
+    # The stored runs of this creative's completed media checks, by id.
     run_ids = [
         check.validation_run_id
         for check in checks
@@ -450,18 +465,12 @@ async def _runs(
 def default_validators(
     context_provider: PolicyContextProvider, context_timeout_seconds: float, settings: Settings
 ) -> dict[ComponentKind, ComponentValidator]:
-    # What main can run today; the rest (video, and cross-media with a video) answers
-    # NOT_AVAILABLE, which blocks readiness.
     return {
         ComponentKind.CAPTION: CaptionRulesValidator(
             context_provider, context_timeout_seconds, settings
         ),
-        ComponentKind.IMAGE: UploadedImageValidator(settings),
-        ComponentKind.VIDEO: NotAvailableValidator(
-            ComponentKind.VIDEO,
-            VIDEO_WAITS_ON,
-            "Video audio and scene checks do not exist yet.",
-        ),
+        ComponentKind.IMAGE: UploadedMediaValidator(settings, IMAGE),
+        ComponentKind.VIDEO: UploadedMediaValidator(settings, VIDEO),
         ComponentKind.DISCLOSURES: DisclosureCoverageValidator(),
         ComponentKind.CROSS_MEDIA: CrossMediaValidator(context_provider, context_timeout_seconds),
     }

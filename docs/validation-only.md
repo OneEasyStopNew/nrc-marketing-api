@@ -44,9 +44,9 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 |---|---|---|
 | caption | there is a caption | Wired: one NRC-7 caption validation job per version (NRC-5 policy context, code checks, model check of the semantic rules); its stored run is the result (see Caption) |
 | image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
-| video | a video is attached | NOT_AVAILABLE (NRC-9). NRC-3 accepts MP4 since #54; a video is never read as an image |
+| video | a video is attached | Wired: one NRC-9 video validation job per video, the same as an image (see Images). NOT_AVAILABLE while `VIDEO_VALIDATION_MODE=off`; a video is never read as an image |
 | disclosures | always | Wired: disclosure rules over every text read |
-| cross_media | caption + media, or 2+ media | Wired for images: the caption and each image's OCR text read together (see Cross-media). NOT_AVAILABLE with a video (NRC-9 transcripts) |
+| cross_media | caption + media, or 2+ media | Wired: the caption, each image's OCR text and each video's on-screen text and speech read together (see Cross-media) |
 
 - The caption is checked on the worker and its stored run decides it (see Caption). Without
   policy context the legacy bundle rules decide and the caption can't pass.
@@ -150,7 +150,8 @@ is generated and no social account is used.
 ## Cross-media
 
 Each text is checked on its own by its component. `cross_media` reads the caption and the text
-each image's NRC-8 run kept together, and reports only what no text shows alone:
+each image's NRC-8 run and each video's NRC-9 run (on-screen text and speech, without time
+labels) kept together, and reports only what no text shows alone:
 
 - a prohibited phrase or a study fact split across two texts, e.g. "FREE" ending the image and
   "Treatment and parking are covered" starting the caption (REC-05). Both orders are read,
@@ -169,9 +170,15 @@ component (caption or image is enough).
 - Image text not read (OCR failed, a run stored before the text was kept, image validation off,
   no snapshot): that status (`EXTRACTION_FAILED`, `NOT_AVAILABLE`). Never a pass, unless a FAIL
   was already found in the texts that were read.
-- Text read with low confidence or by the simulated OCR: at best NEEDS_REVIEW, with a gap.
+- Text read with low confidence, by a simulated reader, or from a video not read in full
+  (frames left out, speech not transcribed): at best NEEDS_REVIEW, with a gap.
 - No words to read together (an image with no text): PASS, with a detail saying so.
-- A video: `NOT_AVAILABLE`, `waits_on` "NRC-9 transcripts (Firoz)".
+- A video still being checked: `PENDING` (`waits_on` the NRC-9 job), like an image.
+
+The disclosures component reads a video's text as one more text when the video was read in full
+and with confidence; otherwise the video run's own disclosure results count, as an image's do.
+The NRC-40 decision that a disclosure in the caption covers the media's own result is for image
+posts only: a video keeps its own disclosure result.
 
 Usage: one `validation` event with provider `nrc7-rules-across+nrc5-context` when it completes.
 
@@ -384,17 +391,15 @@ validation-only publications (items, attempts, carrier jobs, outbox events) and 
 
 ## What is simulated
 
-Only in tests, and labelled SIMULATED: the video validator, the NRC-11 engine and the
-generation handoff. Production wiring uses the NotAvailable stand-ins. The image and
-cross-media components are real; their tests script only OCR, the judges and storage
-(`tests/test_validation_only_images.py`).
+Only in tests, and labelled SIMULATED: the NRC-11 engine and the generation handoff.
+Production wiring uses the NotAvailable stand-ins. The image, video and cross-media components
+are real; their tests script only OCR, the transcriber, the judges and storage
+(`tests/test_validation_only_images.py`, `tests/test_validation_only_videos.py`).
 
 ## Waiting on others
 
 | What | Owner | Blocker |
 |---|---|---|
-| Video component | Firoz | NRC-9 not started. NRC-3 (#54) now stores READY MP4s with probe metadata; NRC-9 needs a transcript/scene validator behind the `video` port, and a video post format (`feed_image` is the only one). |
-| Cross-media with a video | Firoz | NRC-9 transcripts. Images are wired (NRC-8 runs keep their OCR text). |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
 | Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. The image component already checks each image and reports per image. |
 | Several accounts in one approval | Dinesh | NRC-68 (branch `feature/NRC-68-multi-account`) not in this branch; client approvals follow it once merged. |

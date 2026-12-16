@@ -12,7 +12,7 @@ from app.schemas.policies import PolicyBundleRead
 from app.schemas.validation_only import MediaCheck, RuleOverride
 from app.schemas.validations import Finding, RuleResult, RuleResultValue
 from app.services import rules
-from app.services.validation_only.images import combined
+from app.services.validation_only.media_checks import IMAGE, combined
 from app.services.validation_only.ports import ComponentResult
 
 DISCLOSURE_DECISION: Final = (
@@ -53,7 +53,7 @@ def with_found_disclosures(
             adjusted.append(_covered_component(result, found))
         elif result.component is ComponentKind.IMAGE and result.media_checks:
             checks = [_covered_check(check, found) for check in result.media_checks]
-            image = combined(checks)
+            image = combined(IMAGE, checks)
             overrides = tuple(item for check in checks for item in check.overrides)
             adjusted.append(replace(image, provider=result.provider, overrides=overrides))
         else:

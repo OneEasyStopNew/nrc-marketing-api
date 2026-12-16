@@ -166,8 +166,9 @@ MEDIA_INPUT_BY_JOB_KIND: Final = MappingProxyType(
 # language does. v4: a quoted finding is placed where the quote is shown or spoken, and each
 # required wording of the study is looked for by itself. v5: speech counts as in a supported
 # language only above the language floor, or when a transcription with no language restriction
-# names the languages; else the speech's language is unverified.
-VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v5"
+# names the languages; else the speech's language is unverified. v6: the run keeps the on-screen
+# text and speech it read (result.ocr), which validation-only cross-media checks need.
+VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v6"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
@@ -199,12 +200,16 @@ logger = logging.getLogger(__name__)
 
 
 class StoredOcr(ApiModel):
-    # What OCR read from an image run's image, as the rules read it, and how far to trust it. Kept
-    # so validation-only reports can check the caption and the image text together (NRC-40
+    # What an image run's OCR, or a video run's OCR and transcript, read, and how far to trust it.
+    # Kept so validation-only reports can check the caption and the media text together (NRC-40
     # cross-media). Never logged and never returned by the API.
     text: str
+    # Words of an image, lines of a video, read below the minimum confidence.
     low_confidence_words: int = 0
     is_simulated: bool = False
+    # False: part of a video was not read (a frame or stretch left out, speech not transcribed).
+    # Stored only then, so an image run's entry is unchanged.
+    complete: bool = Field(default=True, exclude_if=lambda value: value)
 
 
 class StoredResult(ApiModel):
@@ -1259,10 +1264,10 @@ async def joinable(
     sees, so the lease column alone can't tell a slow healthy run from a dead one: a locked event
     row means a live worker.
 
-    client: a validation-only creative (NRC-40), any of its versions. Its jobs are image checks
-    keyed by the exact stored image and caption checks keyed by the caption text, so an edit that
-    kept the image or the caption joins the check already running (the result is copied to the
-    new version once stored).
+    client: a validation-only creative (NRC-40), any of its versions. Its jobs are image and video
+    checks keyed by the exact stored file and caption checks keyed by the caption text, so an edit
+    that kept the media or the caption joins the check already running (the result is copied to
+    the new version once stored).
     """
     owner = (
         (Job.client_creative_id == creative_id,)

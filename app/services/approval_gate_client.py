@@ -256,7 +256,8 @@ async def report_irb_flags(
     db: AsyncSession, tenant_id: UUID, report: ManifestValidationReport | None
 ) -> list[ReviewIrbFlag]:
     """The NRC-67 "Needs IRB" flags of the runs the manifest's report used (the caption's NRC-7
-    run and each image's NRC-8 run): a validation-only version names no run per input kind."""
+    run, each image's NRC-8 run and each video's NRC-9 run): a validation-only version names no
+    run per input kind."""
     if report is None or not report.validation_run_ids:
         return []
     rows = await db.execute(

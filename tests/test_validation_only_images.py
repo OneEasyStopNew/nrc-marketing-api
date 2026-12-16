@@ -33,7 +33,7 @@ from app.services.validation_only.disclosures import (
     DISCLOSURE_DECISION,
     covered_rules,
 )
-from app.services.validation_only.images import IMAGE_WAITS_ON
+from app.services.validation_only.media_checks import IMAGE_WAITS_ON
 from app.services.validations import IMAGE_JOB_KIND
 from scripts.import_policy_graph import PolicyGraphImport, import_policy_graph, load_synthetic_graph
 from scripts.seed_demo import demo_policy_rules

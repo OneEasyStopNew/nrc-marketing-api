@@ -500,10 +500,11 @@ async def test_uploaded_image_is_not_available_while_image_validation_is_off(
     )
 
 
-async def test_uploaded_video_is_checked_as_video_and_blocks_readiness_until_nrc9(
+async def test_uploaded_video_is_not_available_while_video_validation_is_off(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
 ) -> None:
-    # A READY NRC-3 video: never read as an image, and its check is NOT_AVAILABLE until NRC-9.
+    # A READY NRC-3 video: never read as an image. VIDEO_VALIDATION_MODE is off by default, so
+    # the video is never checked, never passed, and nothing is queued.
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id, mime_type="video/mp4")
     created = await _created(client, auth, world, media=[asset])
 
@@ -514,7 +515,8 @@ async def test_uploaded_video_is_checked_as_video_and_blocks_readiness_until_nrc
     assert components["video"]["mandatory"] is True
     assert components["video"]["status"] == "NOT_AVAILABLE"
     assert components["video"]["outcome"] is None
-    assert "NRC-9" in components["video"]["waits_on"]
+    assert "VIDEO_VALIDATION_MODE=off" in components["video"]["detail"]
+    assert components["video"]["media_checks"] == []
     assert components["image"]["mandatory"] is False
     assert components["image"]["status"] == "NOT_APPLICABLE"
     assert report["outcome"] == "NEEDS_REVIEW"
@@ -524,9 +526,13 @@ async def test_uploaded_video_is_checked_as_video_and_blocks_readiness_until_nrc
         blockers
     )
     assert ("COMPONENT_NOT_AVAILABLE", "image") not in blockers
-    # Reading a video with the caption needs its transcript: only NRC-9 is waited on.
+    # The video's text was never read, so the caption can't be read with it.
     cross = components["cross_media"]
-    assert (cross["status"], cross["waits_on"]) == ("NOT_AVAILABLE", "NRC-9 transcripts (Firoz)")
+    assert (cross["status"], cross["outcome"]) == ("NOT_AVAILABLE", None)
+    assert "VIDEO_VALIDATION_MODE=off" in cross["detail"]
+    await bind_test_tenant(connection, world.a.tenant_id)
+    video_jobs = await connection.execute(select(Job.id).where(Job.kind == "video_validation"))
+    assert video_jobs.all() == []
 
 
 async def test_image_without_caption_cannot_confirm_the_disclosure(
