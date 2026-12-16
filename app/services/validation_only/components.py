@@ -59,6 +59,10 @@ NO_DISCLOSURE_RULE_DETAIL: Final = (
     "The policy has no FACT-02 rule (the study's required disclosure wording)."
 )
 NOT_JUDGED_REASON: Final = "The caption check did not judge {rule_id}."
+DOUBTFUL_REASON: Final = (
+    "Only text read with low confidence or by the simulated OCR could have the required "
+    "disclosure ({labels}), so it needs review."
+)
 NOT_SETTLED_DETAIL: Final = (
     "The caption check could not settle the required disclosure, and the media text does not "
     "have it."
@@ -86,7 +90,8 @@ class DisclosureCoverageValidator:
     video, or an NRC-8 run that passed the rule. Found anywhere: PASS. Not found and every
     media item was read: the caption check's result (FAIL when the wording is missing). Not
     found while some media could not be read (yet): that component's status, so the report
-    waits for or is blocked by it. Never a pass on unread media.
+    waits for or is blocked by it. Not found reliably while some image text was read with low
+    confidence or by the simulated OCR: needs review. Never a pass on unread or doubtful media.
     """
 
     component: ComponentKind = ComponentKind.DISCLOSURES
@@ -123,6 +128,8 @@ class DisclosureCoverageValidator:
             unread.append(caption)
 
         texts: list[str] = []
+        # Media read with low confidence or by the simulated OCR: its text is never a pass.
+        doubtful: list[str] = []
         found_in_media = False
         for kind in _EXTRACTORS:
             result = earlier.get(kind)
@@ -140,7 +147,8 @@ class DisclosureCoverageValidator:
             elif kind is ComponentKind.IMAGE and result.media_checks:
                 # The text each image's NRC-8 run kept (that run does not judge FACT-02).
                 media = await _media_texts(db, subject, IMAGE, result)
-                texts.extend(part.text for part in media.parts)
+                texts.extend(part.text for part in media.parts if part.label not in media.unsure)
+                doubtful.extend(media.unsure)
                 unread.extend(media.unread)
             elif result.status is ComponentStatus.COMPLETED:
                 # Completed without reporting its text: treat as unreadable, never as clean.
@@ -170,7 +178,7 @@ class DisclosureCoverageValidator:
                 f"{first.component.value} content could not be read.",
                 waits_on=first.waits_on,
             )
-        value, reason = _value(found, judged, caption, rule.rule_id)
+        value, reason = _value(found, judged, caption, rule.rule_id, doubtful)
         return ComponentResult(
             component=self.component,
             status=ComponentStatus.COMPLETED,
@@ -203,11 +211,18 @@ async def _video_texts(
 
 
 def _value(
-    found: bool, judged: RuleResult | None, caption: ComponentResult | None, rule_id: str
+    found: bool,
+    judged: RuleResult | None,
+    caption: ComponentResult | None,
+    rule_id: str,
+    doubtful: list[str],
 ) -> tuple[RuleResultValue, str | None]:
-    # Found anywhere passes; otherwise the caption check's result, or FAIL without a caption.
+    # Found anywhere passes; media text that may be misread keeps it in review; otherwise the
+    # caption check's result, or FAIL without a caption.
     if found:
         return RuleResultValue.PASS, None
+    if doubtful:
+        return RuleResultValue.UNABLE_TO_ASSESS, DOUBTFUL_REASON.format(labels=", ".join(doubtful))
     if judged is not None:
         return judged.result, judged.reason
     if caption is None or caption.status is ComponentStatus.NOT_APPLICABLE:
