@@ -2,6 +2,7 @@
 
 import hashlib
 import unicodedata
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Final, Self
 from uuid import UUID
@@ -15,6 +16,7 @@ from app.models.enums import (
     Channel,
     Language,
     MediaKind,
+    OptionalStudyFact,
     PostFormat,
     RecruitmentStatus,
     TitleSource,
@@ -103,6 +105,26 @@ class ApprovedWording(ApiModel):
         )
 
 
+CONFIRMED_NONE_DESCRIPTION: Final = (
+    "The optional facts the source confirmed the study does not have: contact_url, "
+    "compensation_statement, required_disclosures, min_age, max_age. Each of those is known "
+    "(it has a value), confirmed none (empty and listed here) or unknown (empty and not listed; "
+    "never filled in). A listed fact must be empty. Snapshots stored before this field existed "
+    "list none, so their empty optional facts read as unknown."
+)
+
+
+def unknown_facts(facts: Mapping[str, object]) -> list[OptionalStudyFact]:
+    # The optional facts that are empty without being confirmed none. 0 is a known age.
+    confirmed = facts.get("confirmed_none")
+    listed = confirmed if isinstance(confirmed, list) else []
+    return [
+        fact
+        for fact in OptionalStudyFact
+        if fact not in listed and facts.get(fact.value) in (None, [])
+    ]
+
+
 class StudyFacts(ApiModel):
     """Approved, marketing-safe facts. Validation and generation may only rely on these.
 
@@ -140,6 +162,12 @@ class StudyFacts(ApiModel):
     irb_review_every_post: bool = Field(
         default=False, description="The sponsor wants IRB review of every post of this study."
     )
+    confirmed_none: list[OptionalStudyFact] = Field(
+        default_factory=list, description=CONFIRMED_NONE_DESCRIPTION
+    )
+
+    def unknown_facts(self) -> list[OptionalStudyFact]:
+        return unknown_facts(self.model_dump())
 
     @model_validator(mode="after")
     def _records_match_texts(self) -> Self:

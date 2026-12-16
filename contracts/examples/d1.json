@@ -79,7 +79,8 @@
             "protocol_number": null,
             "sponsor": null,
             "irb_terms": [],
-            "irb_review_every_post": false
+            "irb_review_every_post": false,
+            "confirmed_none": []
           },
           "source_ref": "synthetic:demo-seed-v1",
           "approved_by": "synthetic-fixture",
@@ -150,7 +151,8 @@
               "protocol_number": null,
               "sponsor": null,
               "irb_terms": [],
-              "irb_review_every_post": false
+              "irb_review_every_post": false,
+              "confirmed_none": []
             },
             "source_ref": "synthetic:demo-seed-v1",
             "approved_by": "synthetic-fixture",
@@ -191,7 +193,8 @@
                 "protocol_number": null,
                 "sponsor": null,
                 "irb_terms": [],
-                "irb_review_every_post": false
+                "irb_review_every_post": false,
+                "confirmed_none": ["compensation_statement"]
               },
               "source_ref": "study-management:SM-2026-0177:v4",
               "approved_by": "reviewer.synthetic@example.org",
@@ -241,7 +244,8 @@
           "protocol_number": null,
           "sponsor": null,
           "irb_terms": [],
-          "irb_review_every_post": false
+          "irb_review_every_post": false,
+          "confirmed_none": ["compensation_statement"]
         },
         "source_ref": "study-management:SM-2026-0203:v1",
         "approved_by": "reviewer.synthetic@example.org",
@@ -285,7 +289,8 @@
               "protocol_number": null,
               "sponsor": null,
               "irb_terms": [],
-              "irb_review_every_post": false
+              "irb_review_every_post": false,
+              "confirmed_none": ["compensation_statement"]
             },
             "source_ref": "study-management:SM-2026-0177:v4",
             "approved_by": "reviewer.synthetic@example.org",
@@ -318,7 +323,8 @@
               "protocol_number": null,
               "sponsor": null,
               "irb_terms": [],
-              "irb_review_every_post": false
+              "irb_review_every_post": false,
+              "confirmed_none": ["compensation_statement"]
             },
             "source_ref": "study-management:SM-2026-0177:v3",
             "approved_by": "reviewer.synthetic@example.org",

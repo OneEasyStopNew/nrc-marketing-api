@@ -122,8 +122,9 @@ class IdempotencyKeyReusedError(ConflictError):
 
 
 class StudySnapshotRefusedError(ConflictError):
-    # Saving would change, roll back or mix approved snapshots (the NRC-2 rules); the message
-    # says which. details.reason: SOURCE_VERSION_REFUSED or STUDY_EXISTS.
+    # Saving would change, roll back or mix approved snapshots (the NRC-2 rules), or leave an
+    # optional fact unknown; the message says which. details.reason: SOURCE_VERSION_REFUSED,
+    # STUDY_EXISTS or UNKNOWN_FACTS (with details.unknown_facts).
     code = "STUDY_SNAPSHOT_REFUSED"
     default_message = "This study snapshot cannot be saved."
 

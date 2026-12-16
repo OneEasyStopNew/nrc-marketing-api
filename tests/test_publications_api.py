@@ -430,9 +430,10 @@ async def test_an_internal_draft_study_cannot_be_published_until_its_wording_is_
 # Made-up eClinPro rows (never the real export): one study with no approved claims.
 DRAFT_CSV = (
     "External Ref,Title,Recruitment Status,Condition,Eligibility Summary,Sites,"
-    "Approved Claims,Required Disclosures,Protocol Number,Sponsor,Recruitment Starts At\n"
+    "Approved Claims,Required Disclosures,Protocol Number,Sponsor,Recruitment Starts At,"
+    "Compensation Statement,Contact URL,Min Age,Max Age\n"
     'ECP-309901,Migraine study,Recruiting,migraine,Adults 18 to 65.,"NRC Orlando; NRC Tampa",'
-    ",voluntary: Taking part is voluntary.,MIG-901,Synthetic Pharma,2026-12-01\n"
+    ",voluntary: Taking part is voluntary.,MIG-901,Synthetic Pharma,2026-12-01,none,none,18,65\n"
 )
 
 

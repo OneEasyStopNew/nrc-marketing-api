@@ -22,7 +22,8 @@ APPROVER = "irb.office@nrc-research.example"
 APPROVED_AT = "2026-12-01T15:00:00+00:00"
 CSV_HEADER = (
     "External Ref,Title,Recruitment Status,Condition,Eligibility Summary,Sites,"
-    "Approved Claims,Required Disclosures,Protocol Number,Sponsor,Recruitment Starts At\n"
+    "Approved Claims,Required Disclosures,Protocol Number,Sponsor,Recruitment Starts At,"
+    "Compensation Statement,Contact URL,Min Age,Max Age\n"
 )
 
 
@@ -43,6 +44,7 @@ def _study(**changes: Any) -> dict[str, Any]:
             "required_disclosures": [{"key": "voluntary", "text": "Taking part is voluntary."}],
             "protocol_number": "MIG-302",
             "sponsor": "Synthetic Pharma",
+            "confirmed_none": ["compensation_statement", "contact_url"],
         },
         "approved_by": APPROVER,
         "approved_at": APPROVED_AT,
@@ -60,11 +62,16 @@ def _row(
     title: str,
     claims: str = "investigational: Tests an investigational medicine.",
     disclosures: str = "voluntary: Taking part is voluntary.",
+    *,
+    compensation: str = "none",
+    contact: str = "None",
+    ages: str = "18,65",
 ) -> str:
+    # compensation and contact default to the "none" marker, in either case.
     return (
         f'{ref},{title},Recruiting,migraine,Adults 18 to 65.,"NRC Orlando; NRC Tampa",'
         f'"{claims}",{disclosures},MIG-{ref[-3:]},Synthetic Pharma,'
-        "2026-12-01\n"
+        f"2026-12-01,{compensation},{contact},{ages}\n"
     )
 
 
@@ -496,14 +503,112 @@ async def test_a_row_without_claims_or_disclosures_is_imported_as_an_internal_dr
     assert (after.json()["internal_draft"], after.json()["missing_wording"]) == (False, [])
 
 
+async def test_confirmed_none_round_trips_through_the_api_and_the_csv(
+    client: httpx.AsyncClient, admin: dict[str, str]
+) -> None:
+    csv = _csv(
+        _row("ECP-301301", "Asthma study", disclosures="none", ages="12,none"),
+        _row(
+            "ECP-301302",
+            "Eczema study",
+            compensation="$50 a visit",
+            contact="https://example.org/eczema-study",
+            ages="18,80",
+        ),
+    )
+
+    created = await client.post(STUDIES, headers=admin, json=_study())
+    imported = (await client.post(IMPORT, headers=admin, json=_import(csv, commit=True))).json()
+    listed = await _listed(client, admin)
+
+    assert created.status_code == 201, created.text
+    assert imported["committed"] is True, imported
+    api_facts = listed["ECP-301001"]["latest_snapshot"]["facts"]
+    assert api_facts["confirmed_none"] == ["compensation_statement", "contact_url"]
+    assert (api_facts["contact_url"], api_facts["compensation_statement"]) == (None, None)
+    csv_facts = listed["ECP-301301"]["latest_snapshot"]["facts"]
+    assert csv_facts["confirmed_none"] == [
+        "compensation_statement",
+        "contact_url",
+        "max_age",
+        "required_disclosures",
+    ]
+    assert (csv_facts["min_age"], csv_facts["max_age"]) == (12, None)
+    # Disclosures confirmed none: the study has none to show, so it is not an internal draft.
+    assert (imported["rows"][0]["internal_draft"], listed["ECP-301301"]["internal_draft"]) == (
+        False,
+        False,
+    )
+    known = listed["ECP-301302"]["latest_snapshot"]["facts"]
+    assert known["confirmed_none"] == []
+    assert known["contact_url"] == "https://example.org/eczema-study"
+
+
+async def test_a_snapshot_with_an_unknown_fact_is_refused_and_a_fully_known_one_saves(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    unknown_facts = {k: v for k, v in _study()["facts"].items() if k != "confirmed_none"}
+    known = (await client.post(STUDIES, headers=admin, json=_study())).json()
+    before = await _footprint(connection, world.a.tenant_id)
+
+    created = await client.post(
+        STUDIES, headers=admin, json=_study(external_ref="ECP-301401", facts=unknown_facts)
+    )
+    edited = await client.post(
+        f"{STUDIES}/{known['study_id']}/snapshots",
+        headers=admin,
+        json=_edit(_study(facts={**unknown_facts, "max_age": None})),
+    )
+    both = await client.post(
+        STUDIES,
+        headers=admin,
+        json=_study(
+            external_ref="ECP-301402",
+            facts={**_study()["facts"], "contact_url": "https://example.org/migraine-study"},
+        ),
+    )
+    imported = await client.post(
+        IMPORT,
+        headers=admin,
+        json=_import(_csv(_row("ECP-301403", "Gout study", contact="", ages=",65")), commit=True),
+    )
+
+    assert created.status_code == 409, created.text
+    assert created.json()["code"] == "STUDY_SNAPSHOT_REFUSED"
+    assert created.json()["details"] == {
+        "reason": "UNKNOWN_FACTS",
+        "unknown_facts": ["contact_url", "compensation_statement"],
+    }
+    assert edited.status_code == 409, edited.text
+    assert edited.json()["details"]["unknown_facts"] == [
+        "contact_url",
+        "compensation_statement",
+        "max_age",
+    ]
+    # A fact can't have a value and be confirmed none at once.
+    assert both.status_code == 422, both.text
+    report = imported.json()
+    assert (report["committed"], report["refused"]) == (False, 1)
+    assert "contact_url, min_age" in report["rows"][0]["reasons"][0]
+    assert await _footprint(connection, world.a.tenant_id) == before
+    # Every optional fact given a value saves as before.
+    full = _study(external_ref="ECP-301404")
+    full["facts"] = {
+        **unknown_facts,
+        "compensation_statement": "Up to $300 for time and travel.",
+        "contact_url": "https://example.org/migraine-study",
+    }
+    saved = await client.post(STUDIES, headers=admin, json=full)
+    assert saved.status_code == 201, saved.text
+
+
 async def test_real_eclinpro_rows_import_with_registry_ages_and_spaced_protocols(
     client: httpx.AsyncClient, admin: dict[str, str]
 ) -> None:
     # Shapes from the real eClinPro and ClinicalTrials.gov data: "515-PNEUMO PCV", "18 Years".
     csv = _csv(
-        _with(_row("515-PNEUMO PCV", "Pneumococcal vaccine study"), "18 Years,"),
-        _with(_row("ECP-301102", "Asthma study"), "12 years,80"),
-        header=_with(CSV_HEADER, "Min Age,Max Age"),
+        _row("515-PNEUMO PCV", "Pneumococcal vaccine study", ages="18 Years,none"),
+        _row("ECP-301102", "Asthma study", ages="12 years,80"),
     )
 
     report = (await client.post(IMPORT, headers=admin, json=_import(csv, commit=True))).json()
@@ -513,25 +618,28 @@ async def test_real_eclinpro_rows_import_with_registry_ages_and_spaced_protocols
 
 
 @pytest.mark.parametrize(
-    ("column", "cell", "reason"),
+    ("ages", "ends_at", "reason"),
     [
         (
-            "Min Age",
-            "6 Months",
+            "6 Months,65",
+            "",
             "min_age must be in whole years; write 0 for an age under one year",
         ),
-        ("Min Age", "N/A", "min_age must be a whole number of years"),
+        ("N/A,65", "", "min_age must be a whole number of years"),
         (
-            "Recruitment Ends At",
+            "18,65",
             "2027-12",
             "recruitment_ends_at needs a day: write YYYY-MM-DD, or leave it empty when unknown",
         ),
     ],
 )
 async def test_registry_cells_we_cannot_store_exactly_are_refused_with_a_clear_reason(
-    client: httpx.AsyncClient, admin: dict[str, str], column: str, cell: str, reason: str
+    client: httpx.AsyncClient, admin: dict[str, str], ages: str, ends_at: str, reason: str
 ) -> None:
-    csv = _csv(_with(_row("ECP-301101", "Migraine study"), cell), header=_with(CSV_HEADER, column))
+    csv = _csv(
+        _with(_row("ECP-301101", "Migraine study", ages=ages), ends_at),
+        header=_with(CSV_HEADER, "Recruitment Ends At"),
+    )
 
     report = (await client.post(IMPORT, headers=admin, json=_import(csv))).json()
 
