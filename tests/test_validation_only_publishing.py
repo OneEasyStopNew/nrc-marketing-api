@@ -118,11 +118,16 @@ async def _validated(scene: Scene, caption: str = CAPTION) -> tuple[str, str, di
 
 
 async def _manifest(
-    scene: Scene, creative: str, account: UUID, *, tenant: UUID | None = None
+    scene: Scene,
+    creative: str,
+    account: UUID,
+    *,
+    sub: str = "reviewer-a",
+    tenant: UUID | None = None,
 ) -> httpx.Response:
     return await scene.client.get(
         f"{CLIENT}/{creative}/approval-manifest",
-        headers=scene.auth("reviewer-a", tenant or scene.tenant),
+        headers=scene.auth(sub, tenant or scene.tenant),
         params={"channel_account_id": str(account)},
     )
 
@@ -423,7 +428,7 @@ async def test_another_tenant_sees_nothing_of_the_post(scene: Scene) -> None:
     seen = await scene.client.get(f"{CLIENT}/{creative}", headers=scene.auth("creator-b", other))
     assert seen.status_code == 404, seen.text
     assert await _listed(scene, creative, sub="creator-b", tenant=other) == (None, None)
-    manifest = await _manifest(scene, creative, scene.account, tenant=other)
+    manifest = await _manifest(scene, creative, scene.account, sub="creator-b", tenant=other)
     assert manifest.status_code == 404, manifest.text
     response = await scene.client.post(
         "/v1/marketing/publications",
