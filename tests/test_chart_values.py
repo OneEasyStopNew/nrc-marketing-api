@@ -155,9 +155,6 @@ def test_staging_lists_every_approved_image_model_with_marketing_studio_as_the_d
         "marketing-studio/image",
         "ideogram/v4.0",
         "higgsfield-ai/soul/v2/standard",
-        "recraft/v4.1/text-to-image",
-        "recraft/v4.1/utility/text-to-image",
-        "xai/grok-imagine-image-2.0",
     )
     assert settings.higgsfield_model == "marketing-studio/image"
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()

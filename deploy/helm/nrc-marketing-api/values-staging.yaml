@@ -42,10 +42,11 @@ env:
   # text. Ideogram 4.0 is the recommended one for images with text.
   HIGGSFIELD_MODEL: marketing-studio/image
   # The models the picker lists, in this order (each has approved settings in PINNED_MODELS).
-  # Ideogram 4.0 and Recraft 4.1 write the draft's image text, so without them the "With words"
+  # Ideogram 4.0 is the only one that writes words in the image, so without it the "With words"
   # list in the web app is empty (Prabhu, 7 Dec). Recraft 4.1, Recraft 4.1 Utility and Grok
-  # Imagine 2.0 were added on 16 Dec (Firoz's shortlist).
-  HIGGSFIELD_MODELS: marketing-studio/image,ideogram/v4.0,higgsfield-ai/soul/v2/standard,recraft/v4.1/text-to-image,recraft/v4.1/utility/text-to-image,xai/grok-imagine-image-2.0
+  # Imagine 2.0 (Firoz's 16 Dec shortlist) are pinned in code but not listed here until one image
+  # per model and kind has been submitted with the code's own prompt; then add their ids.
+  HIGGSFIELD_MODELS: marketing-studio/image,ideogram/v4.0,higgsfield-ai/soul/v2/standard
   # On for staging (Prabhu, 7 Dec): every model wraps the brief in its style template (NRC-10,
   # api#59; Soul 2 too since 16 Dec), and the template follows the draft: one for images without
   # text, one for images with. The API and the worker read it from this same env, as the setting
