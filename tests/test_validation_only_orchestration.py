@@ -6,7 +6,7 @@ The validators here are SIMULATED stand-ins; the disclosure validator is the rea
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -381,7 +381,9 @@ def _fact_subject(*, media: int = 0) -> ValidationSubject:
     return replace(_subject(caption="Join us", media=media), policy=FACT_POLICY)
 
 
-def _image_read(ocr_text: str) -> tuple[ComponentResult, AsyncSession]:
+def _image_read(
+    ocr_text: str, *, low_confidence_words: int = 0, is_simulated: bool = False
+) -> tuple[ComponentResult, AsyncSession]:
     # An image whose NRC-8 run kept its text and, like every such run, left FACT-02 unjudged.
     run_id = uuid4()
     check = MediaCheck(
@@ -394,7 +396,13 @@ def _image_read(ocr_text: str) -> tuple[ComponentResult, AsyncSession]:
         validation_run_id=run_id,
     )
     stored = StoredResult(
-        gates=[], rule_results=[], findings=[], coverage_gaps=[], ocr=StoredOcr(text=ocr_text)
+        gates=[],
+        rule_results=[],
+        findings=[],
+        coverage_gaps=[],
+        ocr=StoredOcr(
+            text=ocr_text, low_confidence_words=low_confidence_words, is_simulated=is_simulated
+        ),
     )
     run = ValidationRun(id=run_id, result=stored.model_dump(mode="json"))
     image = replace(_done(ComponentKind.IMAGE), media_checks=(check,))
@@ -442,6 +450,52 @@ async def test_fact02_wording_only_in_the_image_text_passes() -> None:
     image, db = _image_read(f"Join now. {DISCLOSED}")
     earlier = {
         ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
+        image.component: image,
+    }
+
+    result = await DisclosureCoverageValidator().check(db, _fact_subject(media=1), earlier, None)
+
+    assert result.outcome is Outcome.PASS
+
+
+@pytest.mark.parametrize(
+    ("ocr_text", "trust"),
+    [
+        (f"Join now. {DISCLOSED}", {"low_confidence_words": 2}),
+        (f"Join now. {DISCLOSED}", {"is_simulated": True}),
+        ("Join now.", {"low_confidence_words": 2}),
+        ("Join now.", {"is_simulated": True}),
+    ],
+    ids=[
+        "low-confidence-match",
+        "simulated-match",
+        "low-confidence-no-match",
+        "simulated-no-match",
+    ],
+)
+async def test_fact02_doubtful_image_text_with_a_failed_caption_needs_review(
+    ocr_text: str, trust: dict[str, Any]
+) -> None:
+    # Text OCR may have misread neither proves the wording is there nor that it is missing.
+    image, db = _image_read(ocr_text, **trust)
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
+        image.component: image,
+    }
+
+    result = await DisclosureCoverageValidator().check(db, _fact_subject(media=1), earlier, None)
+
+    assert result.outcome is Outcome.NEEDS_REVIEW
+    assert [(item.rule_id, item.result) for item in result.rule_results] == [
+        ("FACT-02", RuleResultValue.UNABLE_TO_ASSESS)
+    ]
+    assert "the image" in (result.rule_results[0].reason or "")
+
+
+async def test_fact02_doubtful_image_text_does_not_hide_a_caption_that_passed() -> None:
+    image, db = _image_read("Join now.", is_simulated=True)
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.PASS, "FACT-02", DISCLOSED),
         image.component: image,
     }
 
