@@ -915,6 +915,100 @@ async def test_another_tenant_cannot_read_an_older_version(
     assert response.status_code == 404
 
 
+async def _edit(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, creative_id: str, version: int
+) -> None:
+    response = await client.patch(
+        f"{CREATIVES}/{creative_id}",
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": f'"{version}"'}),
+        json={"caption": f"Caption {version + 1}."},
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_validation_runs_cover_every_version_newest_first(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    await _edit(client, auth, world, created["id"], 1)
+    await _edit(client, auth, world, created["id"], 2)
+    now = datetime.now(UTC)
+    old_brief = await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.BRIEF, now, version=1
+    )
+    # An older run of the same check must lose to the newer one.
+    await _store_run(
+        connection,
+        world.a,
+        created["id"],
+        ValidationInputKind.TEXT,
+        now - timedelta(minutes=5),
+        version=2,
+        outcome=Outcome.FAIL,
+    )
+    text = await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.TEXT, now, version=2
+    )
+    brief = await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.BRIEF, now, version=2
+    )
+    stale = await _store_run(
+        connection,
+        world.a,
+        created["id"],
+        ValidationInputKind.BRIEF,
+        now,
+        version=3,
+        policy_version=0,
+    )
+
+    response = await client.get(
+        f"{CREATIVES}/{created['id']}/validation-runs",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [(item["validation_run_id"], item["creative_version"]) for item in items] == [
+        (stale, 3),
+        (brief, 2),
+        (text, 2),
+        (old_brief, 1),
+    ]
+    assert [item["is_current"] for item in items] == [False, True, True, True]
+    assert all(item["outcome"] == "PASS" for item in items[1:])
+
+
+async def test_validation_runs_of_an_unchecked_creative_are_empty(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+
+    response = await client.get(
+        f"{CREATIVES}/{created['id']}/validation-runs",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+
+
+async def test_another_tenant_cannot_read_validation_runs(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.BRIEF, datetime.now(UTC)
+    )
+
+    response = await client.get(
+        f"{CREATIVES}/{created['id']}/validation-runs",
+        headers=auth("creator-b", world.b.tenant_id),
+    )
+
+    assert response.status_code == 404
+
+
 async def _draft_events(
     connection: AsyncConnection, tenant: SeededTenant, creative_id: str
 ) -> list[dict[str, Any]]:

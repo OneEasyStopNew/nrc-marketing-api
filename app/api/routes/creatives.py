@@ -32,6 +32,7 @@ from app.schemas.creatives import (
     MediaItemsSet,
 )
 from app.schemas.policies import GenerationEligibility
+from app.schemas.validations import ValidationRunList
 from app.schemas.workspace_search import DraftPage, DraftQuery
 from app.services import (
     creative_media,
@@ -107,6 +108,21 @@ async def get_creative(
     creative = await creatives.get_creative(db, ctx, creative_id, creative_version)
     response.headers["ETag"] = etag(creative.current_version)
     return creative
+
+
+@router.get(
+    "/{creative_id}/validation-runs",
+    summary="Latest validation run of each check, for every version of a creative",
+    description="One call for the whole version history: the newest stored run of each check "
+    "(brief, text, image) of every version, newest version first. A version or check that was "
+    "never checked has no item. There is no cap, since versions are few. "
+    "GET /creatives/{id}?creative_version=N still returns one version with its own runs.",
+    responses={404: {"model": ErrorBody, "description": "Creative not found."}},
+)
+async def list_validation_runs(
+    creative_id: UUID, ctx: CreativeReader, db: DbSession
+) -> ValidationRunList:
+    return ValidationRunList(items=await creatives.list_validation_runs(db, ctx, creative_id))
 
 
 @router.patch(

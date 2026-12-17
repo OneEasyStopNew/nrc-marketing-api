@@ -412,11 +412,14 @@ _KIND_ORDER: Final = MappingProxyType(
 
 
 async def _latest_runs(
-    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
+    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int | None = None
 ) -> list[ValidationRunSummary]:
-    # The newest stored run of each check of this version (one row per input kind, read through
-    # ix_validation_runs_latest). Queued checks have no run yet. The caller has already checked
-    # that the creative is visible.
+    # The newest stored run of each check (one row per version and input kind, read through
+    # ix_validation_runs_latest) of one version, or of every version when version is None.
+    # Queued checks have no run yet. The caller has already checked that the creative is visible.
+    conditions = [ValidationRun.tenant_id == tenant_id, ValidationRun.creative_id == creative_id]
+    if version is not None:
+        conditions.append(ValidationRun.creative_version == version)
     rows = (
         await db.execute(
             select(
@@ -429,13 +432,10 @@ async def _latest_runs(
                 ValidationRun.evaluated_at,
                 ValidationRun.asset_id,
             )
-            .where(
-                ValidationRun.tenant_id == tenant_id,
-                ValidationRun.creative_id == creative_id,
-                ValidationRun.creative_version == version,
-            )
-            .ext(distinct_on(ValidationRun.input_kind))
+            .where(*conditions)
+            .ext(distinct_on(ValidationRun.creative_version, ValidationRun.input_kind))
             .order_by(
+                ValidationRun.creative_version,
                 ValidationRun.input_kind,
                 ValidationRun.created_at.desc(),
                 ValidationRun.id.desc(),
@@ -453,14 +453,30 @@ async def _latest_runs(
             creative_version=row.creative_version,
             state=row.state,
             outcome=row.outcome,
-            # As GET /validations/{id} decides it: this version (always, here) and active policy.
+            # As GET /validations/{id} decides it: this version's run and the active policy.
             is_current=row.policy_bundle_version == active_version,
             evaluated_at=row.evaluated_at,
             asset_id=row.asset_id,
         )
         for row in rows
     ]
-    return sorted(runs, key=lambda run: _KIND_ORDER[run.input_kind])
+    return sorted(runs, key=lambda run: (-run.creative_version, _KIND_ORDER[run.input_kind]))
+
+
+async def list_validation_runs(
+    db: AsyncSession, ctx: TenantContext, creative_id: UUID
+) -> list[ValidationRunSummary]:
+    """The newest run of each check of every version of a creative, newest version first.
+
+    Raises:
+        NotFoundError: the creative is not visible.
+    """
+    visible = await db.scalar(
+        select(Creative.id).where(*visible_to(ctx), Creative.id == creative_id)
+    )
+    if visible is None:
+        raise NotFoundError("Creative not found.")
+    return await _latest_runs(db, ctx.tenant_id, creative_id)
 
 
 def _brief_values(values: Mapping[str, Any]) -> dict[str, Any]:

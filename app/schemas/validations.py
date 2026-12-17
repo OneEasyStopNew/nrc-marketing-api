@@ -399,6 +399,12 @@ class ValidationRunSummary(ApiModel):
     )
 
 
+class ValidationRunList(ApiModel):
+    items: list[ValidationRunSummary] = Field(
+        description="Newest run of each check of every version, newest version first."
+    )
+
+
 class ValidationRunRead(ValidationRunSummary):
     job_id: UUID
     input_hash: str

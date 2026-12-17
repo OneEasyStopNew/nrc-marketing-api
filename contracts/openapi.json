@@ -1704,6 +1704,97 @@
         }
       }
     },
+    "/v1/marketing/creatives/{creative_id}/validation-runs": {
+      "get": {
+        "tags": [
+          "creatives"
+        ],
+        "summary": "Latest validation run of each check, for every version of a creative",
+        "description": "One call for the whole version history: the newest stored run of each check (brief, text, image) of every version, newest version first. A version or check that was never checked has no item. There is no cap, since versions are few. GET /creatives/{id}?creative_version=N still returns one version with its own runs.",
+        "operationId": "list_validation_runs",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationRunList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/creatives/{creative_id}/media": {
       "post": {
         "tags": [
@@ -49135,6 +49226,23 @@
           "created_at"
         ],
         "title": "ValidationReportSummary"
+      },
+      "ValidationRunList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationRunSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest run of each check of every version, newest version first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ValidationRunList"
       },
       "ValidationRunRead": {
         "properties": {
