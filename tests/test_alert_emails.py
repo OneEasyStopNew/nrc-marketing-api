@@ -175,6 +175,7 @@ async def _outbox(connection: AsyncConnection, tenant: UUID) -> Any:
         connection,
         tenant,
         "SELECT processed_at, attempts, available_at > clock_timestamp() AS waiting"
+        ", EXTRACT(EPOCH FROM available_at - clock_timestamp())::int AS wait"
         " FROM outbox_events WHERE event_type = 'alert_email.send'",
     )
     return row
@@ -282,10 +283,12 @@ async def test_what_was_settled_before_sending_is_left_out(
         accepted = _alert(tenant, set_id, "Accepted again")
         accepted.resolved_at = NOW + timedelta(minutes=1)
         back = _campaign(tenant, set_id, "Back on track", PacingState.ON_TRACK)
+        dismissed = _alert(tenant, set_id, "Dismissed in the app")
+        dismissed.dismissed_at, dismissed.dismissed_by = NOW, "admin-a"
         still = _alert(tenant, set_id, "Still rejected")
-        db.add_all([accepted, back, still])
-        db.add(_event(tenant, set_id, [accepted, still], [back]))
-        db.add(_event(tenant, set_id, [accepted], [back]))
+        db.add_all([accepted, back, dismissed, still])
+        db.add(_event(tenant, set_id, [accepted, dismissed, still], [back]))
+        db.add(_event(tenant, set_id, [accepted, dismissed], [back]))
     sender = FakeSender()
 
     await _work(sessions, sender, settings)
@@ -295,6 +298,7 @@ async def test_what_was_settled_before_sending_is_left_out(
     assert message.subject == "[Staging] Meta rejected 1 ad"
     assert "Still rejected" in message.text
     assert "Accepted again" not in message.text
+    assert "Dismissed in the app" not in message.text
     assert "Back on track" not in message.text
 
 
@@ -425,6 +429,24 @@ async def test_a_send_without_an_answer_is_repeated_until_it_works(
     assert len(sender.sent) == 2
     assert sender.sent[0] == sender.sent[1]
     assert (await _outbox(connection, tenant)).processed_at is not None
+
+
+async def test_the_default_tries_outlast_an_hour_long_outage(
+    connection: AsyncConnection, sessions: Sessions, world: World, settings: Settings
+) -> None:
+    # The alert is already marked as emailed, so tries that end within a minute would lose it.
+    tenant = world.a.tenant_id
+    await _queue(connection, tenant, "Sleep study")
+    sender = FakeSender(answers=[EmailRetryableError("SendingPausedException") for _ in range(9)])
+    waits = []
+    while (row := await _outbox(connection, tenant)).processed_at is None:
+        waits.append(row.wait)
+        await _due(connection, tenant)
+        await _work(sessions, sender, settings)
+
+    assert len(sender.sent) == settings.worker_event_max_attempts == 5
+    # The first entry is the wait before the first try.
+    assert [round(wait / 60) for wait in waits[1:]] == [1, 5, 25, 60]
 
 
 async def test_repeats_stop_at_the_attempt_limit(

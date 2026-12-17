@@ -74,8 +74,8 @@ Rules:
   rest. The Ads page has them all.
 - Two social sets on one ad account can each email about the same campaign. A rejected ad is
   emailed once: the first claim sets `email_queued_at`, so the other set leaves it out.
-- Before sending, the worker reads the rows again. An ad Meta accepts again, or a campaign back on
-  track, is left out. If nothing is left, no email is sent.
+- Before sending, the worker reads the rows again. An ad Meta accepts again, an alert
+  dismissed in the app, or a campaign back on track is left out. If nothing is left, no email is sent.
 - Recipients are the tenant's `alert_recipients`. Manage them with `scripts/alert_recipients.py`
   (commands: list, add, remove, test). There are at most 50. All go in Bcc.
 
@@ -94,7 +94,8 @@ without them.
 Retries:
 
 - Throttling, an SES 5xx, a call with no answer, and a credential that is not ready yet are tried
-  again with backoff, up to `WORKER_EVENT_MAX_ATTEMPTS`. A call with no answer may still have been
+  again up to `WORKER_EVENT_MAX_ATTEMPTS`, after 1, 5, 25 and then 60 minutes, so the default five
+  tries cover about an hour and a half. A call with no answer may still have been
   sent, so an email can arrive twice. That is on purpose: a paid generation or a post is never
   repeated blindly (NRC-29), because it would charge or post twice, but a repeated alert email does
   neither, and one that is never sent can leave a rejected ad unnoticed.

@@ -180,7 +180,8 @@ async def compose(
 ) -> AlertText | None:
     """The email for one event, or None when nothing in it is still worth an email.
 
-    Left out: ads Meta accepts again, and campaigns back on track, since the event was queued.
+    Left out: ads Meta accepts again, alerts dismissed in the app and campaigns back on track,
+    since the event was queued.
     """
     if event.kind is AlertEmailKind.TEST:
         return _test_text(settings)
@@ -191,6 +192,7 @@ async def compose(
                 PolicyAlert.tenant_id == tenant_id,
                 PolicyAlert.id == any_(cast(event.policy_alert_ids, ARRAY(Uuid))),
                 PolicyAlert.resolved_at.is_(None),
+                PolicyAlert.dismissed_at.is_(None),
             )
             .order_by(PolicyAlert.ad_name, PolicyAlert.meta_ad_id)
         )

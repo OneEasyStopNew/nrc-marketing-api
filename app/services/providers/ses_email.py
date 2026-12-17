@@ -32,15 +32,17 @@ logger = logging.getLogger(__name__)
 # SES accepts at most 50 recipients (To, Cc and Bcc together) in one message.
 MAX_RECIPIENTS: Final = 50
 _CHARSET: Final = "UTF-8"
-# SES quota and pause answers: both end when the account's quota resets or sending is resumed, so
-# a later attempt can succeed. (LimitExceededException is also in video_aws's throttled codes.)
-_QUOTA_CODES: Final = frozenset(
+# Answers that end by themselves, so a later attempt can succeed, on top of what video_aws calls
+# retryable: the account's quota resets, sending is resumed, the role's token refreshes.
+_PASSING_CODES: Final = frozenset(
     {
         "LimitExceededException",
         "SendingPausedException",
         # The plain throttling code AWS's query-style endpoints use; video_aws knows only
         # "ThrottlingException".
         "Throttling",
+        "ExpiredToken",
+        "ExpiredTokenException",
     }
 )
 _TIMEOUT_CODE: Final = "Timeout"
@@ -161,8 +163,8 @@ def _classify(error: ClientError) -> EmailError:
     code = error_code(error)
     logger.warning("ses send failed code=%s", code)
     # video_aws's classification: throttling and 5xx are retryable, a denied or rejected request
-    # is not. SES adds the quota and pause codes.
+    # is not. _PASSING_CODES adds what SES needs.
     classified = classify_client_error(error, "SES send")
-    if classified.retryable or code in _QUOTA_CODES:
+    if classified.retryable or code in _PASSING_CODES:
         return EmailRetryableError(code)
     return EmailRefusedError(code)

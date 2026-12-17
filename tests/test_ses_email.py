@@ -108,6 +108,16 @@ async def test_throttling_is_retryable(code: str) -> None:
     assert raised.value.ses_code == code
 
 
+@pytest.mark.parametrize("code", ["ExpiredToken", "ExpiredTokenException"])
+async def test_an_expired_role_token_is_retryable(code: str) -> None:
+    # The role's credentials refresh by themselves; refusing would drop the alert for good.
+    client = _real_client()
+    with Stubber(client) as stubber:
+        stubber.add_client_error("send_email", code, "expired", http_status_code=403)
+        with pytest.raises(EmailRetryableError, match=code):
+            await _sender(client).send(_message())
+
+
 @pytest.mark.parametrize("code", ["LimitExceededException", "SendingPausedException"])
 async def test_ses_quota_and_pause_are_retryable(code: str) -> None:
     client = _real_client()

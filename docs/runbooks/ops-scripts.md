@@ -76,7 +76,9 @@ deploy/ops-job.sh alert_recipients test   --tenant-id <tenant-uuid>
 - `test`: queues one labelled test email and refuses when the tenant has no recipients. It is
   queued, not sent: the connector worker sends it only when `ALERT_EMAIL_MODE=live`.
 - The Job's output stays in the cluster logs, and the addresses are personal data: only `list`
-  prints them. `add`, `remove` and `test` print counts, never an address.
+  prints them. `add`, `remove` and `test` print counts, never an address. The addresses given to
+  `add` and `remove` are part of the Job's command, so anyone who can read Jobs in the namespace
+  sees them until Kubernetes removes the Job a day later.
 
 ## Helm field owners on adopted objects
 

@@ -24,7 +24,6 @@ from app.services.providers.ses_email import (
     EmailRetryableError,
     EmailSender,
 )
-from app.workers.common import backoff_seconds
 
 if TYPE_CHECKING:
     from app.workers.connector import LeasedEvent, Step
@@ -33,6 +32,19 @@ logger = logging.getLogger(__name__)
 
 # Logged code: the payload is not one this version writes.
 EVENT_MALFORMED: Final = "EVENT_MALFORMED"
+# Waits between tries: 1, 5, 25, then 60 minutes, so the default five tries cover about an hour and
+# a half. The worker's own backoff starts at seconds, and the alert is already marked as emailed:
+# tries that end within a minute would lose it to any longer SES outage.
+_FIRST_WAIT_SECONDS: Final = 60.0
+_WAIT_FACTOR: Final = 5.0
+_LONGEST_WAIT_SECONDS: Final = 3600.0
+# The wait is at its longest well before this; the cap keeps the power finite.
+_MAX_EXPONENT: Final = 10
+
+
+def retry_wait_seconds(attempt: int) -> float:
+    exponent = min(max(attempt - 1, 0), _MAX_EXPONENT)
+    return min(_LONGEST_WAIT_SECONDS, _FIRST_WAIT_SECONDS * _WAIT_FACTOR**exponent)
 
 
 class AlertEmailHandler:
@@ -77,7 +89,7 @@ class AlertEmailHandler:
                 logger.error("alert email not sent event=%s code=%s", event.id, error.ses_code)
                 return None
             logger.warning("alert email retried event=%s code=%s", event.id, error.ses_code)
-            return backoff_seconds(event.attempts, step.settings)
+            return retry_wait_seconds(event.attempts)
         logger.info(
             "alert email sent event=%s tenant=%s kind=%s recipients=%s ses_message=%s",
             event.id,

@@ -20,7 +20,8 @@ Usage (runs as the database owner, MIGRATION_DATABASE_URL; on staging through de
 
 The addresses are personal data and the Job's output is kept in cluster logs: only `list`, which
 the operator runs to read them, prints addresses. add, remove and test print counts and
-positions (--email number 2), never an address.
+positions (--email number 2), never an address. Through deploy/ops-job.sh the arguments are also in
+the Job's command for a day, readable by whoever may read Jobs there.
 """
 
 import argparse
