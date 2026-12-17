@@ -667,6 +667,18 @@ class CheckName(StrEnum):
     SUGGESTION_ONLY = "SUGGESTION_ONLY"
 
 
+# Check types that never run a computed check: a person attests the rule, or it only raises the
+# IRB flag. A check name on such a rule would judge posts the rule never meant code to judge.
+NO_CHECK_NAME_TYPES: Final = frozenset({CheckType.MANUAL_ATTESTATION, CheckType.IRB_FLAG})
+CHECK_NAME_NOT_ALLOWED: Final = (
+    "A {check_type} rule runs no computed check, so it takes no check name."
+)
+
+
+def check_name_fits(check_type: CheckType, check_name: CheckName | None) -> bool:
+    return check_name is None or check_type not in NO_CHECK_NAME_TYPES
+
+
 class IndexBuildState(StrEnum):
     BUILDING = "BUILDING"
     READY = "READY"

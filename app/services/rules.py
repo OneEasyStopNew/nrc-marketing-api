@@ -633,6 +633,26 @@ def check_name_of(rule: GraphRule) -> CheckName | None:
     return LEGACY_CHECK_NAMES.get(rule.rule_id)
 
 
+# The checks of a post's disclosure, which a video's on-screen disclosure check settles.
+_DISCLOSURE_CHECKS: Final = frozenset(
+    {CheckName.REQUIRED_WORDING, CheckName.RESEARCH_AND_VOLUNTARY}
+)
+
+
+def rules_naming(rules: Iterable[GraphRule], names: AbstractSet[CheckName]) -> frozenset[str]:
+    # The ids of the rules whose check is one of names.
+    return frozenset(rule.rule_id for rule in rules if check_name_of(rule) in names)
+
+
+def video_disclosure_rule_ids(infos: Mapping[str, RuleInfo]) -> frozenset[str]:
+    # The rules a video's disclosure check is merged into: on the graph path those naming a
+    # disclosure check; without policy context (no stored rows, so no names) the disclosure ids.
+    graph = [info for info in infos.values() if isinstance(info, GraphRule)]
+    if len(graph) == len(infos):
+        return rules_naming(graph, _DISCLOSURE_CHECKS)
+    return frozenset(VIDEO_DISCLOSURE_RULE_IDS & infos.keys())
+
+
 # The legacy path (evaluate_text, no policy context) and the validation-only components key
 # checks by rule id; derived from the two maps above so both paths run the same check.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {

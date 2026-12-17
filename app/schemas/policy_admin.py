@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, StringConstraints, model_validator
 
 from app.models.enums import (
+    CHECK_NAME_NOT_ALLOWED,
     REASON_REQUIRED_COMMANDS,
     BundleLifecycleState,
     Channel,
@@ -31,6 +32,7 @@ from app.models.enums import (
     StudyWordingSource,
     ValidationInputKind,
     WordingKind,
+    check_name_fits,
 )
 from app.models.policy_graph import (
     NODE_KEY_PATTERN,
@@ -155,6 +157,12 @@ class RuleCreate(Applicability):
     text: Text = Field(description="The rule as it reads in the policy; searched by retrieval.")
     language: PolicyLanguage = PolicyLanguage.EN
 
+    @model_validator(mode="after")
+    def _check_name_fits(self) -> Self:
+        if not check_name_fits(self.check_type, self.check_name):
+            raise ValueError(CHECK_NAME_NOT_ALLOWED.format(check_type=self.check_type.value))
+        return self
+
 
 class RuleUpdate(RequestModel):
     # Only the fields sent change. Any change sends the rule's node back to PROPOSED.
@@ -170,6 +178,9 @@ class RuleUpdate(RequestModel):
     @model_validator(mode="after")
     def _nothing_cleared(self) -> Self:
         _check_not_cleared(self, frozenset({"check_name"}))
+        # Both sent: checked here (422); one against the stored other: by the service (409).
+        if self.check_type is not None and not check_name_fits(self.check_type, self.check_name):
+            raise ValueError(CHECK_NAME_NOT_ALLOWED.format(check_type=self.check_type.value))
         return self
 
 

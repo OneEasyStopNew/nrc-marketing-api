@@ -396,7 +396,9 @@ async def add_policy_rule(
 @router.patch(
     "/policy-bundles/{policy_bundle_id}/rule-records/{rule_record_id}",
     summary="Edit a rule; its node goes back to PROPOSED for review",
-    description="rule_record_id in the path is PolicyRuleRead.id, not the rule code.",
+    description="rule_record_id in the path is PolicyRuleRead.id, not the rule code. A check_name "
+    "on a manual_attestation or irb_flag rule is refused: 422 when check_type is sent with it, "
+    "409 POLICY_ITEM_INVALID with details.check_type when the rule already has that check type.",
     responses=_EDIT_ERRORS,
 )
 async def update_policy_rule(

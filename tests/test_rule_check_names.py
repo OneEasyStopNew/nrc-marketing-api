@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.enums import CheckName, CheckType, Gate, Outcome, Severity, ViolationOutcome
+from app.schemas.policies import PolicyRule
 from app.schemas.policy_admin import RuleCreate, RuleUpdate
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import RuleResultValue, SourceReference
@@ -21,7 +22,7 @@ from scripts.import_policy_bundle import (
     verify_document,
 )
 from scripts.import_policy_graph import PolicyGraphImportError, RuleImport
-from scripts.seed_demo import SYNTHETIC_FACTS
+from scripts.seed_demo import DEMO_POLICY_RULES, SYNTHETIC_FACTS
 
 FACTS = StudyFacts.model_validate(SYNTHETIC_FACTS)
 POST_EN = rules.PostContext("en", frozenset({"en", "es"}))
@@ -286,3 +287,39 @@ def test_a_graph_file_rule_takes_an_optional_check_name() -> None:
     assert RuleImport.model_validate(base).check_name is None
     named = RuleImport.model_validate({**base, "check_name": "CONTACT_MATCH"})
     assert named.check_name is CheckName.CONTACT_MATCH
+
+
+@pytest.mark.parametrize("check_type", ["manual_attestation", "irb_flag"])
+def test_a_rule_no_code_checks_takes_no_check_name(check_type: str) -> None:
+    with pytest.raises(ValidationError, match="runs no computed check"):
+        RuleCreate.model_validate(_rule_body(check_type=check_type, check_name="CONTACT_MATCH"))
+    with pytest.raises(ValidationError, match="runs no computed check"):
+        RuleUpdate.model_validate({"check_type": check_type, "check_name": "CONTACT_MATCH"})
+    assert RuleCreate.model_validate(_rule_body(check_type=check_type)).check_name is None
+
+
+def test_a_bundle_naming_a_check_on_an_irb_flag_rule_is_refused() -> None:
+    with pytest.raises(PolicyGraphImportError, match="IRB-01: A irb_flag rule"):
+        to_graph(verify_document(_bundle_with_check_name("IRB-01", "CONTACT_MATCH")))
+
+
+# ---- the video's disclosure check follows the check names ---------------------------------------
+
+
+def test_the_video_disclosure_check_settles_the_rules_naming_a_disclosure_check() -> None:
+    named = _rule(check_name=CheckName.REQUIRED_WORDING)
+    legacy = _rule("REC-07")
+    other = _rule("CTRL-01")
+    infos: dict[str, rules.RuleInfo] = {r.rule_id: r for r in (named, legacy, other)}
+
+    assert rules.video_disclosure_rule_ids(infos) == {NEW_ID, "REC-07"}
+    assert rules.rules_naming([named, legacy, other], {CheckName.REQUIRED_WORDING}) == {NEW_ID}
+
+
+def test_without_policy_context_the_video_disclosure_check_uses_the_disclosure_ids() -> None:
+    # The legacy path's rules are the bundle's PolicyRule rows: no stored check names.
+    legacy: dict[str, rules.RuleInfo] = {
+        rule.rule_id: rule for rule in (PolicyRule.model_validate(r) for r in DEMO_POLICY_RULES)
+    }
+
+    assert rules.video_disclosure_rule_ids(legacy) == {"REC-07"}

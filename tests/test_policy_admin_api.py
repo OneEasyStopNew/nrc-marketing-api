@@ -1548,3 +1548,22 @@ async def test_a_check_name_the_code_does_not_have_is_refused(api: Api) -> None:
     )
 
     assert response.status_code == 422, response.text
+
+
+async def test_a_check_name_on_a_stored_attested_rule_is_a_conflict(api: Api) -> None:
+    bundle = await new_bundle(api)
+    path = f"/policy-bundles/{bundle['id']}"
+    attested = RULE_BODY | {"rule_id": "ATT-01", "check_type": CheckType.MANUAL_ATTESTATION.value}
+    created = (
+        await api.ok(api.call("POST", f"{path}/rule-records", json=attested, if_match=1), 201)
+    ).json()
+
+    response = await api.call(
+        "PATCH",
+        f"{path}/rule-records/{created['id']}",
+        json={"check_name": "CONTACT_MATCH"},
+        if_match=2,
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "POLICY_ITEM_INVALID"

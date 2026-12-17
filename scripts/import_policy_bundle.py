@@ -52,6 +52,7 @@ from app.core.config import OwnerDatabaseSettings
 from app.db.session import TenantSession, bind_tenant
 from app.models import PolicyBundle, PolicyRuleRecord, PolicyRuleWording
 from app.models.enums import (
+    CHECK_NAME_NOT_ALLOWED,
     BundleLifecycleState,
     CheckName,
     CheckType,
@@ -66,6 +67,7 @@ from app.models.enums import (
     ValidationInputKind,
     ViolationOutcome,
     WordingKind,
+    check_name_fits,
 )
 from app.models.policy_graph import NODE_KEY_PATTERN, PROHIBITED_PHRASE_MAX_CHARS, RULE_ID_PATTERN
 from scripts.import_policy_graph import (
@@ -278,6 +280,14 @@ def _irb_flag_type(rule: _Rule) -> CheckType:
     return CheckType.IRB_FLAG
 
 
+def _check_name(rule: _Rule) -> CheckName | None:
+    check_type = _check_type(rule)
+    if not check_name_fits(check_type, rule.check.check_name):
+        message = CHECK_NAME_NOT_ALLOWED.format(check_type=check_type.value)
+        raise PolicyGraphImportError(f"{rule.rule_id}: {message}")
+    return rule.check.check_name
+
+
 def _check_type(rule: _Rule) -> CheckType:
     parts = set(rule.check.method.split("+"))
     if IRB_FLAG_METHOD in parts:
@@ -459,7 +469,7 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
                 severity=rule.severity,
                 mandatory=rule.outcome_policy.mandatory,
                 check_type=_check_type(rule),
-                check_name=rule.check.check_name,
+                check_name=_check_name(rule),
                 violation_outcome=rule.outcome_policy.on_violation,
                 prohibited_phrases=_phrases(rule, languages).get("en", []),
             )
