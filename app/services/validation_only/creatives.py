@@ -22,7 +22,7 @@ from app.schemas.validation_only import (
     ManualReplacement,
 )
 from app.services import idempotency
-from app.services.validation_only import replays, reports, versions
+from app.services.validation_only import post_formats, replays, reports, versions
 from app.services.validation_only.errors import ContentNotAcceptedError
 from app.services.validation_only.ports import ValidationOnlyPorts
 
@@ -52,6 +52,9 @@ async def create(
         return replay, True
 
     media = await versions.resolve_media(db, ctx, body.study_id, body.media_asset_ids)
+    post_format = await post_formats.post_format_for_media(
+        db, ctx, body.channel, body.post_format, media
+    )
     snapshot_id = await versions.latest_snapshot_id(db, ctx, body.study_id)
     creative_id = uuid4()
     db.add(
@@ -76,7 +79,7 @@ async def create(
             media=media,
             language=body.language,
             channel=body.channel,
-            post_format=body.post_format,
+            post_format=post_format,
             study_snapshot_id=snapshot_id,
         ),
         change=VersionChange.INITIAL,
@@ -161,7 +164,13 @@ async def replace_manually(
     caption = body.caption if "caption" in body.model_fields_set else base.row.caption
     if caption is None and not media:
         raise ContentNotAcceptedError("Keep a caption or at least one asset to validate.")
-    versions.check_media_count(media, base.row.post_format)
+    # A new media set may be a video of another shape; with the media unchanged the format stays.
+    post_format = base.row.post_format
+    if body.media_asset_ids is not None:
+        post_format = await post_formats.post_format_for_media(
+            db, ctx, base.content.channel, post_format, media
+        )
+    versions.check_media_count(media, post_format)
 
     new_version = await versions.bump_version(db, ctx, creative_id, expected_version)
     content = base.content
@@ -175,7 +184,7 @@ async def replace_manually(
             media=media,
             language=content.language,
             channel=content.channel,
-            post_format=content.post_format,
+            post_format=post_format,
             # The study context the version was checked against stays pinned.
             study_snapshot_id=content.study_snapshot_id,
         ),

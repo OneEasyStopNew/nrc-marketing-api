@@ -17,7 +17,13 @@ regeneration estimate reuses `GENERATION_MAX_COST_USD_PER_IMAGE`.
 
 1. `POST /client-creatives`: `study_id` (one you are authorized for), `language`, `channel`,
    `post_format`, `caption` and/or `media_asset_ids` (READY uploads of the same study). Stores
-   version 1 with `origin=CLIENT_UPLOAD`, `workflow_mode=VALIDATION_ONLY`.
+   version 1 with `origin=CLIENT_UPLOAD`, `workflow_mode=VALIDATION_ONLY`. A version with a
+   video takes its post format from the video's shape (`post_formats.video_post_format`, from the
+   upload's stored width and height): 9:16 is `short_video` (a Reel), any other shape keeps
+   `feed_image` until the feed video formats exist. The response shows the stored format. Only
+   a new version (create, or a manual replacement with new `media_asset_ids`) picks a format;
+   a stored version never changes. An approval needs the video of a `short_video` version
+   (`VIDEO_MISSING`); the publish path takes it as the Reel content type.
 2. `POST /client-creatives/{id}/validation-reports` with `{"version": n}`: one combined report.
 3. If the report is `RUNNING`, `POST .../validation-reports/{report_id}/refresh` later.
 4. Fix it in one of three ways:
@@ -421,6 +427,7 @@ are real; their tests script only OCR, the transcriber, the judges and storage
 | What | Owner | Blocker |
 |---|---|---|
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
+| Feed video formats | Firoz / Dinesh | A video that is not 9:16 (1:1, 4:5, 16:9) has no video post format yet and stays `feed_image`. When they land, change `video_post_format` in `app/services/validation_only/post_formats.py`. |
 | Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. The image component already checks each image and reports per image. |
 | Several accounts in one approval | Dinesh | NRC-68 (branch `feature/NRC-68-multi-account`) not in this branch; client approvals follow it once merged. |
 | Instagram for client uploads | Product (Prabhu) | Publishing needs a converted JPEG; converting means the bytes posted differ from the bytes validated. |
