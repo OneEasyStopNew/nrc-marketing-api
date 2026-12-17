@@ -12,6 +12,7 @@ from app.models.enums import (
     BundleLifecycleState,
     Channel,
     CheckCode,
+    CheckName,
     CheckType,
     Command,
     ExtractionCode,
@@ -146,6 +147,11 @@ class RuleCreate(Applicability):
     severity: Severity
     mandatory: bool
     check_type: CheckType
+    check_name: CheckName | None = Field(
+        default=None,
+        description="The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null "
+        "for a rule checked only by its phrases, wording and, if semantic, the model.",
+    )
     text: Text = Field(description="The rule as it reads in the policy; searched by retrieval.")
     language: PolicyLanguage = PolicyLanguage.EN
 
@@ -158,10 +164,12 @@ class RuleUpdate(RequestModel):
     severity: Severity | None = None
     mandatory: bool | None = None
     check_type: CheckType | None = None
+    # null removes the rule's check name.
+    check_name: CheckName | None = None
 
     @model_validator(mode="after")
     def _nothing_cleared(self) -> Self:
-        _check_not_cleared(self, frozenset())
+        _check_not_cleared(self, frozenset({"check_name"}))
         return self
 
 
@@ -386,6 +394,11 @@ class PolicyRuleRead(ApiModel):
     severity: Severity
     mandatory: bool
     check_type: CheckType
+    check_name: CheckName | None = Field(
+        default=None,
+        description="The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null "
+        "for a rule checked only by its phrases, wording and, if semantic, the model.",
+    )
     node: PolicyNodeRead
     wordings: list[PolicyWordingRead]
 

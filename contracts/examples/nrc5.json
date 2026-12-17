@@ -20,6 +20,7 @@
           "severity": "critical",
           "mandatory": true,
           "check_type": "semantic",
+          "check_name": null,
           "exact_wording": null,
           "prohibited_phrases": [
             "safe and effective",
@@ -74,6 +75,7 @@
           "severity": "major",
           "mandatory": false,
           "check_type": "semantic",
+          "check_name": null,
           "exact_wording": null,
           "prohibited_phrases": [],
           "applicability": {
@@ -132,6 +134,7 @@
           "severity": "critical",
           "mandatory": true,
           "check_type": "deterministic",
+          "check_name": null,
           "exact_wording": null,
           "prohibited_phrases": [],
           "applicability": {
@@ -173,6 +176,7 @@
           "severity": "critical",
           "mandatory": true,
           "check_type": "deterministic",
+          "check_name": null,
           "exact_wording": null,
           "prohibited_phrases": [],
           "applicability": {

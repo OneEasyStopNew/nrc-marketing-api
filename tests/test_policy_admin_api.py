@@ -1485,3 +1485,66 @@ async def test_bundles_page_by_version(api: Api) -> None:
     assert first["next_cursor"] == 2
     assert [b["version"] for b in second["items"]] == [1]
     assert second["next_cursor"] is None
+
+
+# ---- Check names (NRC-7): a rule names its computed check
+
+
+async def test_a_rule_keeps_the_check_it_names_and_an_edit_changes_or_clears_it(api: Api) -> None:
+    bundle = await new_bundle(api)
+    path = f"/policy-bundles/{bundle['id']}"
+    named = RULE_BODY | {"rule_id": "NEW-01", "check_name": "REQUIRED_WORDING"}
+
+    created = (
+        await api.ok(api.call("POST", f"{path}/rule-records", json=named, if_match=1), 201)
+    ).json()
+    listed = (await api.ok(api.call("GET", f"{path}/rule-records"))).json()["items"]
+    changed = (
+        await api.ok(
+            api.call(
+                "PATCH",
+                f"{path}/rule-records/{created['id']}",
+                json={"check_name": "CONTACT_MATCH"},
+                if_match=2,
+            )
+        )
+    ).json()
+    cleared = (
+        await api.ok(
+            api.call(
+                "PATCH",
+                f"{path}/rule-records/{created['id']}",
+                json={"check_name": None},
+                if_match=3,
+            )
+        )
+    ).json()
+
+    assert created["check_name"] == "REQUIRED_WORDING"
+    assert [(item["rule_id"], item["check_name"]) for item in listed] == [
+        ("NEW-01", "REQUIRED_WORDING")
+    ]
+    assert changed["check_name"] == "CONTACT_MATCH"
+    assert cleared["check_name"] is None
+
+
+async def test_a_rule_without_a_check_name_reads_as_null(api: Api) -> None:
+    bundle = await new_bundle(api)
+    path = f"/policy-bundles/{bundle['id']}"
+
+    created = (
+        await api.ok(api.call("POST", f"{path}/rule-records", json=RULE_BODY, if_match=1), 201)
+    ).json()
+
+    assert created["check_name"] is None
+
+
+async def test_a_check_name_the_code_does_not_have_is_refused(api: Api) -> None:
+    bundle = await new_bundle(api)
+    path = f"/policy-bundles/{bundle['id']}"
+
+    response = await api.call(
+        "POST", f"{path}/rule-records", json=RULE_BODY | {"check_name": "SPELLING"}, if_match=1
+    )
+
+    assert response.status_code == 422, response.text

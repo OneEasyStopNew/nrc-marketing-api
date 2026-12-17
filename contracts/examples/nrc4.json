@@ -102,6 +102,7 @@
           "severity": "critical",
           "mandatory": true,
           "check_type": "deterministic",
+          "check_name": null,
           "node": {
             "review_state": "APPROVED",
             "origin": "HUMAN",

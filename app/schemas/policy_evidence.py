@@ -12,6 +12,7 @@ from app.models.enums import (
     Applicability,
     BundleLifecycleState,
     Channel,
+    CheckName,
     CheckType,
     Gate,
     MissingContextCode,
@@ -79,6 +80,11 @@ class BundleRuleRead(ApiModel):
     severity: Severity
     mandatory: bool
     check_type: CheckType
+    check_name: CheckName | None = Field(
+        default=None,
+        description="The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null "
+        "for a rule checked only by its phrases, wording and, if semantic, the model.",
+    )
     exact_wording: str | None = Field(description="Required wording, never paraphrased.")
     prohibited_phrases: list[str]
     applicability: RuleApplicabilityRead

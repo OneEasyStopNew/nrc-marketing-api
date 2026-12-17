@@ -205,7 +205,10 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     assert await _version(owner_url) == head
     at_head = await _worker_grants(owner_url)
     # Columns added after NRC-7 (the worker can read them too) go away with their own revision.
-    later_columns = {("policy_rules", "violation_outcome", "SELECT")}
+    later_columns = {
+        ("policy_rules", "violation_outcome", "SELECT"),
+        ("policy_rules", "check_name", "SELECT"),
+    }
     policy_columns = await _policy_column_grants(owner_url)
     assert policy_columns
     removed: set[tuple[str, str]] = set()

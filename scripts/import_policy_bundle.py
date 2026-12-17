@@ -53,6 +53,7 @@ from app.db.session import TenantSession, bind_tenant
 from app.models import PolicyBundle, PolicyRuleRecord, PolicyRuleWording
 from app.models.enums import (
     BundleLifecycleState,
+    CheckName,
     CheckType,
     Gate,
     PolicyEdgeType,
@@ -158,6 +159,9 @@ class _PostWording(_Doc):
 
 class _Check(_Doc):
     method: str = Field(min_length=1)
+    # The computed check the rule runs (NRC-7, from bundle 1.2.1); a name the code does not have
+    # is refused at import, so a rule never reaches validation with an unknown check.
+    check_name: CheckName | None = None
     inputs: list[str] = Field(default_factory=list)
     prohibited_phrases_by_language: dict[Literal["en", "es"], list[str]] = Field(
         default_factory=dict
@@ -455,6 +459,7 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
                 severity=rule.severity,
                 mandatory=rule.outcome_policy.mandatory,
                 check_type=_check_type(rule),
+                check_name=rule.check.check_name,
                 violation_outcome=rule.outcome_policy.on_violation,
                 prohibited_phrases=_phrases(rule, languages).get("en", []),
             )

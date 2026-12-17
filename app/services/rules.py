@@ -25,6 +25,7 @@ from itertools import combinations, permutations
 from typing import Final, Protocol
 
 from app.models.enums import (
+    CheckName,
     CheckType,
     JudgeFailure,
     MissingContextCode,
@@ -319,6 +320,8 @@ class GraphRule:
     content: RuleContent | None
     # What a violation of this rule becomes (the bundle's on_violation); see violation_result.
     violation_outcome: ViolationOutcome = ViolationOutcome.FAIL
+    # The computed check the rule names; None for none named (check_name_of falls back by id).
+    check_name: CheckName | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,9 +483,9 @@ def _post_language(facts: StudyFacts, post: PostContext | None) -> list[Hit] | s
 # Rules read from the study snapshot and the post, not from the text: (facts, post) in, the
 # hits (empty is a PASS) or the reason the rule can't be assessed out.
 _SnapshotCheck = Callable[[StudyFacts, PostContext | None], list[Hit] | str]
-_SNAPSHOT_CHECKS: Final[Mapping[str, _SnapshotCheck]] = {
-    SNAPSHOT_COMPLETE_RULE_ID: _snapshot_complete,
-    POST_LANGUAGE_RULE_ID: _post_language,
+_NAMED_SNAPSHOT_CHECKS: Final[Mapping[CheckName, _SnapshotCheck]] = {
+    CheckName.SNAPSHOT_COMPLETE: _snapshot_complete,
+    CheckName.POST_LANGUAGE: _post_language,
 }
 
 
@@ -598,14 +601,44 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
     )
 
 
-# shortcut: study-fact checks are keyed by rule id; move to a fact-check field on
-# policy_rules when NRC-4's schema lands.
+# The text checks a rule can name. Snapshot checks are in _NAMED_SNAPSHOT_CHECKS, and
+# SUGGESTION_ONLY makes a rule not applicable to a run (_check_graph_rule).
+NAMED_TEXT_CHECKS: Final[Mapping[CheckName, _Check]] = {
+    CheckName.RESEARCH_AND_VOLUNTARY: _disclosure,
+    CheckName.REQUIRED_WORDING: _required_wording,
+    CheckName.AGES_AND_PAYMENT: _study_facts,
+    CheckName.STUDY_FACTS: _bundle_facts,
+    CheckName.CONTACT_MATCH: _contact_check,
+}
+# shortcut: rules stored before check names (bundle 1.2.0 and earlier, the demo seed) resolve
+# their check by rule id. Frozen: a new rule names its check instead of joining this map. Remove
+# it once no active or pinned bundle in any environment lacks check names (check-name deploy 3,
+# NRC-7); rules of such a bundle would then name no check.
+LEGACY_CHECK_NAMES: Final[Mapping[str, CheckName]] = {
+    DISCLOSURE_RULE_ID: CheckName.RESEARCH_AND_VOLUNTARY,
+    BUNDLE_DISCLOSURE_RULE_ID: CheckName.REQUIRED_WORDING,
+    _FACTS_RULE: CheckName.AGES_AND_PAYMENT,
+    BUNDLE_FACTS_RULE_ID: CheckName.STUDY_FACTS,
+    CONTACT_RULE_ID: CheckName.CONTACT_MATCH,
+    SNAPSHOT_COMPLETE_RULE_ID: CheckName.SNAPSHOT_COMPLETE,
+    POST_LANGUAGE_RULE_ID: CheckName.POST_LANGUAGE,
+    **dict.fromkeys(SUGGESTION_ONLY_RULE_IDS, CheckName.SUGGESTION_ONLY),
+}
+
+
+def check_name_of(rule: GraphRule) -> CheckName | None:
+    # The check the rule names, else the one its id had before check names existed.
+    if rule.check_name is not None:
+        return rule.check_name
+    return LEGACY_CHECK_NAMES.get(rule.rule_id)
+
+
+# The legacy path (evaluate_text, no policy context) and the validation-only components key
+# checks by rule id; derived from the two maps above so both paths run the same check.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {
-    DISCLOSURE_RULE_ID: _disclosure,
-    BUNDLE_DISCLOSURE_RULE_ID: _required_wording,
-    _FACTS_RULE: _study_facts,
-    BUNDLE_FACTS_RULE_ID: _bundle_facts,
-    CONTACT_RULE_ID: _contact_check,
+    rule_id: NAMED_TEXT_CHECKS[name]
+    for rule_id, name in LEGACY_CHECK_NAMES.items()
+    if name in NAMED_TEXT_CHECKS
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
 TEXT_CHECKS: Final[Mapping[str, _Check]] = {
@@ -689,7 +722,9 @@ class TextPart:
 ACROSS_SEPARATOR: Final = " "
 # What can be split across texts: phrases and study facts. The disclosure check asks whether
 # wording is present, which is judged per text (and by the disclosure component), not here.
-_ACROSS_FACT_CHECKS: Final[Mapping[str, _Check]] = dict.fromkeys(_FACTS_RULE_IDS, _study_facts)
+_ACROSS_FACT_CHECKS: Final[Mapping[CheckName, _Check]] = dict.fromkeys(
+    (CheckName.AGES_AND_PAYMENT, CheckName.STUDY_FACTS), _study_facts
+)
 _ACROSS_TEXT_CHECKS: Final[Mapping[str, _Check]] = {
     rule_id: check
     for rule_id, check in TEXT_CHECKS.items()
@@ -716,7 +751,8 @@ def evaluate_graph_rules_across(
     unassessed: dict[str, str] = {}
     for rule in rules:
         content = rule.content
-        fact_check = _ACROSS_FACT_CHECKS.get(rule.rule_id)
+        name = check_name_of(rule)
+        fact_check = None if name is None else _ACROSS_FACT_CHECKS.get(name)
         semantic = rule.check_type is CheckType.SEMANTIC
         if content is not None and not (content.prohibited_phrases or fact_check or semantic):
             continue
@@ -724,7 +760,9 @@ def evaluate_graph_rules_across(
         if content is None:
             unassessed[rule.rule_id] = RULE_NOT_LOADED
             continue
-        found = _hits_across(parts, _graph_text_check(content, fact_check), facts, rule.rule_id)
+        found = _hits_across(
+            parts, _graph_text_check(content, fact_check), facts, ages=fact_check is not None
+        )
         if found or not semantic:
             hits[rule.rule_id] = found
         else:
@@ -746,7 +784,9 @@ def evaluate_text_across(
         rule_id: rule for rule_id, rule in rules.items() if rule_id not in VIDEO_DISCLOSURE_RULE_IDS
     }
     hits = {
-        rule_id: _hits_across(parts, _ACROSS_TEXT_CHECKS[rule_id], facts, rule_id)
+        rule_id: _hits_across(
+            parts, _ACROSS_TEXT_CHECKS[rule_id], facts, ages=rule_id in _FACTS_RULE_IDS
+        )
         for rule_id in checked
         if rule_id in _ACROSS_TEXT_CHECKS
     }
@@ -764,7 +804,7 @@ def _graph_text_check(content: RuleContent, fact_check: _Check | None) -> _Check
 
 
 def _hits_across(
-    parts: Sequence[TextPart], check: _Check, facts: StudyFacts, rule_id: str
+    parts: Sequence[TextPart], check: _Check, facts: StudyFacts, *, ages: bool
 ) -> list[Hit]:
     # Each pair of texts joined in both orders (which one a reader takes in first is not known);
     # only a hit that starts in one text and ends in the other is new. Its span points into the
@@ -779,7 +819,8 @@ def _hits_across(
             if span is not None and span.start < end_of_first and span.end > start_of_second:
                 explanation = f"{hit.explanation} Split across {first.label} and {second.label}."
                 found.append(replace(hit, span=None, explanation=explanation))
-    if rule_id in _FACTS_RULE_IDS:
+    # A study-facts rule also fails texts that state different age ranges.
+    if ages:
         found.extend(_conflicting_ages(parts, facts))
     return found
 
@@ -864,19 +905,20 @@ def _check_graph_rule(
     content = rule.content
     if content is None:
         return RULE_NOT_LOADED
-    if rule.rule_id in SUGGESTION_ONLY_RULE_IDS:
+    name = check_name_of(rule)
+    if name is CheckName.SUGGESTION_ONLY:
         return _NotApplicable(NOT_A_VALIDATION_RULE)
-    if rule.rule_id == CONTACT_RULE_ID and not facts.contact_url:
+    if name is CheckName.CONTACT_MATCH and not facts.contact_url:
         return NO_CONTACT_URL
-    snapshot_check = _SNAPSHOT_CHECKS.get(rule.rule_id)
+    snapshot_check = None if name is None else _NAMED_SNAPSHOT_CHECKS.get(name)
     if snapshot_check is not None:
         return snapshot_check(facts, post)
-    if rule.rule_id == BUNDLE_DISCLOSURE_RULE_ID and not any(
+    if name is CheckName.REQUIRED_WORDING and not any(
         wording.strip() for wording in facts.required_disclosures
     ):
         return NO_REQUIRED_WORDING
     hits = _phrase_hits(content, text)
-    fact_check = None if skip_fact_check else FACT_CHECKS.get(rule.rule_id)
+    fact_check = None if skip_fact_check or name is None else NAMED_TEXT_CHECKS.get(name)
     if fact_check is not None:
         hits.extend(fact_check(text, facts))
     if content.exact_wording and _normalise(content.exact_wording) not in _normalise(text):

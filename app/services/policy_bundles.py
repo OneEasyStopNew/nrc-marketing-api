@@ -731,7 +731,7 @@ async def add_rule(
     await _node_key_free(db, bundle, body.rule_id)
     await _rule_id_free(db, bundle, body.rule_id)
     rule_fields = {"rule_id", "rule_version", "title", "requirement", "gate", "severity"}
-    rule_fields |= {"mandatory", "check_type"}
+    rule_fields |= {"mandatory", "check_type", "check_name"}
     node_values = body.model_dump(exclude=rule_fields)
     node = PolicyNode(
         id=uuid4(),

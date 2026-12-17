@@ -49,6 +49,7 @@ from app.models import (
 )
 from app.models.enums import (
     Channel,
+    CheckName,
     CheckType,
     Gate,
     PolicyEdgeType,
@@ -166,6 +167,9 @@ class RuleImport(_ImportModel):
     severity: Severity
     mandatory: bool
     check_type: CheckType
+    # The computed check the rule runs (NRC-7); absent for rules checked only by phrases, wording
+    # and the model, and in files written before the field.
+    check_name: CheckName | None = None
     # What a violation becomes (NRC-7 applies it); FAIL unless the file says otherwise.
     violation_outcome: ViolationOutcome = ViolationOutcome.FAIL
     exact_wording: str | None = None
