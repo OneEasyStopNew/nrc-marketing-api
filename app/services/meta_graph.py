@@ -344,7 +344,8 @@ class _AdBody(_Meta):
     id: str = Field(pattern=r"^[0-9]{1,64}$")
     name: str = Field(default="", max_length=400)
     effective_status: str = Field(default="", max_length=64)
-    # {"global": {"<policy>": "<text>"}, "placement_specific": {...}}; only text is kept.
+    # {"global": {"<policy>": "<text>"}, "placement_specific": {"<platform>": {...}}}:
+    # _feedback keeps the texts.
     ad_review_feedback: dict[str, object] = {}
 
 
