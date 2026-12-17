@@ -221,6 +221,11 @@ class PostFormatOption(ApiModel):
         description="image: the version's image is generated or attached. video: the version "
         "takes an uploaded video and is never generated. Null for a text post."
     )
+    accepted_aspect_ratios: list[str] = Field(
+        description="Video formats with more than one shape (feed_video: 4:5, 1:1, 16:9): every "
+        "width:height an uploaded video may have; aspect_ratio is then only the shape shown by "
+        "default. Empty for the other formats, where aspect_ratio is the only shape."
+    )
     min_duration_seconds: int | None = Field(
         description="Video formats: the shortest video the channel takes. Null otherwise."
     )

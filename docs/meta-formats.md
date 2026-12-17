@@ -11,7 +11,7 @@ No second scheduler. Frontend samples: `contracts/examples/meta_formats.json`.
 | `story` | Story, one JPEG image or MP4/MOV video | Page Story, one JPEG/PNG photo or MP4 video (9:16) |
 
 Already built elsewhere: Instagram single image and Reels (NRC-15), Facebook text, image and
-Page Reels (NRC-14).
+Page Reels (NRC-14), feed video on both (NRC-9, [feed-video.md](feed-video.md)).
 
 ## API
 
@@ -26,7 +26,7 @@ Page Reels (NRC-14).
   containers or Facebook unpublished photos, in item order.
 - `GET /channel-accounts/{id}/capabilities`: `multi_image` and `story` are publishable on both
   networks; the `multi_image` rule has `min_items` 2 and `max_items` 10. Record versions
-  `meta-v26.0-2026-12-02` and `instagram-v26.0-2026-12-03`. Accounts connected earlier show
+  `meta-v26.0-2026-12-17` and `instagram-v26.0-2026-12-17`. Accounts connected earlier show
   `capability_stale: true`, and posts scheduled under the old versions are BLOCKED
   `CAPABILITY_CHANGED` at dispatch (NRC-31's rule): approve and schedule them again.
 

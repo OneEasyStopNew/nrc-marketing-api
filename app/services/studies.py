@@ -226,6 +226,7 @@ def post_format_options() -> list[PostFormatOption]:
             refused_fields=[field for field in BriefField if field in spec.refused_fields],
             mime_type=None,
             media_kind=None,
+            accepted_aspect_ratios=[],
             min_duration_seconds=None,
             max_duration_seconds=None,
         )
@@ -248,6 +249,7 @@ def _format_option(post_format: PostFormat, spec: FormatSpec) -> PostFormatOptio
         refused_fields=[field for field in BriefField if field in spec.refused_fields],
         mime_type=spec.mime_type,
         media_kind=spec.media_kind,
+        accepted_aspect_ratios=list(spec.accepted_aspect_ratios),
         min_duration_seconds=None if rule is None else rule.min_duration_seconds,
         max_duration_seconds=None if rule is None else rule.max_duration_seconds,
     )

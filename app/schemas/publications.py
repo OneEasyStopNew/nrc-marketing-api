@@ -26,13 +26,16 @@ TIME_ZONE_PATTERN = r"^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$
 
 class PublicationContentType(StrEnum):
     """What this app can publish now (values of NRC-31's ContentType). Which ones a given account
-    takes is in its capabilities: Facebook Pages text, image, short video, multi-photo posts and
-    Page Stories; Instagram image, short video (a Reel), carousels and Stories."""
+    takes is in its capabilities: Facebook Pages text, image, video, short video, multi-photo
+    posts and Page Stories; Instagram image, video (a Reel shared to the feed), short video (a
+    Reel), carousels and Stories."""
 
     TEXT = ContentType.TEXT.value
     IMAGE = ContentType.IMAGE.value
     # Instagram carousel or Facebook multi-photo post: asset_ids in the approved order.
     MULTI_IMAGE = ContentType.MULTI_IMAGE.value
+    # A feed video (post format feed_video): a 1:1, 4:5 or 16:9 uploaded video.
+    VIDEO = ContentType.VIDEO.value
     SHORT_VIDEO = ContentType.SHORT_VIDEO.value
     STORY = ContentType.STORY.value
 
@@ -103,11 +106,12 @@ class PublicationRequest(ScheduleInput):
         description="Must be a placement the approval covers: a story_image approval publishes "
         "as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, "
         "details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: "
-        "image for feed_image, story for story_image, text for text.",
+        "image for feed_image, story for story_image, short_video for short_video, video for "
+        "feed_video, text for text.",
     )
     asset_id: UUID | None = Field(
         default=None,
-        description="The approved image or video of an image, short_video or story post.",
+        description="The approved image or video of an image, video, short_video or story post.",
     )
     asset_ids: list[UUID] | None = Field(
         default=None,

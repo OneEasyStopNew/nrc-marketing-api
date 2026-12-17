@@ -12,7 +12,7 @@ accounts with one approval: [publication-batches.md](publication-batches.md) (NR
 
 | Call | What it does |
 |---|---|
-| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`, `multi_image`, `story`; left out, the approved post format's: `image` for `feed_image`, `story` for `story_image`), `asset_id` (single media) or `asset_ids` (`multi_image`, in order), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
+| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `video`, `short_video`, `multi_image`, `story`; left out, the approved post format's: `image` for `feed_image`, `story` for `story_image`, `short_video` for `short_video`, `video` for `feed_video`), `asset_id` (single media) or `asset_ids` (`multi_image`, in order), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
 | `GET /publications`, `GET /publications/{id}` | Newest first, filters `state`, `creative_id`, `channel_account_id`. Readers see only their studies and accounts their groups can see (others are 404). Reading never calls Meta. |
 | `POST /publications/search` | The Publications page: filters, sort, page, tab counts and calendar days, in the UI's shape. Read only, no `Idempotency-Key`. See `docs/publications-search.md`. |
 | `POST /publications/{id}/reschedule` | `If-Match` version. QUEUED or SCHEDULED only. |
@@ -112,6 +112,7 @@ person to retry instead of posting late.
 | text | `POST /{page}/feed` (`message` = the version's caption; no photo call) |
 | image | `POST /{page}/photos` (`url` = 15-minute signed S3 URL, `caption`); JPEG/PNG, 10 MB |
 | short video | Page Reel: `POST /{page}/video_reels` start, `rupload.facebook.com` hosted `file_url`, finish `video_state=PUBLISHED`, then `GET /{video}?fields=status`; MP4, 3-90 s, 9:16; 30 API reels per Page per 24 h |
+| video (feed video) | `POST /{page}/videos` with `file_url` (signed S3 URL), `description` (the caption), `published=true`; answers the video id only, kept as `provider_media_id` (no post id, so no permalink). Then `GET /{video}?fields=status`; `ready` is published. One call makes it visible, so a lost answer is UNKNOWN and waits for a person. MP4 only; Meta states no size, duration or codec limit for this endpoint (unverified, see the record's note) |
 | confirm | `GET /{post}?fields=id,permalink_url,is_published` |
 
 Docs checked 1 Dec 2026: developers.facebook.com/docs/pages-api/posts,
@@ -174,7 +175,8 @@ publishes as `text` only, and `content_type` left out is `text` for it.
 **Feed or Story (NRC-32).** The approved manifest's `placement.post_format` decides it, never
 the live version: a `story_image` approval publishes as `story` only, a `feed_image` approval as
 a feed post (`image`; `multi_image` and `short_video` also need the approved media to match,
-so in practice `image`) and never as `story`. Checked at create and retry, and by the
+so in practice `image`) and never as `story`. A `feed_video` approval (a 1:1, 4:5 or 16:9 video, NRC-9) publishes as `video` only, and a
+`short_video` approval (9:16) as `short_video` only. Checked at create and retry, and by the
 worker right before the call that can make the post visible, so a mismatched publication
 scheduled before this check existed is BLOCKED there with nothing sent. Retrying it is refused
 too: cancel it and schedule it again in the approved format. To find any still waiting:
@@ -286,4 +288,4 @@ Live sends need `PUBLISHING_MODE=live` and each network's app settings (`docs/th
   deduplication need App Review webhooks setup (the state machine already only moves forward).
   Removing a live post after an edit (`delete` capability) is not built: cancel answers with the
   residual risk instead. Load validation of the 60 s p95 target. Frontend screens (Praneeth).
-- Instagram single image and Reels: NRC-15, [instagram-publishing.md](instagram-publishing.md). Instagram carousels and Stories, Facebook multi-photo posts and Page Stories: NRC-32, [meta-formats.md](meta-formats.md). Facebook long video: not built.
+- Instagram single image and Reels: NRC-15, [instagram-publishing.md](instagram-publishing.md). Instagram carousels and Stories, Facebook multi-photo posts and Page Stories: NRC-32, [meta-formats.md](meta-formats.md). Facebook and Instagram feed video: NRC-9, [feed-video.md](feed-video.md). Facebook long video beyond that: not built.

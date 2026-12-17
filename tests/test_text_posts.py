@@ -145,6 +145,7 @@ async def test_a_facebook_text_draft_is_offered_and_created(
             "refused_fields": [],
             "mime_type": None,
             "media_kind": None,
+            "accepted_aspect_ratios": [],
             "min_duration_seconds": None,
             "max_duration_seconds": None,
         }

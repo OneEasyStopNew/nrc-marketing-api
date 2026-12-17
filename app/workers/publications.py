@@ -170,6 +170,8 @@ CAROUSEL_ITEM_FAILED: Final = "INSTAGRAM_CAROUSEL_ITEM_FAILED"
 CONTAINER_POLL_SECONDS: Final = 60.0
 # Facebook content sent in steps, with a publish mark before the visible call (NRC-32).
 _FACEBOOK_STAGED: Final = frozenset({ContentType.MULTI_IMAGE, ContentType.STORY})
+# Facebook video posts whose status is read from the video id: a Reel and a feed video (NRC-9).
+_FACEBOOK_VIDEOS: Final = frozenset({ContentType.SHORT_VIDEO, ContentType.VIDEO})
 # Step-publisher posts that carry images: one, or an approved list in order (NRC-34/36).
 _STEP_IMAGE_TYPES: Final = frozenset({ContentType.IMAGE, ContentType.MULTI_IMAGE})
 _DAY_SECONDS: Final = 86_400
@@ -672,6 +674,12 @@ class PublicationDispatchHandler:
                 )
             case ContentType.SHORT_VIDEO:
                 return await self._send_reel(db, publication, attempt, ready, step)
+            case ContentType.VIDEO:
+                # One call makes it visible and returns only the video id, so a lost answer
+                # has no id to look up and waits for a person, like a lost text post.
+                return await publisher.publish_video(
+                    ready.page_id, ready.token, ready.media_url or "", ready.content.caption
+                )
             case ContentType.MULTI_IMAGE:
                 return await self._send_multi_photo(db, publication, attempt, ready, step)
             case ContentType.STORY:
@@ -1301,8 +1309,13 @@ class PublicationDispatchHandler:
         step: Step,
     ) -> float | None:
         source = _outcome_source(publication, attempt)
-        if publication.content_type is ContentType.SHORT_VIDEO and attempt.provider_media_id:
-            status = await publisher.reel_status(attempt.provider_media_id, token)
+        if publication.content_type in _FACEBOOK_VIDEOS and attempt.provider_media_id:
+            read_status = (
+                publisher.video_status
+                if publication.content_type is ContentType.VIDEO
+                else publisher.reel_status
+            )
+            status = await read_status(attempt.provider_media_id, token)
             if status.phase is ReelPhase.FAILED:
                 failure = PublicationBlockedError(
                     PROVIDER_PROCESSING_FAILED, "Meta could not process or publish the video."
@@ -1878,7 +1891,8 @@ def _container_kind(content_type: ContentType, media: MediaObject | None) -> Con
     # The single-container kinds; a carousel is made by _make_carousel.
     video = media is not None and _is_video(media)
     match content_type:
-        case ContentType.SHORT_VIDEO:
+        case ContentType.SHORT_VIDEO | ContentType.VIDEO:
+            # Instagram has no feed video type: a feed video is a Reel shared to the feed.
             return ContainerKind.REELS
         case ContentType.STORY:
             return ContainerKind.STORY_VIDEO if video else ContainerKind.STORY_IMAGE

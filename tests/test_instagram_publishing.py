@@ -148,6 +148,37 @@ async def test_an_instagram_image_is_published_with_the_media_id_and_metas_perma
     assert scene.meta.calls == []
 
 
+async def test_an_instagram_feed_video_is_published_as_a_reel_shared_to_the_feed(
+    scene: Scene, connection: AsyncConnection, world: World
+) -> None:
+    # Approved as feed_video and posted as content type video (4:5 here); Instagram has no other
+    # video type for a feed post, so it goes out as the Reel container the Reel uses.
+    asset = await scene.add_upload(mime_type="video/mp4", channels=BOTH, width=1080, height=1350)
+    creative = await scene.creative(post_format="feed_image")
+    approval = await scene.approve(creative, 1, asset)
+    scene.guard.allow(approval, creative, 1, asset, post_format=PostFormat.FEED_VIDEO)
+    response = await scene.post(
+        scene.body(
+            creative, approval, content_type="video", asset_id=asset, account=scene.ig_account
+        )
+    )
+    assert response.status_code == 202, response.text
+    publication_id = response.json()["publication_id"]
+    await due_now(connection, world)
+
+    for _ in range(2):
+        await scene.run()
+        await due_now(connection, world)
+    done = await _read(scene, publication_id)
+
+    assert response.json()["content_type"] == "video"
+    assert done["state"] == "PUBLISHED"
+    assert scene.instagram.seen_kinds == [ContainerKind.REELS]
+    assert scene.instagram.seen_captions == [CAPTION]
+    assert scene.instagram.sends() == 1
+    assert scene.meta.calls == []
+
+
 async def test_an_instagram_reel_is_submitting_while_its_container_processes_then_published(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
@@ -829,15 +860,22 @@ async def test_instagram_capabilities_differ_from_facebook_and_are_exposed(scene
     )
 
     ig, fb = instagram.json(), facebook.json()
-    assert ig["publishable_content_types"] == ["image", "multi_image", "short_video", "story"]
+    assert ig["publishable_content_types"] == [
+        "image",
+        "multi_image",
+        "video",
+        "short_video",
+        "story",
+    ]
     assert fb["publishable_content_types"] == [
         "text",
         "image",
         "multi_image",
+        "video",
         "short_video",
         "story",
     ]
-    assert ig["capability_version"] == "instagram-v26.0-2026-12-03"
+    assert ig["capability_version"] == "instagram-v26.0-2026-12-17"
     assert ig["record"]["text_max_chars"] == 2200
     image = next(r for r in ig["record"]["formats"] if r["content_type"] == "image")
     assert image["mime_types"] == ["image/jpeg"]
@@ -855,6 +893,7 @@ def test_the_instagram_contract_example_is_the_registry_record() -> None:
     assert shown["publishable_content_types"] == [
         ContentType.IMAGE.value,
         ContentType.MULTI_IMAGE.value,
+        ContentType.VIDEO.value,
         ContentType.SHORT_VIDEO.value,
         ContentType.STORY.value,
     ]

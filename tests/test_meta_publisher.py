@@ -15,6 +15,7 @@ from app.services.providers.meta_publisher import (
     ReelPhase,
     _VideoStatus,
     reel_phase,
+    video_phase,
 )
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 
@@ -445,3 +446,109 @@ async def test_a_story_is_confirmed_from_the_page_story_list_by_post_or_media_id
     assert by_post.permalink_url == "https://www.facebook.com/stories/1001/4001"
     assert by_media.is_published
     assert not missing.is_published
+
+
+# NRC-9: a feed video through /{page}/videos (Page videos reference, checked 17 Dec 2026).
+
+
+async def test_a_feed_video_is_sent_by_hosted_url_and_only_the_video_id_comes_back() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": "9101"}, headers={"x-fb-trace-id": "T9"})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        receipt = await publisher.publish_video(
+            PAGE, TOKEN, "https://media.example.test/v.mp4?sig=x", "Join the study"
+        )
+
+    assert (receipt.post_id, receipt.media_id, receipt.trace_id) == (None, "9101", "T9")
+    [request] = seen
+    assert request.url.path == f"/v26.0/{PAGE}/videos"
+    assert request.headers["authorization"] == f"Bearer {TOKEN.get_secret_value()}"
+    assert _form(request) == {
+        "file_url": "https://media.example.test/v.mp4?sig=x",
+        "published": "true",
+        "description": "Join the study",
+    }
+
+
+async def test_a_feed_video_without_a_caption_sends_no_description() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "description" not in _form(request)
+        return httpx.Response(200, json={"id": "9101"})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        receipt = await publisher.publish_video(
+            PAGE, TOKEN, "https://media.example.test/v.mp4", None
+        )
+
+    assert receipt.media_id == "9101"
+
+
+async def test_a_feed_video_whose_answer_is_lost_is_an_unknown_outcome_never_a_retry() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("read timed out", request=request)
+
+    publisher, http = _publisher(handler)
+    async with http:
+        with pytest.raises(MetaOutcomeUnknownError):
+            await publisher.publish_video(PAGE, TOKEN, "https://media.example.test/v.mp4", None)
+
+
+async def test_a_refused_feed_video_is_a_rejection_that_created_nothing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"message": "Bad video", "code": 100}})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        with pytest.raises(MetaPublishError) as caught:
+            await publisher.publish_video(PAGE, TOKEN, "https://media.example.test/v.mp4", None)
+
+    assert caught.value.kind is FailureKind.REJECTED
+
+
+async def test_a_feed_video_status_is_read_from_the_video_id() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v26.0/9101"
+        assert request.url.params["fields"] == "status"
+        return httpx.Response(200, json={"status": {"video_status": "ready"}})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        status = await publisher.video_status("9101", TOKEN)
+
+    assert status.phase is ReelPhase.PUBLISHED
+
+
+@pytest.mark.parametrize(
+    ("status", "phase"),
+    [
+        ({"video_status": "ready"}, ReelPhase.PUBLISHED),
+        ({"video_status": "processing"}, ReelPhase.IN_PROGRESS),
+        # A feed video has no upload phase to read: its absence is not "upload incomplete".
+        ({}, ReelPhase.IN_PROGRESS),
+        ({"video_status": "error"}, ReelPhase.FAILED),
+        ({"video_status": "upload_failed"}, ReelPhase.FAILED),
+        ({"video_status": "ready", "processing_phase": {"status": "error"}}, ReelPhase.FAILED),
+    ],
+)
+def test_feed_video_status_maps_to_a_phase(status: dict[str, object], phase: ReelPhase) -> None:
+    assert video_phase(_VideoStatus.model_validate(status)) is phase
+
+
+async def test_the_simulated_feed_video_is_visible_after_one_poll_and_has_no_post_id() -> None:
+    simulator = SimulatedMetaPublisher()
+    receipt = await simulator.publish_video(PAGE, TOKEN, "https://media.example.test/v.mp4", None)
+    assert receipt.media_id is not None
+
+    first = await simulator.video_status(receipt.media_id, TOKEN)
+    second = await simulator.video_status(receipt.media_id, TOKEN)
+
+    assert receipt.post_id is None
+    assert (first.phase, second.phase) == (ReelPhase.IN_PROGRESS, ReelPhase.PUBLISHED)
+    with pytest.raises(MetaPublishError, match="Unknown simulated video"):
+        await simulator.video_status("123", TOKEN)

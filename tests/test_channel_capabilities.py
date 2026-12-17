@@ -38,11 +38,12 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "social-accounts.md"
 # (version, fingerprint of the whole record). Changing a record without bumping its version
 # fails here. After bumping, put the new pair here (print it with _fingerprint).
 KNOWN = {
-    # Bumped by NRC-14 (text, Page Reel) and NRC-32 (multi-photo posts, Page Stories).
-    Network.FACEBOOK: ("meta-v26.0-2026-12-02", "d40f03ffdfe061a6"),
+    # Bumped by NRC-14 (text, Page Reel), NRC-32 (multi-photo posts, Page Stories) and NRC-9
+    # (feed video).
+    Network.FACEBOOK: ("meta-v26.0-2026-12-17", "199e76aef1a1f462"),
     # Bumped by NRC-15 (image, Reel; its own version) and NRC-32 (carousels, Stories,
-    # mixed framing refused).
-    Network.INSTAGRAM: ("instagram-v26.0-2026-12-03", "1af7b93eb7fbe2d2"),
+    # mixed framing refused) and NRC-9 (feed video).
+    Network.INSTAGRAM: ("instagram-v26.0-2026-12-17", "d8da38fef1a07038"),
     Network.THREADS: ("threads-v1.0-2026-12-01-nrc34", "e36f57f2c4d2810f"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01-nrc35", "f85b47ea029418cc"),
     Network.LINKEDIN: ("linkedin-202611-nrc36-2026-12-01", "b5ded92636b83254"),
@@ -146,6 +147,7 @@ def test_each_account_state_has_its_own_availability(
         ContentType.TEXT,
         ContentType.IMAGE,
         ContentType.MULTI_IMAGE,
+        ContentType.VIDEO,
         ContentType.SHORT_VIDEO,
         ContentType.STORY,
     ]

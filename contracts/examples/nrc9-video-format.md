@@ -7,8 +7,14 @@ Sample responses are in `nrc9-video-format.json` (synthetic, checked against the
 
 - `post_format: "short_video"` is a Reel on Facebook and on Instagram. `GET /capabilities` lists it
   per channel with `media_kind: "video"`, `mime_type: "video/mp4"` and the channel's
-  `min_duration_seconds` / `max_duration_seconds` (Facebook 3 to 90, Instagram 3 to 900).
+  `min_duration_seconds` / `max_duration_seconds` (Facebook Reel 3 to 90, Instagram 3 to 900).
   Image formats show `media_kind: "image"` and null durations.
+- `post_format: "feed_video"` is a 1:1, 4:5 or 16:9 video as a feed post on both channels
+  (`docs/feed-video.md`). Its `accepted_aspect_ratios` is `["4:5", "1:1", "16:9"]`; every other
+  format has `[]` and `aspect_ratio` is its one shape. Pick by the video's shape: 9:16 is
+  `short_video`, those three are `feed_video`; any other shape (5:4, 4:3, 2:1) has no video
+  format and is refused with `video_not_accepted`. Durations: Instagram 3 to 900; Facebook
+  Page videos have none stated, so both durations are `null`.
 - A Reel takes no link fields (`headline`, `destination_url`, `call_to_action`): they come back
   as `not_on_channel`.
 - Nothing is generated for a video format: upload the video (`POST /assets/uploads`, see
@@ -36,6 +42,8 @@ Sample responses are in `nrc9-video-format.json` (synthetic, checked against the
 
 ## Publishing
 
+A Reel publishes as `content_type: "short_video"`, a feed video as `"video"`; the approved post
+format decides, and the other one is `409 PUBLICATION_NOT_ALLOWED` / `CONTENT_TYPE_NOT_APPROVED`.
 Scheduling and sending re-check the video's validation. A refusal is
 `409 PUBLICATION_NOT_ALLOWED` (or a `BLOCKED` publication at send time) with reason
 `VIDEO_NOT_VALIDATED` and `details.status` one of `NOT_VALIDATED`, `VALIDATION_FAILED`,

@@ -40444,6 +40444,7 @@
           "feed_image",
           "story_image",
           "short_video",
+          "feed_video",
           "text"
         ],
         "title": "PostFormat"
@@ -40533,6 +40534,14 @@
             ],
             "description": "image: the version's image is generated or attached. video: the version takes an uploaded video and is never generated. Null for a text post."
           },
+          "accepted_aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Accepted Aspect Ratios",
+            "description": "Video formats with more than one shape (feed_video: 4:5, 1:1, 16:9): every width:height an uploaded video may have; aspect_ratio is then only the shape shown by default. Empty for the other formats, where aspect_ratio is the only shape."
+          },
           "min_duration_seconds": {
             "anyOf": [
               {
@@ -40570,6 +40579,7 @@
           "refused_fields",
           "mime_type",
           "media_kind",
+          "accepted_aspect_ratios",
           "min_duration_seconds",
           "max_duration_seconds"
         ],
@@ -41192,7 +41202,7 @@
                 "type": "null"
               }
             ],
-            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image, text for text."
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image, short_video for short_video, video for feed_video, text for text."
           },
           "asset_id": {
             "anyOf": [
@@ -41205,7 +41215,7 @@
               }
             ],
             "title": "Asset Id",
-            "description": "The approved image or video of an image, short_video or story post."
+            "description": "The approved image or video of an image, video, short_video or story post."
           },
           "asset_ids": {
             "anyOf": [
@@ -41319,11 +41329,12 @@
           "text",
           "image",
           "multi_image",
+          "video",
           "short_video",
           "story"
         ],
         "title": "PublicationContentType",
-        "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image, short video, multi-photo posts and\nPage Stories; Instagram image, short video (a Reel), carousels and Stories."
+        "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image, video, short video, multi-photo\nposts and Page Stories; Instagram image, video (a Reel shared to the feed), short video (a\nReel), carousels and Stories."
       },
       "PublicationCounts": {
         "properties": {
@@ -41451,7 +41462,7 @@
                 "type": "null"
               }
             ],
-            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image, text for text."
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image, short_video for short_video, video for feed_video, text for text."
           },
           "asset_id": {
             "anyOf": [
@@ -41464,7 +41475,7 @@
               }
             ],
             "title": "Asset Id",
-            "description": "The approved image or video of an image, short_video or story post."
+            "description": "The approved image or video of an image, video, short_video or story post."
           },
           "asset_ids": {
             "anyOf": [

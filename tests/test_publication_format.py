@@ -143,6 +143,9 @@ async def _read(scene: Scene, publication_id: str) -> dict[str, Any]:
     [
         ("feed_image", "story", ["image", "multi_image", "short_video"]),
         ("story_image", "image", ["story"]),
+        # NRC-9: a feed video is its own content type, which no image format covers.
+        ("feed_image", "video", ["image", "multi_image", "short_video"]),
+        ("story_image", "video", ["story"]),
     ],
 )
 async def test_a_publication_in_another_placement_than_approved_is_refused(

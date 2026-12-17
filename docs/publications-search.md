@@ -48,7 +48,7 @@ A backend publication goes to one account, so `channels` always has one entry.
 | `state` | see below |
 | `state_reason` | `state_message`, else `state_code`, else a fixed sentence for VALIDATING/SUBMITTING |
 | `channels[0].account_id/channel/account_name` | the channel account |
-| `channels[0].format` | from `content_type`: text "Text post", image "Feed image", short_video "Reel" |
+| `channels[0].format` | from `content_type`: text "Text post", image "Feed image", video "Feed video", short_video "Reel" |
 | `channels[0].state` | same as `state` |
 | `channels[0].permalink` | `permalink_url` (set only once confirmed; simulated posts have an `.invalid` link) |
 | `channels[0].error` | `state_reason` when FAILED, BLOCKED or UNKNOWN; else null |

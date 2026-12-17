@@ -164,8 +164,8 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 <!-- matrix:start -->
 | Network | text | image | multi_image | video | short_video | story | link |
 |---|---|---|---|---|---|---|---|
-| facebook | supported, built | supported, built | supported, built | supported | supported, built | supported, built | supported |
-| instagram | unsupported | supported, built | supported, built | supported | supported, built | supported, built | unsupported |
+| facebook | supported, built | supported, built | supported, built | supported, built | supported, built | supported, built | supported |
+| instagram | unsupported | supported, built | supported, built | supported, built | supported, built | supported, built | unsupported |
 | threads | supported, built | supported, built | supported, built | supported, built | supported | unsupported | supported, built |
 | tiktok | unsupported | supported, built | supported, built | supported, built | supported, built | unsupported | unsupported |
 | linkedin | supported, built | supported, built | supported, built | supported | supported | unsupported | supported |
@@ -188,7 +188,7 @@ length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md. X 
   Facebook text, image and short video (Page Reel); NRC-15 (`docs/instagram-publishing.md`)
   enables Instagram single image and Reels. NRC-32 (`docs/meta-formats.md`) enables Instagram
   carousels and Stories and Facebook multi-photo posts and Page Stories (record versions
-  `meta-v26.0-2026-12-02`, `instagram-v26.0-2026-12-03`). Facebook long video and the connector
+  `meta-v26.0-2026-12-17`, `instagram-v26.0-2026-12-17`). Feed video (content type `video`, NRC-9) is enabled on both. Facebook long video and the connector
   tickets above follow. Threads text, image, carousel, video and link are enabled by NRC-34's
   publish client (see `docs/threads-accounts.md`). YouTube video and Shorts (NRC-37's upload
   client, driven by the NRC-14 scheduler) are also `enabled`. TikTok (NRC-35: photo,

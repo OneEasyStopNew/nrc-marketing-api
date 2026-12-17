@@ -248,6 +248,22 @@ class FakeMeta(SimulatedMetaPublisher):
             return ReelStatus(phase=self.reel_status_override, trace_id="simulated")
         return await super().reel_status(video_id, token)
 
+    async def publish_video(
+        self, page_id: str, token: SecretStr, file_url: str, description: str | None
+    ) -> PostReceipt:
+        self.seen_urls.append(file_url)
+        self.seen_text.append(description)
+        return await self._visible(
+            "publish_video",
+            lambda: super(FakeMeta, self).publish_video(page_id, token, file_url, description),
+        )
+
+    async def video_status(self, video_id: str, token: SecretStr) -> ReelStatus:
+        self._scripted("video_status")
+        if self.reel_status_override is not None:
+            return ReelStatus(phase=self.reel_status_override, trace_id="simulated")
+        return await super().video_status(video_id, token)
+
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus:
         self._scripted("post_status")
         return await super().post_status(post_id, token)
@@ -316,6 +332,7 @@ class FakeMeta(SimulatedMetaPublisher):
                 "publish_text",
                 "publish_photo",
                 "finish_reel",
+                "publish_video",
                 "publish_multi_photo",
                 "publish_photo_story",
                 "finish_video_story",

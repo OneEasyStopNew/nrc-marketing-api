@@ -15,7 +15,7 @@ from app.auth.access import TenantContext
 from app.core.errors import AssetArchivedError, FieldValidationError, NotFoundError
 from app.core.media_types import VIDEO_EXTENSIONS
 from app.models import Asset, AssetArchiveEvent
-from app.models.enums import ArchiveAction, Channel, PostFormat
+from app.models.enums import FEED_VIDEO_ASPECT_RATIOS, ArchiveAction, Channel, PostFormat
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, FormatRule, Network
 from app.services.channel_capabilities import RECORDS, format_rule, parse_aspect_ratio
@@ -23,11 +23,37 @@ from app.services.channel_capabilities import RECORDS, format_rule, parse_aspect
 VIDEO_FIELD: Final = "video_asset_id"
 VIDEO_NOT_ACCEPTED: Final = "video_not_accepted"
 _MS_PER_SECOND: Final = 1000
+# How far a video's width:height may be from a named shape and still be that shape (1080x1350
+# and 1080x1349 are both 4:5); the same 1% as a carousel's shared framing.
+SHAPE_TOLERANCE: Final = Fraction(1, 100)
+SHORT_VIDEO_ASPECT_RATIO: Final = "9:16"
 
 # The registry content type each video format is published as.
 CONTENT_TYPE_BY_FORMAT: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
-    {PostFormat.SHORT_VIDEO: ContentType.SHORT_VIDEO}
+    {
+        PostFormat.SHORT_VIDEO: ContentType.SHORT_VIDEO,
+        PostFormat.FEED_VIDEO: ContentType.VIDEO,
+    }
 )
+
+
+def _is_shape(shape: Fraction, named: str) -> bool:
+    target = parse_aspect_ratio(named)
+    return abs(shape - target) <= target * SHAPE_TOLERANCE
+
+
+def post_format_for_video(width_px: int, height_px: int) -> PostFormat | None:
+    """The post format a video of this size is posted as: 9:16 is a short_video; 1:1, 4:5 and
+    16:9 are a feed_video; any other shape (and a size that is not positive) is None, so the
+    caller refuses it or keeps its own default. Shapes within 1% of a named one count."""
+    if width_px <= 0 or height_px <= 0:
+        return None
+    shape = Fraction(width_px, height_px)
+    if _is_shape(shape, SHORT_VIDEO_ASPECT_RATIO):
+        return PostFormat.SHORT_VIDEO
+    if any(_is_shape(shape, named) for named in FEED_VIDEO_ASPECT_RATIOS):
+        return PostFormat.FEED_VIDEO
+    return None
 
 
 def video_rule(channel: Channel, post_format: PostFormat) -> FormatRule | None:
@@ -104,4 +130,10 @@ def video_problem(asset: Asset, rule: FormatRule | None) -> str | None:
     widest = None if rule.max_aspect_ratio is None else parse_aspect_ratio(rule.max_aspect_ratio)
     if (narrowest is not None and shape < narrowest) or (widest is not None and shape > widest):
         return f"width:height must be between {rule.min_aspect_ratio} and {rule.max_aspect_ratio}"
+    # The video rule's range is only the widest and narrowest feed shape: 4:3 is inside it.
+    if (
+        rule.content_type is ContentType.VIDEO
+        and post_format_for_video(asset.width_px, asset.height_px) is not PostFormat.FEED_VIDEO
+    ):
+        return f"width:height must be one of {', '.join(FEED_VIDEO_ASPECT_RATIOS)}"
     return None

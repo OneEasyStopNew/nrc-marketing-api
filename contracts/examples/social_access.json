@@ -929,7 +929,7 @@
           "last_checked_at": "2026-12-09T09:30:00Z",
           "disconnected_at": null,
           "capabilities": {
-            "version": "meta-v26.0-2026-12-02",
+            "version": "meta-v26.0-2026-12-17",
             "text_only": true,
             "requires_media": false,
             "image": true,
@@ -972,7 +972,7 @@
           "last_checked_at": "2026-12-09T09:30:00Z",
           "disconnected_at": null,
           "capabilities": {
-            "version": "instagram-v26.0-2026-12-03",
+            "version": "instagram-v26.0-2026-12-17",
             "text_only": false,
             "requires_media": true,
             "image": true,
@@ -1238,7 +1238,7 @@
         {
           "network": "instagram",
           "display_name": "Instagram professional account",
-          "version": "instagram-v26.0-2026-12-03",
+          "version": "instagram-v26.0-2026-12-17",
           "api_version": "Graph API v26.0 (Instagram API with Facebook Login)",
           "verified_on": "2026-12-02",
           "account_types": [

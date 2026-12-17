@@ -11,6 +11,9 @@ Endpoints (Graph API, pinned by META_GRAPH_VERSION; docs checked 1 Dec 2026, cur
   POST /{page-id}/video_reels upload_phase=finish, video_state=PUBLISHED -> {success, post_id};
   GET /{video-id}?fields=status for processing and publish status.
   https://developers.facebook.com/docs/video-api/guides/reels-publishing
+- feed video (NRC-9): POST /{page-id}/videos file_url (a hosted file), description,
+  published=true -> {id: video id}; GET /{video-id}?fields=status for processing.
+  https://developers.facebook.com/docs/graph-api/reference/page/videos/
 - confirmation: GET /{post-id}?fields=id,permalink_url,is_published
   https://developers.facebook.com/docs/graph-api/reference/post
 - multi-photo post (NRC-32, docs checked 2 Dec 2026, reference v27.0): each photo POST
@@ -97,7 +100,7 @@ class MetaOutcomeUnknownError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class PostReceipt:
-    # Ids Meta returned for an accepted request; post_id may be absent for a reel.
+    # Ids Meta returned for an accepted request; post_id may be absent for a reel or a feed video.
     post_id: str | None
     media_id: str | None
     trace_id: str | None
@@ -148,6 +151,13 @@ class MetaPublisher(Protocol):
     ) -> PostReceipt: ...
 
     async def reel_status(self, video_id: str, token: SecretStr) -> ReelStatus: ...
+
+    # NRC-9: a feed video (content type video) through the Page videos endpoint.
+    async def publish_video(
+        self, page_id: str, token: SecretStr, file_url: str, description: str | None
+    ) -> PostReceipt: ...
+
+    async def video_status(self, video_id: str, token: SecretStr) -> ReelStatus: ...
 
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus: ...
 
@@ -262,6 +272,19 @@ def reel_phase(status: _VideoStatus) -> ReelPhase:
         return ReelPhase.PUBLISHED
     if status.uploading_phase.status not in _UPLOADED:
         return ReelPhase.UPLOAD_INCOMPLETE
+    return ReelPhase.IN_PROGRESS
+
+
+def video_phase(status: _VideoStatus) -> ReelPhase:
+    # A feed video has no upload or publish phases of its own to read: failed when Meta says so,
+    # published when video_status is ready (it is sent published=true), else still processing.
+    # shortcut: "ready" is the documented Video status value, unchecked against a live Page; a
+    # different value only leaves the post PROCESSING until a person resolves it.
+    phases = (status.uploading_phase, status.processing_phase, status.publishing_phase)
+    if status.video_status in _FAILED_VIDEO or any(p.status == "error" for p in phases):
+        return ReelPhase.FAILED
+    if status.video_status == "ready":
+        return ReelPhase.PUBLISHED
     return ReelPhase.IN_PROGRESS
 
 
@@ -477,6 +500,28 @@ class HttpMetaPublisher:
         )
         return ReelStatus(
             phase=reel_phase(parse_body(_VideoBody, body, trace).status), trace_id=trace
+        )
+
+    async def publish_video(
+        self, page_id: str, token: SecretStr, file_url: str, description: str | None
+    ) -> PostReceipt:
+        # Meta fetches the hosted file itself; the answer is the video id, which is also what
+        # video_status and a lost answer are looked up by (no post id is returned).
+        data = {"file_url": file_url, "published": "true"}
+        if description:
+            data["description"] = description
+        body, trace = await self._call(
+            "POST", f"{self._base}/{page_id}/videos", token, creates=True, data=data
+        )
+        video = parse_accepted(_PhotoIdBody, body, trace)
+        return PostReceipt(post_id=None, media_id=video.id, trace_id=trace)
+
+    async def video_status(self, video_id: str, token: SecretStr) -> ReelStatus:
+        body, trace = await self._call(
+            "GET", f"{self._base}/{video_id}", token, creates=False, params={"fields": "status"}
+        )
+        return ReelStatus(
+            phase=video_phase(parse_body(_VideoBody, body, trace).status), trace_id=trace
         )
 
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus:

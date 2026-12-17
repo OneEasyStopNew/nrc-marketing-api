@@ -34,6 +34,8 @@ class SimulatedMetaPublisher:
     posts: dict[str, bool] = field(default_factory=dict)
     reels: dict[str, int] = field(default_factory=dict)
     reel_posts: dict[str, str] = field(default_factory=dict)
+    # Ids of feed videos (publish_video); their status polls count down in reels.
+    feed_videos: set[str] = field(default_factory=set)
     # Unpublished photo id -> page id (NRC-32 multi-photo posts and photo Stories).
     unpublished: dict[str, str] = field(default_factory=dict)
     # Story post id -> its photo or video id.
@@ -95,6 +97,24 @@ class SimulatedMetaPublisher:
             self.reels[video_id] = polls - 1
             return ReelStatus(phase=ReelPhase.IN_PROGRESS, trace_id="simulated")
         self.posts[self.reel_posts[video_id]] = True
+        return ReelStatus(phase=ReelPhase.PUBLISHED, trace_id="simulated")
+
+    async def publish_video(
+        self, page_id: str, token: SecretStr, file_url: str, description: str | None
+    ) -> PostReceipt:
+        # Visible after one status poll, like a reel; no post id, as from the live endpoint.
+        video_id = self._next_id()
+        self.reels[video_id] = _REEL_POLLS
+        self.feed_videos.add(video_id)
+        return PostReceipt(post_id=None, media_id=video_id, trace_id="simulated")
+
+    async def video_status(self, video_id: str, token: SecretStr) -> ReelStatus:
+        polls = self.reels.get(video_id)
+        if polls is None or video_id not in self.feed_videos:
+            raise MetaPublishError(FailureKind.REJECTED, "Unknown simulated video.", code=100)
+        if polls > 0:
+            self.reels[video_id] = polls - 1
+            return ReelStatus(phase=ReelPhase.IN_PROGRESS, trace_id="simulated")
         return ReelStatus(phase=ReelPhase.PUBLISHED, trace_id="simulated")
 
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus:

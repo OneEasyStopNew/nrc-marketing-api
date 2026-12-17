@@ -77,8 +77,8 @@ logger = logging.getLogger(__name__)
 # Bump whenever a value below changes; publication manifests record the version they relied on.
 # Each equals its network record's version in app/services/channel_capabilities/ (checked by
 # tests/test_channel_capabilities.py). CAPABILITY_VERSION is the Facebook one.
-CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-02"
-INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-03"
+CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-17"
+INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-17"
 CAPABILITY_VERSIONS: Final = MappingProxyType(
     {
         AccountChannel.FACEBOOK: CAPABILITY_VERSION,
@@ -100,6 +100,7 @@ CAPABILITIES: Final = MappingProxyType(
                 PostFormat.FEED_IMAGE,
                 PostFormat.STORY_IMAGE,
                 PostFormat.SHORT_VIDEO,
+                PostFormat.FEED_VIDEO,
                 PostFormat.TEXT,
             ],
             image_mime_types=["image/jpeg", "image/png"],
@@ -116,7 +117,12 @@ CAPABILITIES: Final = MappingProxyType(
             requires_media=True,
             image=True,
             video=True,
-            formats=[PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE, PostFormat.SHORT_VIDEO],
+            formats=[
+                PostFormat.FEED_IMAGE,
+                PostFormat.STORY_IMAGE,
+                PostFormat.SHORT_VIDEO,
+                PostFormat.FEED_VIDEO,
+            ],
             image_mime_types=["image/jpeg"],
             max_image_bytes=8 * 1024 * 1024,
             min_aspect_ratio="4:5",

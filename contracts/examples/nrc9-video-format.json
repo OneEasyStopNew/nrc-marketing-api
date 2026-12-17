@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-9 video post format samples for frontend mocks. All data is synthetic. A short_video creative names its uploaded mp4 in video_asset_id (it must fit the channel's short_video rule; GET /capabilities lists each format's media_kind and min/max duration) and may carry video_script. The approval manifest's asset is that video, with duration_ms (only videos have it), and validation_runs carries its video run. Approval needs a current video validation of exactly that file: VIDEO_MISSING, VIDEO_NOT_VALIDATED, or the usual VALIDATION_FAILED with input_kind video. Publishing re-checks it: PUBLICATION_NOT_ALLOWED (or a BLOCKED publication) with reason VIDEO_NOT_VALIDATED and details.status NOT_VALIDATED, VALIDATION_FAILED, NEEDS_REVIEW or NO_ACTIVE_POLICY. Validated against the API schemas by tests/test_contract.py.",
+  "_note": "NRC-9 video post format samples for frontend mocks. All data is synthetic. A short_video (9:16) or feed_video (1:1, 4:5 or 16:9) creative names its uploaded mp4 in video_asset_id (it must fit the channel's short_video rule; GET /capabilities lists each format's media_kind and min/max duration) and may carry video_script. The approval manifest's asset is that video, with duration_ms (only videos have it), and validation_runs carries its video run. Approval needs a current video validation of exactly that file: VIDEO_MISSING, VIDEO_NOT_VALIDATED, or the usual VALIDATION_FAILED with input_kind video. Publishing re-checks it: PUBLICATION_NOT_ALLOWED (or a BLOCKED publication) with reason VIDEO_NOT_VALIDATED and details.status NOT_VALIDATED, VALIDATION_FAILED, NEEDS_REVIEW or NO_ACTIVE_POLICY. Validated against the API schemas by tests/test_contract.py.",
   "creative_reel_created": {
     "request": "POST /v1/marketing/creatives  (Idempotency-Key: 7a3c9e1f5b2d4a6c)  an Instagram Reel naming its uploaded video and script",
     "status": 201,
@@ -56,6 +56,49 @@
             "msg": "must be at most 90 seconds long",
             "type": "video_not_accepted"
           }
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "error_feed_video_shape_not_accepted": {
+    "request": "POST /v1/marketing/creatives  (Instagram feed_video, a 4:3 upload: a feed video is 4:5, 1:1 or 16:9)",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "VALIDATION_FAILED",
+      "message": "The request has invalid fields.",
+      "request_id": "req-5a7c9e1b3d2f",
+      "details": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "video_asset_id"
+            ],
+            "msg": "width:height must be one of 4:5, 1:1, 16:9",
+            "type": "video_not_accepted"
+          }
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "error_feed_video_published_as_reel": {
+    "request": "POST /v1/marketing/publications  (a feed_video approval published as content_type short_video)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The approval is for another post format (feed or Story). Publish it as the approved format, or get an approval for this one.",
+      "request_id": "req-7c9e1b3d5f4a",
+      "details": {
+        "reason": "CONTENT_TYPE_NOT_APPROVED",
+        "approval_id": "3f5a7c9e-1b2d-4e6f-8a0c-2d4f6b8a0c19",
+        "post_format": "feed_video",
+        "content_type": "short_video",
+        "approved_content_types": [
+          "video"
         ]
       },
       "retryable": false

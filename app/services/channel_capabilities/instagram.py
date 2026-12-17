@@ -18,7 +18,7 @@ from app.services.meta_graph import INSTAGRAM_SCOPES
 
 # Its own version (NRC-15 enabled image and short video, NRC-32 carousels and Stories); Instagram
 # accounts store it when they connect (app.services.channel_accounts.CAPABILITY_VERSIONS).
-INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-03"
+INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-17"
 CAPTION_MAX_CHARS: Final = 2200
 # IG User Media reference, caption: at most 30 hashtags and 20 @ mentions.
 CAPTION_MAX_HASHTAGS: Final = 30
@@ -40,7 +40,7 @@ RECORD: Final = CapabilityRecord(
     display_name="Instagram professional account",
     version=INSTAGRAM_CAPABILITY_VERSION,
     api_version="Graph API v26.0 (Instagram API with Facebook Login)",
-    verified_on=date(2026, 12, 2),
+    verified_on=date(2026, 12, 17),
     account_types=("instagram_business", "instagram_creator"),
     scopes=INSTAGRAM_SCOPES,
     pkce=PkceSupport.NOT_DOCUMENTED,
@@ -84,8 +84,15 @@ RECORD: Final = CapabilityRecord(
         FormatRule(
             content_type=ContentType.VIDEO,
             support=Support.SUPPORTED,
-            enabled=False,
-            note="Feed video is published as a Reel (share_to_feed). NRC-32.",
+            enabled=True,
+            note="Feed video (post format feed_video) is published as a Reel with share_to_feed "
+            "true, as for short_video: the Content Publishing API has no other video type for "
+            "a feed post. Same container, quota and file limits as the Reel (MP4/MOV, 300 MB, "
+            "3-900 s). Meta takes 0.01:1 to 10:1 and a carousel item meets this rule too, so no "
+            "width:height is set here; the post format feed_video takes only 4:5, 1:1 and 16:9 "
+            "(a 9:16 video is a short_video), checked when the video is attached. Whether a "
+            "Reel shows in the feed or the Reels tab is Instagram's choice. Built by NRC-9.",
+            max_items=1,
             mime_types=("video/mp4", "video/quicktime"),
             max_bytes=300 * MB,
             min_duration_seconds=3,

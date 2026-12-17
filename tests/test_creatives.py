@@ -780,6 +780,7 @@ async def test_story_format_is_offered_and_accepted(
         "refused_fields": [],
         "mime_type": "image/png",
         "media_kind": "image",
+        "accepted_aspect_ratios": [],
         "min_duration_seconds": None,
         "max_duration_seconds": None,
     }

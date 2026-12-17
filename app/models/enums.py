@@ -83,13 +83,19 @@ class PostFormat(StrEnum):
     # A Reel on either network (content_type "short_video"): an uploaded video (NRC-3), checked
     # by video validation (NRC-9). Never generated.
     SHORT_VIDEO = "short_video"
+    # A feed video on either network (content_type "video"): an uploaded video that is 1:1, 4:5
+    # or 16:9 (FEED_VIDEO_ASPECT_RATIOS); a 9:16 video is a SHORT_VIDEO. Never generated.
+    FEED_VIDEO = "feed_video"
     # The caption alone, no image (content_type "text", NRC-14). Facebook only: Instagram has no
     # text posts. Its spec is in TEXT_FORMAT_SPECS, not FORMAT_SPECS.
     TEXT = "text"
 
 
 # Formats whose media is a video, not an image (FormatSpec.media_kind says the same per channel).
-VIDEO_POST_FORMATS: Final = frozenset({PostFormat.SHORT_VIDEO})
+VIDEO_POST_FORMATS: Final = frozenset({PostFormat.SHORT_VIDEO, PostFormat.FEED_VIDEO})
+# The width:height shapes a feed video may have, narrowest first. The registry's video rule sets
+# no shape (a carousel video item meets it too), so app.services.video_formats checks these.
+FEED_VIDEO_ASPECT_RATIOS: Final = ("4:5", "1:1", "16:9")
 
 
 class ImageAdjustment(StrEnum):
@@ -847,6 +853,9 @@ class FormatSpec:
     # IMAGE: generated or attached, stored as mime_type. VIDEO: an uploaded video of mime_type,
     # framed at aspect_ratio; its duration and shape limits are the channel's short_video rule.
     media_kind: MediaKind = MediaKind.IMAGE
+    # VIDEO formats with more than one shape: every width:height an upload may have. Empty:
+    # aspect_ratio is the only one.
+    accepted_aspect_ratios: tuple[str, ...] = ()
 
 
 # Keyed by (channel, post_format): the same post format can have another size and stored type on
@@ -917,6 +926,33 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
             MP4,
             LINK_BRIEF_FIELDS,
             MediaKind.VIDEO,
+        ),
+        # Facebook Page feed video (capability record, video): MP4, published through the Page
+        # videos endpoint, 4:5, 1:1 or 16:9. 1:1 is the nominal shape. Meta states no size or
+        # duration limit for it (see the record). No link, as for a Reel.
+        (Channel.FACEBOOK, PostFormat.FEED_VIDEO): FormatSpec(
+            Channel.FACEBOOK,
+            "1:1",
+            1080,
+            1080,
+            frozenset(),
+            MP4,
+            LINK_BRIEF_FIELDS,
+            MediaKind.VIDEO,
+            FEED_VIDEO_ASPECT_RATIOS,
+        ),
+        # Instagram feed video (capability record, video): published as a Reel that is also
+        # shared to the feed; MP4 or MOV, 300 MB, 3-900 s. Uploads take MP4 only.
+        (Channel.INSTAGRAM, PostFormat.FEED_VIDEO): FormatSpec(
+            Channel.INSTAGRAM,
+            "1:1",
+            1080,
+            1080,
+            frozenset(),
+            MP4,
+            LINK_BRIEF_FIELDS,
+            MediaKind.VIDEO,
+            FEED_VIDEO_ASPECT_RATIOS,
         ),
     }
 )

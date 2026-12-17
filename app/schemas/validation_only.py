@@ -29,6 +29,7 @@ MAX_MEDIA_BY_FORMAT: Final = {
     PostFormat.FEED_IMAGE: 1,
     PostFormat.STORY_IMAGE: 1,
     PostFormat.SHORT_VIDEO: 1,
+    PostFormat.FEED_VIDEO: 1,
 }
 MAX_MEDIA_ITEMS: Final = 10
 

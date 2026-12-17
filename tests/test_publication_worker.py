@@ -31,7 +31,7 @@ from app.models import (
     StudySnapshot,
 )
 from app.models.channel_accounts import AccountState
-from app.models.enums import Channel, RecruitmentStatus
+from app.models.enums import Channel, PostFormat, RecruitmentStatus
 from app.models.publications import PublicationState
 from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import assert_dispatch_allowed
@@ -215,6 +215,83 @@ async def test_a_short_video_records_its_id_first_and_is_published_after_process
     assert done["permalink_url"] is not None
     assert scene.meta.calls[:3] == ["start_reel", "upload_reel", "finish_reel"]
     assert scene.meta.sends() == 1
+
+
+async def _feed_video(scene: Scene) -> dict[str, Any]:
+    # Scheduled as the real flow does for a feed video: approved as feed_video, published as
+    # content type video. Like the Reel tests, the version itself is a plain draft (the guard is
+    # faked), so the video gate is not on this path; the e2e test covers it.
+    asset = await scene.add_upload(mime_type="video/mp4", width=1080, height=1080)
+    creative = await scene.creative(post_format="feed_image")
+    approval = await scene.approve(creative, 1, asset)
+    scene.guard.allow(approval, creative, 1, asset, post_format=PostFormat.FEED_VIDEO)
+    response = await scene.post(
+        scene.body(creative, approval, content_type="video", asset_id=asset)
+    )
+    assert response.status_code == 202, response.text
+    result: dict[str, Any] = response.json()
+    result["asset"] = asset
+    return result
+
+
+async def test_a_feed_video_is_sent_once_by_signed_url_and_published_after_processing(
+    scene: Scene, connection: AsyncConnection, world: World
+) -> None:
+    published = await _feed_video(scene)
+
+    await scene.run()
+    processing = await _read(scene, published["publication_id"])
+    await _due_now(connection, world)
+    await scene.run()
+    done = await _read(scene, published["publication_id"])
+
+    assert published["content_type"] == "video"
+    assert processing["state"] == "PROCESSING"
+    assert processing["permalink_url"] is None
+    # The video id is kept, and no post id: the endpoint returns none.
+    assert processing["attempts"][0]["provider_media_id"] is not None
+    assert processing["provider_post_id"] is None
+    assert done["state"] == "PUBLISHED"
+    assert scene.meta.calls[0] == "publish_video"
+    assert "start_reel" not in scene.meta.calls
+    assert scene.meta.sends() == 1
+    assert scene.media.signed == [f"uploads/2026/12/{published['asset']}.mp4"]
+    assert scene.meta.seen_text == [CAPTION]
+
+
+async def test_failed_feed_video_processing_is_never_shown_as_published(scene: Scene) -> None:
+    published = await _feed_video(scene)
+    scene.meta.reel_status_override = ReelPhase.FAILED
+
+    await scene.run()
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "FAILED"
+    assert body["state_code"] == "PROVIDER_PROCESSING_FAILED"
+    assert body["published_at"] is None
+
+
+async def test_a_lost_feed_video_answer_waits_for_a_person_and_is_never_resent(
+    scene: Scene, connection: AsyncConnection, world: World
+) -> None:
+    # The endpoint answers with the video id only, so a lost answer leaves nothing to look up.
+    published = await _feed_video(scene)
+    scene.meta.lose_answer.add("publish_video")
+    scene.meta.errors["publish_video"] = [MetaOutcomeUnknownError("No answer (ReadTimeout).")]
+
+    await scene.run()
+    await _due_now(connection, world)
+    await scene.run()
+    unknown = await _read(scene, published["publication_id"])
+    retry = await scene.client.post(
+        f"{PUBLICATIONS}/{published['publication_id']}/retry",
+        headers=scene.headers(**{"If-Match": f'"{unknown["version"]}"'}),
+    )
+
+    assert unknown["state"] == "UNKNOWN"
+    assert unknown["state_code"] == "PROVIDER_OUTCOME_UNKNOWN"
+    assert retry.status_code == 409
+    assert scene.meta.calls.count("publish_video") == 1
 
 
 async def test_a_reel_whose_approval_expires_during_the_upload_is_not_finished(

@@ -676,12 +676,19 @@ def video_validation_on() -> Iterator[None]:
     get_settings.cache_clear()
 
 
-async def _scheduled_reel(scene: Scene) -> tuple[httpx.Response, str]:
-    # A Facebook Reel names its uploaded video, the video passes its validation, the reviewer
-    # approves it and the publication is posted through the real guard. Returns the response
-    # and the video's asset id.
+async def _scheduled_reel(
+    scene: Scene,
+    *,
+    post_format: str = "short_video",
+    content_type: str = "short_video",
+    width_px: int = 1080,
+    height_px: int = 1920,
+) -> tuple[httpx.Response, str]:
+    # A Facebook Reel (or feed video) names its uploaded video, the video passes its validation,
+    # the reviewer approves it and the publication is posted through the real guard. Returns
+    # the response and the video's asset id.
     tenant = scene.world.a
-    asset = await video_asset(scene.connection, tenant)
+    asset = await video_asset(scene.connection, tenant, width_px=width_px, height_px=height_px)
     created = await scene.client.post(
         "/v1/marketing/creatives",
         headers=scene.auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
@@ -691,7 +698,7 @@ async def _scheduled_reel(scene: Scene) -> tuple[httpx.Response, str]:
             "caption": CAPTION,
             "language": "en",
             "channel": "facebook",
-            "post_format": "short_video",
+            "post_format": post_format,
             "video_asset_id": asset,
         },
     )
@@ -725,7 +732,7 @@ async def _scheduled_reel(scene: Scene) -> tuple[httpx.Response, str]:
     body = scene.body(
         UUID(creative_id),
         UUID(approved.json()["approval_id"]),
-        content_type="short_video",
+        content_type=content_type,
         asset_id=UUID(asset),
     )
     body["approval_manifest_hash"] = view["manifest_sha256"]
@@ -738,6 +745,63 @@ async def test_an_approved_reel_with_a_passing_video_validation_is_scheduled(sce
 
     assert response.status_code == 202, response.text
     assert (response.json()["content_type"], response.json()["asset_id"]) == ("short_video", asset)
+
+
+@pytest.mark.usefixtures("video_validation_on")
+@pytest.mark.parametrize(("width", "height"), [(1080, 1080), (1080, 1350), (1920, 1080)])
+async def test_an_approved_feed_video_of_each_shape_is_scheduled_as_a_video(
+    scene: Scene, width: int, height: int
+) -> None:
+    response, asset = await _scheduled_reel(
+        scene, post_format="feed_video", content_type="video", width_px=width, height_px=height
+    )
+
+    assert response.status_code == 202, response.text
+    assert (response.json()["content_type"], response.json()["asset_id"]) == ("video", asset)
+
+
+@pytest.mark.usefixtures("video_validation_on")
+async def test_a_feed_video_approval_is_not_a_reel_approval(scene: Scene) -> None:
+    # Approved as feed_video, posted as short_video: the approved post format decides.
+    response, _ = await _scheduled_reel(
+        scene,
+        post_format="feed_video",
+        content_type="short_video",
+        width_px=1080,
+        height_px=1080,
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["details"]["reason"] == "CONTENT_TYPE_NOT_APPROVED"
+    assert response.json()["details"]["approved_content_types"] == ["video"]
+
+
+@pytest.mark.usefixtures("video_validation_on")
+@pytest.mark.parametrize(("width", "height"), [(1440, 1080), (1080, 1920)])
+async def test_a_video_of_another_shape_cannot_be_a_feed_video(
+    scene: Scene, width: int, height: int
+) -> None:
+    # 4:3 is inside Instagram's own range but is no feed shape; 9:16 is a Reel.
+    tenant = scene.world.a
+    asset = await video_asset(scene.connection, tenant, width_px=width, height_px=height)
+
+    created = await scene.client.post(
+        "/v1/marketing/creatives",
+        headers=scene.auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(tenant.study_id),
+            "prompt": CLEAN_PROMPT,
+            "caption": CAPTION,
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "feed_video",
+            "video_asset_id": asset,
+        },
+    )
+
+    assert created.status_code == 422, created.text
+    field = created.json()["details"]["fields"][0]
+    assert (field["loc"], field["type"]) == (["body", "video_asset_id"], "video_not_accepted")
 
 
 @pytest.mark.usefixtures("video_validation_on")

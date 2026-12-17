@@ -98,7 +98,7 @@ FORMAT_LABEL: Final[Mapping[ContentType, str]] = MappingProxyType(
         ContentType.TEXT: "Text post",
         ContentType.IMAGE: "Feed image",
         ContentType.MULTI_IMAGE: "Carousel",
-        ContentType.VIDEO: "Video",
+        ContentType.VIDEO: "Feed video",
         ContentType.SHORT_VIDEO: "Reel",
         ContentType.STORY: "Story",
         ContentType.LINK: "Link post",

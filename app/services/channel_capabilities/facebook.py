@@ -18,7 +18,7 @@ from app.services.meta_graph import FACEBOOK_SCOPES
 # Equal to app.services.channel_accounts.CAPABILITY_VERSIONS[facebook] (tests/
 # test_channel_capabilities.py checks it): Facebook accounts store that value when they connect,
 # so the two move together. Instagram has its own (instagram.py).
-META_CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-02"
+META_CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-17"
 MB: Final = 1024 * 1024
 # Multi-photo size this app sends: Meta states no maximum; one photo is a photo post.
 MULTI_PHOTO_MIN_ITEMS: Final = 2
@@ -29,7 +29,7 @@ RECORD: Final = CapabilityRecord(
     display_name="Facebook Page",
     version=META_CAPABILITY_VERSION,
     api_version="Graph API v26.0",
-    verified_on=date(2026, 12, 2),
+    verified_on=date(2026, 12, 17),
     account_types=("facebook_page",),
     scopes=FACEBOOK_SCOPES,
     pkce=PkceSupport.NOT_DOCUMENTED,
@@ -68,8 +68,18 @@ RECORD: Final = CapabilityRecord(
         FormatRule(
             content_type=ContentType.VIDEO,
             support=Support.SUPPORTED,
-            enabled=False,
-            note="/{page}/videos, resumable upload. Size and duration not stated. Not built.",
+            enabled=True,
+            note="Feed video (post format feed_video): POST /{page}/videos with file_url "
+            "(hosted file), description, published=true; the answer is the video id. Meta states "
+            "no size, duration, codec or width:height limit for this endpoint (the Page videos "
+            "and video publishing guides name none), so none is set here and Meta's own checks "
+            "apply; the upload limits still apply first. No width:height is set here because a "
+            "carousel item meets this rule too; the post format feed_video takes only 4:5, 1:1 "
+            "and 16:9 (a 9:16 video is a Reel), checked when the video is attached. "
+            "shortcut: file size, duration and codecs unverified for /{page}/videos, set them "
+            "once Meta documents them or a staging upload shows them. Built by NRC-9.",
+            max_items=1,
+            mime_types=("video/mp4",),
         ),
         FormatRule(
             content_type=ContentType.SHORT_VIDEO,
@@ -127,6 +137,7 @@ RECORD: Final = CapabilityRecord(
         "https://developers.facebook.com/docs/graph-api/reference/page/feed",
         "https://developers.facebook.com/docs/graph-api/reference/page/photos",
         "https://developers.facebook.com/docs/video-api/guides/publishing",
+        "https://developers.facebook.com/docs/graph-api/reference/page/videos/",
         "https://developers.facebook.com/docs/video-api/guides/reels-publishing",
         "https://developers.facebook.com/docs/page-stories-api",
         "https://developers.facebook.com/docs/graph-api/reference/page/photos/",

@@ -323,6 +323,8 @@ async def test_context_and_capabilities_list_ctas_and_link_fields(
             ("instagram", "story_image"): ([], ["headline", "call_to_action", "destination_url"]),
             ("facebook", "short_video"): ([], ["headline", "call_to_action", "destination_url"]),
             ("instagram", "short_video"): ([], ["headline", "call_to_action", "destination_url"]),
+            ("facebook", "feed_video"): ([], ["headline", "call_to_action", "destination_url"]),
+            ("instagram", "feed_video"): ([], ["headline", "call_to_action", "destination_url"]),
             ("facebook", "text"): (["headline", "call_to_action", "destination_url"], []),
         }
     assert capabilities["text_limits"]["headline_max_chars"] == 150

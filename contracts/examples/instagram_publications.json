@@ -18,22 +18,23 @@
         "pages_read_engagement"
       ],
       "missing_permissions": [],
-      "capability_version": "instagram-v26.0-2026-12-03",
-      "connected_under_version": "instagram-v26.0-2026-12-03",
+      "capability_version": "instagram-v26.0-2026-12-17",
+      "connected_under_version": "instagram-v26.0-2026-12-17",
       "capability_stale": false,
       "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
       "publishable_content_types": [
         "image",
         "multi_image",
+        "video",
         "short_video",
         "story"
       ],
       "record": {
         "network": "instagram",
         "display_name": "Instagram professional account",
-        "version": "instagram-v26.0-2026-12-03",
+        "version": "instagram-v26.0-2026-12-17",
         "api_version": "Graph API v26.0 (Instagram API with Facebook Login)",
-        "verified_on": "2026-12-02",
+        "verified_on": "2026-12-17",
         "account_types": [
           "instagram_business",
           "instagram_creator"
@@ -99,9 +100,9 @@
           {
             "content_type": "video",
             "support": "supported",
-            "enabled": false,
-            "note": "Feed video is published as a Reel (share_to_feed). NRC-32.",
-            "max_items": null,
+            "enabled": true,
+            "note": "Feed video (post format feed_video) is published as a Reel with share_to_feed true, as for short_video: the Content Publishing API has no other video type for a feed post. Same container, quota and file limits as the Reel (MP4/MOV, 300 MB, 3-900 s). Meta takes 0.01:1 to 10:1 and a carousel item meets this rule too, so no width:height is set here; the post format feed_video takes only 4:5, 1:1 and 16:9 (a 9:16 video is a short_video), checked when the video is attached. Whether a Reel shows in the feed or the Reels tab is Instagram's choice. Built by NRC-9.",
+            "max_items": 1,
             "min_items": null,
             "mime_types": [
               "video/mp4",

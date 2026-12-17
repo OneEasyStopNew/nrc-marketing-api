@@ -400,7 +400,7 @@ async def test_account_capabilities_name_each_state(
     # Facebook is in the publish flow, so publishing_available follows the account state.
     assert body["connection_state"] == connection_state
     assert body["publishing_available"] is can_publish
-    built = ["text", "image", "multi_image", "short_video", "story"]
+    built = ["text", "image", "multi_image", "video", "short_video", "story"]
     assert body["publishable_content_types"] == (built if can_publish else [])
     assert body["capability_stale"] is False
     assert body["record"]["network"] == "facebook"
@@ -431,6 +431,7 @@ async def test_capabilities_flag_an_account_connected_under_an_older_record(
     assert instagram.json()["publishable_content_types"] == [
         "image",
         "multi_image",
+        "video",
         "short_video",
         "story",
     ]
@@ -612,6 +613,7 @@ async def test_the_registry_says_which_channels_this_app_publishes_to(
     assert items["instagram"]["publishable_content_types"] == [
         "image",
         "multi_image",
+        "video",
         "short_video",
         "story",
     ]
