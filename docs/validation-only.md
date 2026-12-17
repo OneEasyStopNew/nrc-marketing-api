@@ -45,17 +45,29 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 | caption | there is a caption | Wired: one NRC-7 caption validation job per version (NRC-5 policy context, code checks, model check of the semantic rules); its stored run is the result (see Caption) |
 | image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
 | video | a video is attached | Wired: one NRC-9 video validation job per video, the same as an image (see Images). NOT_AVAILABLE while `VIDEO_VALIDATION_MODE=off`; a video is never read as an image |
-| disclosures | always | Wired: disclosure rules over every text read |
+| disclosures | always | Wired: FACT-02 from the caption check (captions only); the legacy REC-07 also counts media |
 | cross_media | caption + media, or 2+ media | Wired: the caption, each image's OCR text and each video's on-screen text and speech read together (see Cross-media) |
 
 - The caption is checked on the worker and its stored run decides it (see Caption). Without
   policy context the legacy bundle rules decide and the caption can't pass.
-- Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
-  (REC-07). Found in the caption or in an image: PASS (product decision by Prabhu on Jira
-  [NRC-40](https://24hlogistics.atlassian.net/browse/NRC-40), 10 Dec: for an image post a
-  disclosure in the caption is enough). For an image its NRC-8 rule results count, not
-  its text: REC-07 passed on one image is found. Not in the caption while an image is unread:
-  it takes the image's status. Only content where neither has it is flagged (disclosures FAIL).
+- The disclosure rule is FACT-02, the study's required wording, or REC-07, its legacy id in the
+  demo seed (FACT-02 is preferred; no rule: `RULES_MISSING`). Product decision by Firoz
+  (FACT-02 stays captions only, as the active bundle says): the disclosures box shows exactly
+  the caption check's FACT-02 result. It waits (`PENDING`) while the caption check runs, is
+  `UNABLE_TO_ASSESS` when the caption check completed without judging FACT-02, and takes the
+  caption's status when the caption could not be checked. Wording found only in an image, an
+  image run's judgement or a video's text is added to the component `detail` as information
+  ("The wording is in the image, but the rule checks captions only.") and never changes the
+  result: a caption FAIL stays FAIL. Text read with low confidence or by the simulated OCR is
+  mentioned the same way, as "read with low confidence". Unread, pending or doubtful media
+  never blocks or changes it, and our code adds no on-screen disclosure requirement for a
+  video: a video run's own FACT-02 result stays in the video component.
+- The legacy REC-07 keeps the NRC-40 decision (Prabhu, 10 Dec,
+  [NRC-40](https://24hlogistics.atlassian.net/browse/NRC-40)): the caption or an image can
+  pass it. For an image its NRC-8 rule results count, not its text. Not in the caption while an
+  image is unread: it takes the image's status. Text read with low confidence or by the
+  simulated OCR never passes it: needs review. Only content where neither has it is flagged
+  (disclosures FAIL). It goes once rules carry a check name.
 - A disclosure found for the content covers the caption's and each image's own disclosure
   result, only for the rules the decision covers: REC-07 (`CAPTION_OR_IMAGE_RULES`; policy rules
   have no placement field) and only while the bundle checks it on both `text` and `image`. Their
@@ -163,8 +175,8 @@ Rules come from the policy context gathered for the texts together, as for the c
 the same request limits apply: a semantic rule without such a hit is UNABLE_TO_ASSESS (no model
 check in a request), so cross-media then needs review. Without policy context the legacy
 checks run and it can't pass. A rule that only requires wording, and every disclosure rule
-(REC-07), are left out: a disclosure is judged over the whole content by the disclosures
-component (caption or image is enough).
+(FACT-02, REC-07), are left out: the disclosures component judges them (FACT-02 on the
+caption alone, REC-07 on the caption or an image).
 
 - Image still being checked: `PENDING` (`waits_on` the NRC-8 job), so the report waits.
 - Image text not read (OCR failed, a run stored before the text was kept, image validation off,
@@ -175,8 +187,10 @@ component (caption or image is enough).
 - No words to read together (an image with no text): PASS, with a detail saying so.
 - A video still being checked: `PENDING` (`waits_on` the NRC-9 job), like an image.
 
-The disclosures component reads a video's text as one more text when the video was read in full
-and with confidence; otherwise the video run's own disclosure results count, as an image's do.
+For the legacy REC-07 the disclosures component reads a video's text as one more text when the
+video was read in full and with confidence; otherwise the video run's own disclosure results
+count, as an image's do. For FACT-02 a video's text is information only (see the disclosures
+box above): a FACT-02 FAIL on the video run does not fail the box.
 The NRC-40 decision that a disclosure in the caption covers the media's own result is for image
 posts only: a video keeps its own disclosure result.
 
@@ -200,7 +214,7 @@ Same endpoints and rules as a generated creative (`approvals.md`, `publications.
 Blockers: no report or one still running `VALIDATION_MISSING`; FAIL `VALIDATION_FAILED`;
 NEEDS_REVIEW `VALIDATION_UNRESOLVED` (no adjudication for reports yet); other not-ready
 `VALIDATION_INCOMPLETE`; another policy version `VALIDATION_STALE`; an image post without an
-image `IMAGE_MISSING`. The caption-or-image disclosure rule is part of the report, so it holds
+image `IMAGE_MISSING`. The disclosure rule is part of the report, so it holds
 here too. A new version (manual replacement or accepted correction) records `CONTENT_CHANGED`
 on every approval of an older one; publish then answers 409 `PUBLICATION_NOT_ALLOWED`
 (`APPROVAL_NOT_FRESH`). `GET /client-creatives/{id}/approvals` lists decisions and the

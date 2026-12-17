@@ -446,7 +446,11 @@ async def test_fact02_wording_in_the_caption_passes() -> None:
     ]
 
 
-async def test_fact02_wording_only_in_the_image_text_passes() -> None:
+def _note(result: ComponentResult) -> str:
+    return result.detail or ""
+
+
+async def test_fact02_wording_only_in_the_image_text_stays_fail_with_an_information_line() -> None:
     image, db = _image_read(f"Join now. {DISCLOSED}")
     earlier = {
         ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
@@ -455,7 +459,9 @@ async def test_fact02_wording_only_in_the_image_text_passes() -> None:
 
     result = await DisclosureCoverageValidator().check(db, _fact_subject(media=1), earlier, None)
 
-    assert result.outcome is Outcome.PASS
+    assert result.outcome is Outcome.FAIL
+    assert [item.result for item in result.rule_results] == [RuleResultValue.FAIL]
+    assert "The wording is in the image, but the rule checks captions only." in _note(result)
 
 
 @pytest.mark.parametrize(
@@ -463,20 +469,12 @@ async def test_fact02_wording_only_in_the_image_text_passes() -> None:
     [
         (f"Join now. {DISCLOSED}", {"low_confidence_words": 2}),
         (f"Join now. {DISCLOSED}", {"is_simulated": True}),
-        ("Join now.", {"low_confidence_words": 2}),
-        ("Join now.", {"is_simulated": True}),
     ],
-    ids=[
-        "low-confidence-match",
-        "simulated-match",
-        "low-confidence-no-match",
-        "simulated-no-match",
-    ],
+    ids=["low-confidence-match", "simulated-match"],
 )
-async def test_fact02_doubtful_image_text_with_a_failed_caption_needs_review(
+async def test_fact02_doubtful_image_text_keeps_the_caption_fail_and_says_so(
     ocr_text: str, trust: dict[str, Any]
 ) -> None:
-    # Text OCR may have misread neither proves the wording is there nor that it is missing.
     image, db = _image_read(ocr_text, **trust)
     earlier = {
         ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
@@ -485,11 +483,26 @@ async def test_fact02_doubtful_image_text_with_a_failed_caption_needs_review(
 
     result = await DisclosureCoverageValidator().check(db, _fact_subject(media=1), earlier, None)
 
-    assert result.outcome is Outcome.NEEDS_REVIEW
-    assert [(item.rule_id, item.result) for item in result.rule_results] == [
-        ("FACT-02", RuleResultValue.UNABLE_TO_ASSESS)
-    ]
-    assert "the image" in (result.rule_results[0].reason or "")
+    assert result.outcome is Outcome.FAIL
+    assert [item.result for item in result.rule_results] == [RuleResultValue.FAIL]
+    assert "read with low confidence" in _note(result)
+    assert "The wording is in" not in _note(result)
+
+
+@pytest.mark.parametrize("trust", [{"low_confidence_words": 2}, {"is_simulated": True}])
+async def test_fact02_doubtful_image_text_without_the_wording_stays_fail_with_no_note(
+    trust: dict[str, Any],
+) -> None:
+    image, db = _image_read("Join now.", **trust)
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
+        image.component: image,
+    }
+
+    result = await DisclosureCoverageValidator().check(db, _fact_subject(media=1), earlier, None)
+
+    assert result.outcome is Outcome.FAIL
+    assert "wording" not in _note(result)
 
 
 async def test_fact02_doubtful_image_text_does_not_hide_a_caption_that_passed() -> None:
@@ -504,6 +517,18 @@ async def test_fact02_doubtful_image_text_does_not_hide_a_caption_that_passed() 
     assert result.outcome is Outcome.PASS
 
 
+async def test_fact02_caption_pass_with_no_media_text_stays_pass() -> None:
+    image, db = _image_read("Join now.")
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.PASS, "FACT-02", DISCLOSED),
+        image.component: image,
+    }
+
+    result = await DisclosureCoverageValidator().check(db, _fact_subject(media=1), earlier, None)
+
+    assert (result.outcome, result.detail) == (Outcome.PASS, "Required disclosure found.")
+
+
 async def test_fact02_image_text_without_the_wording_still_fails() -> None:
     image, db = _image_read("Join now.")
     earlier = {
@@ -514,22 +539,98 @@ async def test_fact02_image_text_without_the_wording_still_fails() -> None:
     result = await DisclosureCoverageValidator().check(db, _fact_subject(media=1), earlier, None)
 
     assert result.outcome is Outcome.FAIL
+    assert "wording" not in _note(result)
 
 
 @pytest.mark.parametrize(
-    "image",
-    [_done(ComponentKind.IMAGE, text=DISCLOSED), _image_judged(RuleResultValue.PASS)],
-    ids=["media-text", "nrc8-judgement"],
+    ("media", "named"),
+    [
+        (_done(ComponentKind.IMAGE, text=DISCLOSED), "the image"),
+        (_image_judged(RuleResultValue.PASS), "the image"),
+        (_done(ComponentKind.VIDEO, text=DISCLOSED), "the video"),
+    ],
+    ids=["image-text", "nrc8-judgement", "video-text"],
 )
-async def test_fact02_wording_only_in_the_media_passes(image: ComponentResult) -> None:
+async def test_fact02_wording_only_in_the_media_stays_fail_with_an_information_line(
+    media: ComponentResult, named: str
+) -> None:
     earlier = {
         ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
-        image.component: image,
+        media.component: media,
+    }
+
+    result = await DisclosureCoverageValidator().check(NO_DB, _fact_subject(media=1), earlier, None)
+
+    assert result.outcome is Outcome.FAIL
+    assert f"The wording is in {named}, but the rule checks captions only." in _note(result)
+
+
+@pytest.mark.parametrize(
+    "media",
+    [
+        _status(ComponentKind.IMAGE, ComponentStatus.PENDING),
+        _status(ComponentKind.IMAGE, ComponentStatus.EXTRACTION_FAILED),
+        _status(ComponentKind.VIDEO, ComponentStatus.NOT_AVAILABLE),
+        _done(ComponentKind.IMAGE),
+    ],
+    ids=["pending", "unread", "video-not-available", "no-text-kept"],
+)
+async def test_fact02_unread_or_pending_media_does_not_change_the_caption_result(
+    media: ComponentResult,
+) -> None:
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
+        media.component: media,
+    }
+
+    result = await DisclosureCoverageValidator().check(NO_DB, _fact_subject(media=1), earlier, None)
+
+    assert result.status is ComponentStatus.COMPLETED
+    assert result.outcome is Outcome.FAIL
+
+
+async def test_fact02_a_video_run_failing_the_rule_does_not_fail_a_passing_caption() -> None:
+    video = replace(
+        _done(ComponentKind.VIDEO, Outcome.FAIL),
+        rule_results=(
+            RuleResult(
+                rule_id="FACT-02", rule_version=1, mandatory=True, result=RuleResultValue.FAIL
+            ),
+        ),
+    )
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.PASS, "FACT-02", DISCLOSED),
+        ComponentKind.VIDEO: video,
     }
 
     result = await DisclosureCoverageValidator().check(NO_DB, _fact_subject(media=1), earlier, None)
 
     assert result.outcome is Outcome.PASS
+
+
+async def test_fact02_with_a_caption_that_could_not_be_checked_takes_its_status() -> None:
+    earlier = {
+        ComponentKind.CAPTION: _status(ComponentKind.CAPTION, ComponentStatus.EXTRACTION_FAILED),
+        ComponentKind.IMAGE: _done(ComponentKind.IMAGE, text=DISCLOSED),
+    }
+
+    result = await DisclosureCoverageValidator().check(NO_DB, _fact_subject(media=1), earlier, None)
+
+    assert (result.status, result.outcome) == (ComponentStatus.EXTRACTION_FAILED, None)
+
+
+async def test_rec07_doubtful_image_text_still_needs_review() -> None:
+    # The legacy rule keeps the NRC-40 decision: media can pass it, so doubtful text can't.
+    image, db = _image_read("Join now.", is_simulated=True)
+    subject = _subject(media=1)
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.FAIL),
+        image.component: image,
+    }
+
+    result = await DisclosureCoverageValidator().check(db, subject, earlier, None)
+
+    assert result.outcome is Outcome.NEEDS_REVIEW
 
 
 async def test_fact02_without_required_wording_never_passes_on_media_text() -> None:
