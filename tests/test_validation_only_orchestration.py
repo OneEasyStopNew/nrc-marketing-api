@@ -608,6 +608,25 @@ async def test_fact02_a_video_run_failing_the_rule_does_not_fail_a_passing_capti
     assert result.outcome is Outcome.PASS
 
 
+async def test_fact02_failed_caption_with_doubtful_image_text_and_a_clean_video_stays_fail() -> (
+    None
+):
+    image, db = _image_read(f"Join now. {DISCLOSED}", is_simulated=True)
+    # A clean video: it passed and, like every video run, left FACT-02 unjudged.
+    video = _done(ComponentKind.VIDEO, Outcome.PASS)
+    earlier = {
+        ComponentKind.CAPTION: _caption(RuleResultValue.FAIL, "FACT-02"),
+        image.component: image,
+        ComponentKind.VIDEO: video,
+    }
+
+    result = await DisclosureCoverageValidator().check(db, _fact_subject(media=2), earlier, None)
+
+    assert result.outcome is Outcome.FAIL
+    assert [item.result for item in result.rule_results] == [RuleResultValue.FAIL]
+    assert "read with low confidence" in _note(result)
+
+
 async def test_fact02_with_a_caption_that_could_not_be_checked_takes_its_status() -> None:
     earlier = {
         ComponentKind.CAPTION: _status(ComponentKind.CAPTION, ComponentStatus.EXTRACTION_FAILED),
