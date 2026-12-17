@@ -91,6 +91,13 @@ Settings:
 Live mode also needs `WEB_APP_URL`, since the emails link to it. Start-up refuses live mode
 without them.
 
+Queueing:
+
+- What is still to be emailed is stored on the alert (`email_queued_at` empty) and on the campaign
+  (`pacing_email_owed`), together with the state that caused it. If queueing the email fails, the
+  sync still succeeds and the next one queues it, as long as the ad is still rejected or the
+  campaign still over or ahead of its budget.
+
 Retries:
 
 - Throttling, an SES 5xx, a call with no answer, and a credential that is not ready yet are tried

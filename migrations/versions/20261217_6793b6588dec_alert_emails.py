@@ -16,6 +16,9 @@
 - ad_campaigns.pacing_email_queued_at: when an "ahead of budget" email was last queued for the
   campaign; NULL means never. No fill and no default. The worker already has UPDATE on the table
   and the API only SELECT, so no grant changes.
+- ad_campaigns.pacing_email_owed: an email about the campaign's current pacing state is still to be
+  queued. The sync writes it together with the state. False for every existing row, so campaigns
+  that are over budget now send no backlog.
 - The "alert_email.send" outbox event has no job (its alert rows are its own record, as for
   "analytics_export.run" in 301954e06776), so the job_id_unless_domain_event CHECK on
   outbox_events gains that prefix. The new CHECK is looser than the old one, so every existing
@@ -127,6 +130,12 @@ def upgrade() -> None:
         "ad_campaigns",
         sa.Column("pacing_email_queued_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.add_column(
+        "ad_campaigns",
+        sa.Column(
+            "pacing_email_owed", sa.Boolean(), server_default=sa.text("false"), nullable=False
+        ),
+    )
 
 
 def downgrade() -> None:
@@ -149,6 +158,7 @@ def downgrade() -> None:
     # emailed. The CHECK goes back first, so a failure leaves a state this can be re-run from.
     _swap_outbox_check(OLD_JOB_ID_CHECK, delete_event=True)
 
+    op.drop_column("ad_campaigns", "pacing_email_owed")
     op.drop_column("ad_campaigns", "pacing_email_queued_at")
     op.drop_column("policy_alerts", "email_queued_at")
     op.drop_table(TABLE)

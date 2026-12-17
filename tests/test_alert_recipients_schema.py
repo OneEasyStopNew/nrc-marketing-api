@@ -296,7 +296,7 @@ async def test_a_new_alert_is_not_queued_and_the_column_has_no_default(
     campaign = await owner_sql(
         connection,
         world.a.tenant_id,
-        "SELECT pacing_email_queued_at FROM ad_campaigns WHERE id = :id",
+        "SELECT pacing_email_queued_at, pacing_email_owed FROM ad_campaigns WHERE id = :id",
         {"id": rows.campaign_a},
     )
     campaign_default = await connection.scalar(
@@ -308,6 +308,8 @@ async def test_a_new_alert_is_not_queued_and_the_column_has_no_default(
 
     assert (result[0].email_queued_at, default) == (None, None)
     assert (campaign[0].pacing_email_queued_at, campaign_default) == (None, None)
+    # A campaign row the sync did not write an alert state for owes no email.
+    assert campaign[0].pacing_email_owed is False
 
 
 @pytest.mark.parametrize(
@@ -470,7 +472,8 @@ async def test_the_migration_fills_existing_alerts_and_refuses_to_drop_addresses
                         "SELECT to_regclass('alert_recipients') IS NULL AS table_gone,"
                         " (SELECT count(*) FROM outbox_events) AS events,"
                         " (SELECT count(*) FROM information_schema.columns"
-                        "  WHERE column_name IN ('email_queued_at', 'pacing_email_queued_at'))"
+                        "  WHERE column_name IN ('email_queued_at', 'pacing_email_queued_at',"
+                        "   'pacing_email_owed'))"
                         "  AS columns_left,"
                         " (SELECT convalidated FROM pg_constraint"
                         "  WHERE conname = :check) AS check_validated,"

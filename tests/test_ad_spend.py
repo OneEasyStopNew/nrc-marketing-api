@@ -20,6 +20,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.channel_accounts import get_meta_config, get_meta_graph
@@ -45,7 +46,7 @@ from app.services.ad_spend import (
     sync_social_set,
     to_major,
 )
-from app.services.alert_emails import PacingAlerts, queue_ad_alerts
+from app.services.alert_emails import queue_ad_alerts
 from app.services.channel_accounts import MetaConfig, require_config
 from app.services.meta_graph import (
     HttpMetaGraph,
@@ -1271,11 +1272,9 @@ async def test_a_failing_email_queue_keeps_the_sync_and_the_alert_and_the_next_s
 ) -> None:
     _spend_on_track(meta_graph)
 
-    async def failing(
-        db: AsyncSession, account: SocialSetAdAccount, pacing: PacingAlerts, now: datetime
-    ) -> bool:
+    async def failing(db: AsyncSession, account: SocialSetAdAccount, now: datetime) -> bool:
         # After the claim, so the savepoint must undo it.
-        await queue_ad_alerts(db, account, pacing, now)
+        await queue_ad_alerts(db, account, now)
         await db.execute(text("SELECT 1 / 0"))
         return True
 
@@ -1298,6 +1297,76 @@ async def test_a_failing_email_queue_keeps_the_sync_and_the_alert_and_the_next_s
     await _sync(client, auth, tenant, set_id, worker)
     (queued,) = await _queued(connection, tenant)
     assert queued["ads"] == ["120000000000405"]
+
+
+@pytest.mark.parametrize("spend", ["80.00", "ahead"])
+async def test_a_campaign_email_that_failed_to_queue_is_queued_by_the_next_unchanged_sync(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    settings: list[Settings],
+    spend: str,
+) -> None:
+    # The state change is saved although the email was not queued, so the next sync sees no change.
+    async def failing(db: AsyncSession, account: SocialSetAdAccount, now: datetime) -> bool:
+        await queue_ad_alerts(db, account, now)
+        await db.execute(text("SELECT 1 / 0"))
+        return True
+
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    # $50 a day, at noon: $80 is over budget, $49 is ahead of it.
+    amount = Decimal("49.00") if spend == "ahead" else Decimal(spend)
+    meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(amount, 9000, 300, 5)
+    noon = datetime(2026, 12, 14, 17, 0, tzinfo=UTC)
+
+    async def sync_at(now: datetime) -> list[dict[str, Any]]:
+        await owner_sql(
+            connection,
+            tenant,
+            "UPDATE ad_spend_syncs SET next_attempt_at = NULL, last_synced_at = NULL"
+            " WHERE social_set_id = :s RETURNING social_set_id",
+            {"s": set_id},
+        )
+        result = await _direct_sync(sessions, tenant, set_id, meta_graph, settings[0], now)
+        assert result.outcome is SyncOutcome.SUCCEEDED
+        return await _queued(connection, tenant)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.services.ad_spend.queue_ad_alerts", failing)
+        assert await sync_at(noon) == []
+
+    (queued,) = await sync_at(noon + timedelta(minutes=5))
+    assert queued["meta_campaign_ids"] == [AWARENESS.campaign_id]
+    # And only once.
+    assert await sync_at(noon + timedelta(minutes=10)) == [queued]
+
+
+async def test_an_owed_campaign_email_is_dropped_when_the_campaign_is_back_on_track(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    async def failing(*_: object) -> bool:
+        raise SQLAlchemyError("synthetic failure")
+
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("80.00"), 9000, 300, 5)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.services.ad_spend.queue_ad_alerts", failing)
+        await _sync(client, auth, tenant, set_id, worker)
+
+    _spend_on_track(meta_graph)
+    await _sync(client, auth, tenant, set_id, worker)
+
+    assert await _queued(connection, tenant) == []
 
 
 async def test_no_alert_opens_for_ads_meta_does_not_disapprove(

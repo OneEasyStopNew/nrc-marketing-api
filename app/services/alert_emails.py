@@ -8,7 +8,7 @@ alert_recipients.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -16,7 +16,7 @@ from typing import Final
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import ARRAY, ColumnElement, String, Uuid, any_, cast, or_, select, update
+from sqlalchemy import ARRAY, ColumnElement, String, Uuid, any_, case, cast, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -56,16 +56,6 @@ class AlertEmailEvent(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
-class PacingAlerts:
-    # Campaigns (Meta ids) that entered a pacing alert state in this sync.
-    ahead: list[str] = field(default_factory=list)
-    over_budget: list[str] = field(default_factory=list)
-
-    def add(self, campaign_id: str, state: PacingState) -> None:
-        (self.over_budget if state is PacingState.OVER_BUDGET else self.ahead).append(campaign_id)
-
-
-@dataclass(frozen=True, slots=True)
 class AlertText:
     subject: str
     text: str
@@ -74,14 +64,13 @@ class AlertText:
 # ---- Queueing, in the sync's transaction
 
 
-async def queue_ad_alerts(
-    db: AsyncSession, account: SocialSetAdAccount, pacing: PacingAlerts, now: datetime
-) -> bool:
-    """Queue one email about what is new in this sync. Returns whether there was anything new.
+async def queue_ad_alerts(db: AsyncSession, account: SocialSetAdAccount, now: datetime) -> bool:
+    """Queue one email about what is still to be emailed. Returns whether there was anything.
 
-    An alert is claimed by setting email_queued_at in the same UPDATE that reads it as empty, so
-    two social sets syncing one ad account never both email it. Call it inside a savepoint: the
-    claim and the event must stand or fall together.
+    What is owed is on the rows themselves: an open alert with no email_queued_at, and a campaign
+    with pacing_email_owed. Each is claimed in the UPDATE that reads it, so two social sets syncing
+    one ad account never both email an alert. Call it inside a savepoint: the claims and the event
+    must stand or fall together, and what a failure rolls back is still owed at the next sync.
     """
     claimed = await db.scalars(
         update(PolicyAlert)
@@ -96,7 +85,7 @@ async def queue_ad_alerts(
         .execution_options(synchronize_session=False)
     )
     alerts = sorted(claimed)
-    campaigns = await _claim_campaigns(db, account, pacing, now)
+    campaigns = await _claim_campaigns(db, account, now)
     if not alerts and not campaigns:
         return False
     _add_event(
@@ -114,30 +103,30 @@ async def queue_ad_alerts(
 
 
 async def _claim_campaigns(
-    db: AsyncSession, account: SocialSetAdAccount, pacing: PacingAlerts, now: datetime
+    db: AsyncSession, account: SocialSetAdAccount, now: datetime
 ) -> list[str]:
     # Over budget is always emailed (spend only grows within a day, so it happens once a day);
     # ahead only when no email was queued about the campaign in the last AHEAD_EMAIL_INTERVAL.
-    if not pacing.ahead and not pacing.over_budget:
-        return []
+    # One skipped for that reason is settled too: it owes nothing any more.
     queued_at = AdCampaign.pacing_email_queued_at
-    claimed = await db.scalars(
+    due = or_(
+        AdCampaign.pacing_state == PacingState.OVER_BUDGET,
+        queued_at.is_(None),
+        queued_at <= now - AHEAD_EMAIL_INTERVAL,
+    )
+    settled = await db.execute(
         update(AdCampaign)
         .where(
             AdCampaign.tenant_id == account.tenant_id,
             AdCampaign.social_set_id == account.social_set_id,
             AdCampaign.ad_account_id == account.ad_account_id,
-            or_(
-                _campaign_in(pacing.over_budget),
-                _campaign_in(pacing.ahead)
-                & or_(queued_at.is_(None), queued_at <= now - AHEAD_EMAIL_INTERVAL),
-            ),
+            AdCampaign.pacing_email_owed,
         )
-        .values(pacing_email_queued_at=now)
-        .returning(AdCampaign.meta_campaign_id)
+        .values(pacing_email_owed=False, pacing_email_queued_at=case((due, now), else_=queued_at))
+        .returning(AdCampaign.meta_campaign_id, AdCampaign.pacing_email_queued_at)
         .execution_options(synchronize_session=False)
     )
-    return sorted(claimed)
+    return sorted(row.meta_campaign_id for row in settled if row.pacing_email_queued_at == now)
 
 
 def _campaign_in(campaign_ids: Sequence[str]) -> ColumnElement[bool]:
