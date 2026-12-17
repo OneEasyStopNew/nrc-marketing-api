@@ -130,6 +130,9 @@ env:
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
   # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
   AD_SPEND_SYNC_ENABLED: "true"
+  # Alert emails (NRC-100): off until SES is ready in the staging account (a verified sender,
+  # and ses:SendEmail on the connector worker's role). Then set "live" and ALERT_EMAIL_FROM_ADDRESS.
+  ALERT_EMAIL_MODE: "off"
   # Recruitment results (NRC-54): NRC Connect's recruitment module writes the totals, so the
   # admins' manual import stays off (its endpoints answer 501 RECRUITMENT_IMPORT_DISABLED).
   # Set "true" only if NRC asks for a one-off manual import.

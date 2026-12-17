@@ -172,6 +172,7 @@ OPS_SCRIPTS = (
     "seed_demo",
     "grant_access",
     "set_display_names",
+    "alert_recipients",
     "import_policy_graph",
     "import_policy_bundle",
     "build_policy_index",

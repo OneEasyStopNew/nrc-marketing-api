@@ -366,6 +366,11 @@ Staging has it on. `helm upgrade --wait` doesn't wait for CronJobs, and until an
 bound to a social set each run finds nothing due and exits 0. Check runs with
 `kubectl -n nrc-marketing get jobs -l app.kubernetes.io/component=ad-spend-sync`.
 
+Alert emails (NRC-100) are sent by the connector worker, not this job, through Amazon SES. Their
+settings are `ALERT_EMAIL_MODE` (staging: `"off"` in `values-staging.yaml` until SES is ready),
+`ALERT_EMAIL_FROM_ADDRESS`, `ALERT_EMAIL_TIMEOUT_SECONDS` and `ALERT_EMAIL_MAX_CONCURRENT_EVENTS`;
+`docs/policy-alerts.md` ("Alert emails (NRC-100)") lists them and what AWS must allow.
+
 ## Post insights job (on in staging)
 
 `postInsights.enabled` adds a CronJob that runs `python -m app.workers.post_insights` (NRC-45) at

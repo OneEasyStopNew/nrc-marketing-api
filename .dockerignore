@@ -18,6 +18,7 @@ scripts/*
 !scripts/seed_demo.py
 !scripts/grant_access.py
 !scripts/set_display_names.py
+!scripts/alert_recipients.py
 !scripts/set_one_person_mode.py
 !scripts/embedding_setup.py
 !scripts/import_policy_graph.py

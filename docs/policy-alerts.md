@@ -21,6 +21,7 @@ Meta's reasons. The same screen shows a weekly reminder to review Meta's ad rule
 - A dismissal hides the alert for everyone in the tenant (`dismissed_at`, `dismissed_by` = the
   login's token subject). Dismissing it again changes nothing.
 - Only ads in a bound ad account that the sync can read produce alerts. Nothing else is checked.
+- When Meta gives a reason for one platform only, it is shown as `<platform>: <key>: <reason>`.
 
 ## Who sees it
 
@@ -56,8 +57,61 @@ all three routes.
 
 - It does not detect changes to Meta's policy text. The reminder only asks people to look.
 - It does not cover organic post rejections, only ads in a bound ad account the sync can read.
-- It does not notify anyone outside the app (no email, no Slack).
+- It does not notify anyone by Slack. What is emailed is in the next section.
 - It does not change or appeal anything on Meta.
+
+## Alert emails (NRC-100)
+
+The ad spend sync emails the tenant's alert recipients about three things:
+
+- An ad Meta newly disapproved, or disapproved again after it was accepted.
+- A campaign over its budget.
+- A campaign spending ahead of its budget. Each campaign gets at most one of these emails in 24 hours.
+
+Rules:
+
+- One email per sync and social set. It lists up to 20 ads and up to 20 campaigns, and counts the
+  rest. The Ads page has them all.
+- Two social sets on one ad account can each email about the same campaign. A rejected ad is
+  emailed once: the first claim sets `email_queued_at`, so the other set leaves it out.
+- Before sending, the worker reads the rows again. An ad Meta accepts again, or a campaign back on
+  track, is left out. If nothing is left, no email is sent.
+- Recipients are the tenant's `alert_recipients`. Manage them with `scripts/alert_recipients.py`
+  (commands: list, add, remove, test). There are at most 50. All go in Bcc.
+
+Settings:
+
+| Name | Meaning |
+|---|---|
+| `ALERT_EMAIL_MODE` | `off` (default) closes the events unsent. `live` sends through SES. |
+| `ALERT_EMAIL_FROM_ADDRESS` | The sender, a verified SES identity. Required in live mode. |
+| `ALERT_EMAIL_TIMEOUT_SECONDS` | Time for one SES call (default 10, at most 60). Below `WORKER_LEASE_SECONDS` in live mode. |
+| `ALERT_EMAIL_MAX_CONCURRENT_EVENTS` | Alert emails the connector workers send at once (default 1). |
+
+Live mode also needs `WEB_APP_URL`, since the emails link to it. Start-up refuses live mode
+without them.
+
+Retries:
+
+- Throttling, an SES 5xx, a call with no answer, and a credential that is not ready yet are tried
+  again with backoff, up to `WORKER_EVENT_MAX_ATTEMPTS`. A call with no answer may still have been
+  sent, so an email can arrive twice. That is on purpose: a paid generation or a post is never
+  repeated blindly (NRC-29), because it would charge or post twice, but a repeated alert email does
+  neither, and one that is never sent can leave a rejected ad unnoticed.
+- A refusal (unverified sender, access denied, rejected message, suspended account) ends it at once.
+- After the last try the email is not sent. The log says so, and the alert stays in the app.
+
+With `ALERT_EMAIL_MODE=off`, events are closed unsent. Switching to live later sends no backlog of
+old alerts.
+
+Not emailed: billing alerts, and changes to the policy rules.
+
+What AWS needs:
+
+- A verified sender identity in SES, in the worker's region.
+- SES production access. In the sandbox every recipient must be verified too: one that is not makes
+  SES refuse the whole email, for everyone on the list.
+- `ses:SendEmail` on the connector worker's role. The API needs nothing.
 
 ## Rollback
 
