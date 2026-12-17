@@ -2,8 +2,8 @@
 
 - caption: NRC-7's caption validation job on the worker, which stores a run for each version
   (validation_only.captions).
-- disclosures: FACT-02 (the study's required wording) from the caption check's result, or found
-  in the text read from the media; media that could not be read keeps it open.
+- disclosures: FACT-02 (the study's required wording) is the caption check's result alone; wording
+  only in the media is shown as information. The legacy REC-07 also passes on media text.
 - image: NRC-8's image validation job on each uploaded image (validation_only.images).
 - cross-media: the caption and each image's OCR text read together (CrossMediaValidator);
   content with a video is NOT_AVAILABLE until NRC-9 transcripts exist.
@@ -69,6 +69,14 @@ _DETAIL: Final[Mapping[RuleResultValue, str]] = {
     RuleResultValue.PASS: "Required disclosure found.",
     RuleResultValue.FAIL: "The required disclosure is missing from the caption and the media text.",
 }
+CAPTION_NOT_CHECKED_DETAIL: Final = (
+    "The caption could not be checked, and FACT-02 is decided by the caption alone."
+)
+_CAPTION_ONLY_DETAIL: Final[Mapping[RuleResultValue, str]] = {
+    RuleResultValue.FAIL: "The required disclosure is missing from the caption.",
+    RuleResultValue.UNABLE_TO_ASSESS: "The caption check could not settle the required disclosure.",
+    RuleResultValue.NEEDS_REVIEW: "The caption check left the required disclosure to a person.",
+}
 # Media is read by its own component; the caption's result comes from the caption check.
 _EXTRACTORS: Final = (ComponentKind.IMAGE, ComponentKind.VIDEO)
 # Which unread component the disclosure check reports first: a pending one makes it wait.
@@ -81,15 +89,19 @@ _UNREAD_RANK: Final[Mapping[ComponentStatus, int]] = {
 
 @dataclass(frozen=True, slots=True)
 class DisclosureCoverageValidator:
-    """The policy's disclosure rule (FACT-02) over the whole content: the caption or the media.
+    """The policy's disclosure rule over the whole content.
 
-    The caption's result is FACT-02's result from the caption check, so this waits while that
-    check runs. Media counts too (NRC-40 decision, see disclosures): text read from an image or
-    video, or an NRC-8 run that passed the rule. Found anywhere: PASS. Not found and every
-    media item was read: the caption check's result (FAIL when the wording is missing). Not
-    found while some media could not be read (yet): that component's status, so the report
-    waits for or is blocked by it. Not found reliably while some image text was read with low
-    confidence or by the simulated OCR: needs review. Never a pass on unread or doubtful media.
+    FACT-02 (the study's required wording) is decided by the caption alone: the result is the
+    caption check's FACT-02 result, and this waits while that check runs. Wording found only
+    in the media (image text, an image run's judgement, video text) is added to the detail as
+    information and never changes the outcome, so unread, doubtful or pending media does not
+    block or change it either.
+
+    The legacy REC-07 (the demo seed) keeps the NRC-40 decision (see disclosures): the caption
+    or the media can pass it. Found anywhere: PASS. Not found and every media item read: the
+    caption check's result. Not found while some media was not read: that component's status.
+    Not found reliably while some image text was read with low confidence or by the simulated
+    OCR: needs review. Never a pass on unread or doubtful media.
     """
 
     component: ComponentKind = ComponentKind.DISCLOSURES
@@ -124,44 +136,33 @@ class DisclosureCoverageValidator:
             )
         elif caption is not None and caption.status is not ComponentStatus.NOT_APPLICABLE:
             unread.append(caption)
-
-        texts: list[str] = []
-        # Media read with low confidence or by the simulated OCR: its text is never a pass.
-        doubtful: list[str] = []
-        found_in_media = False
-        for kind in _EXTRACTORS:
-            result = earlier.get(kind)
-            if result is None or result.status is ComponentStatus.NOT_APPLICABLE:
-                continue
-            media_judged = _disclosure_judged(result, rule)
-            if result.status is ComponentStatus.COMPLETED and result.extracted_text is not None:
-                texts.append(result.extracted_text)
-            elif media_judged is not None:
-                found_in_media = found_in_media or media_judged
-            elif result.media_checks:
-                # The text each image's NRC-8 run kept (that run does not judge FACT-02).
-                media = await _media_texts(db, subject, result)
-                texts.extend(part.text for part in media.parts if part.label not in media.unsure)
-                doubtful.extend(media.unsure)
-                unread.extend(media.unread)
-            elif result.status is ComponentStatus.COMPLETED:
-                # Completed without reporting its text: treat as unreadable, never as clean.
-                unread.append(
-                    replace(
-                        result,
-                        status=ComponentStatus.EXTRACTION_FAILED,
-                        outcome=None,
-                        detail="It reported no text.",
-                    )
-                )
-            else:
-                unread.append(result)
-
         facts = subject.study_facts or NO_FACTS
+        captions_only = rule.rule_id == rules.BUNDLE_DISCLOSURE_RULE_ID
+        if captions_only and unread:
+            return ComponentResult(
+                component=self.component,
+                status=unread[0].status,
+                detail=CAPTION_NOT_CHECKED_DETAIL,
+                waits_on=unread[0].waits_on,
+            )
+        value, reason = _caption_value(judged, caption, rule.rule_id)
+        # FACT-02's result is the caption's. Media is read only to add an information line.
+        if captions_only and value is RuleResultValue.PASS:
+            return _completed(self.component, rule, value, reason, _DETAIL[value])
+        read = await _read_media(db, subject, earlier, rule)
+        if captions_only:
+            return _completed(
+                self.component,
+                rule,
+                value,
+                reason,
+                " ".join(filter(None, (_CAPTION_ONLY_DETAIL.get(value), _media_note(read, facts)))),
+            )
+        unread.extend(read.unread)
         found = (
             (judged is not None and judged.result is RuleResultValue.PASS)
-            or found_in_media
-            or any(_has_disclosure(text, rule.rule_id, facts) for text in texts)
+            or bool(read.judged)
+            or any(_has_disclosure(text, rule.rule_id, facts) for _, text in read.texts)
         )
         if not found and unread:
             first = min(unread, key=lambda result: _UNREAD_RANK.get(result.status, 3))
@@ -172,38 +173,116 @@ class DisclosureCoverageValidator:
                 f"{first.component.value} content could not be read.",
                 waits_on=first.waits_on,
             )
-        value, reason = _value(found, judged, caption, rule.rule_id, doubtful)
-        return ComponentResult(
-            component=self.component,
-            status=ComponentStatus.COMPLETED,
-            outcome=rules.outcome_of([(rule, value)]),
-            detail=_DETAIL.get(value, NOT_SETTLED_DETAIL),
-            rule_results=(
-                RuleResult(
-                    rule_id=rule.rule_id,
-                    rule_version=rule.rule_version,
-                    mandatory=rule.mandatory,
-                    result=value,
-                    reason=reason,
-                ),
-            ),
-            provider=DISCLOSURE_PROVIDER,
+        if found:
+            value, reason = RuleResultValue.PASS, None
+        elif read.unsure:
+            value = RuleResultValue.UNABLE_TO_ASSESS
+            reason = DOUBTFUL_REASON.format(labels=", ".join(label for label, _ in read.unsure))
+        return _completed(
+            self.component, rule, value, reason, _DETAIL.get(value, NOT_SETTLED_DETAIL)
         )
 
 
-def _value(
-    found: bool,
-    judged: RuleResult | None,
-    caption: ComponentResult | None,
-    rule_id: str,
-    doubtful: list[str],
-) -> tuple[RuleResultValue, str | None]:
-    # Found anywhere passes; media text that may be misread keeps it in review; otherwise the
-    # caption check's result, or FAIL without a caption.
-    if found:
-        return RuleResultValue.PASS, None
+def _completed(
+    component: ComponentKind,
+    rule: PolicyRule,
+    value: RuleResultValue,
+    reason: str | None,
+    detail: str,
+) -> ComponentResult:
+    return ComponentResult(
+        component=component,
+        status=ComponentStatus.COMPLETED,
+        outcome=rules.outcome_of([(rule, value)]),
+        detail=detail,
+        rule_results=(
+            RuleResult(
+                rule_id=rule.rule_id,
+                rule_version=rule.rule_version,
+                mandatory=rule.mandatory,
+                result=value,
+                reason=reason,
+            ),
+        ),
+        provider=DISCLOSURE_PROVIDER,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _MediaRead:
+    # What the media shows of the disclosure: each text (label, text) read reliably or with
+    # doubt, the media whose own run passed the rule, and the media that was not read.
+    texts: list[tuple[str, str]]
+    unsure: list[tuple[str, str]]
+    judged: list[str]
+    unread: list[ComponentResult]
+
+
+async def _read_media(
+    db: AsyncSession,
+    subject: ValidationSubject,
+    earlier: Mapping[ComponentKind, ComponentResult],
+    rule: PolicyRule,
+) -> _MediaRead:
+    read = _MediaRead([], [], [], [])
+    for kind in _EXTRACTORS:
+        result = earlier.get(kind)
+        if result is None or result.status is ComponentStatus.NOT_APPLICABLE:
+            continue
+        label = f"the {kind.value}"
+        media_judged = _disclosure_judged(result, rule)
+        if result.status is ComponentStatus.COMPLETED and result.extracted_text is not None:
+            read.texts.append((label, result.extracted_text))
+        elif media_judged is not None:
+            if media_judged:
+                read.judged.append(label)
+        elif result.media_checks:
+            # The text each image's NRC-8 run kept (that run does not judge FACT-02).
+            media = await _media_texts(db, subject, result)
+            read.texts.extend(
+                (part.label, part.text) for part in media.parts if part.label not in media.unsure
+            )
+            read.unsure.extend(
+                (part.label, part.text) for part in media.parts if part.label in media.unsure
+            )
+            read.unread.extend(media.unread)
+        elif result.status is ComponentStatus.COMPLETED:
+            # Completed without reporting its text: treat as unreadable, never as clean.
+            read.unread.append(
+                replace(
+                    result,
+                    status=ComponentStatus.EXTRACTION_FAILED,
+                    outcome=None,
+                    detail="It reported no text.",
+                )
+            )
+        else:
+            read.unread.append(result)
+    return read
+
+
+def _media_note(read: _MediaRead, facts: StudyFacts) -> str | None:
+    # Information only: wording the media shows never changes FACT-02, which checks captions.
+    rule_id = rules.BUNDLE_DISCLOSURE_RULE_ID
+    sure = read.judged + [
+        label for label, text in read.texts if _has_disclosure(text, rule_id, facts)
+    ]
+    doubtful = [label for label, text in read.unsure if _has_disclosure(text, rule_id, facts)]
+    notes = []
+    if sure:
+        notes.append(f"The wording is in {' and '.join(sure)}, but the rule checks captions only.")
     if doubtful:
-        return RuleResultValue.UNABLE_TO_ASSESS, DOUBTFUL_REASON.format(labels=", ".join(doubtful))
+        notes.append(
+            f"The wording may be in {' and '.join(doubtful)} (text read with low confidence or "
+            "by the simulated OCR), but the rule checks captions only."
+        )
+    return " ".join(notes) or None
+
+
+def _caption_value(
+    judged: RuleResult | None, caption: ComponentResult | None, rule_id: str
+) -> tuple[RuleResultValue, str | None]:
+    # The caption check's result, or FAIL without a caption.
     if judged is not None:
         return judged.result, judged.reason
     if caption is None or caption.status is ComponentStatus.NOT_APPLICABLE:
@@ -280,8 +359,8 @@ class CrossMediaValidator:
     (rules.evaluate_graph_rules_across): a prohibited phrase or study fact split across two
     texts, and age ranges that differ between texts. Rules come from the policy context gathered
     for the texts together (NRC-5), as for the caption; without it the legacy rules decide and
-    it can't pass. Disclosure rules are left out: the disclosures component judges them over the
-    whole content (the caption or an image is enough). A semantic rule needs a model check,
+    it can't pass. Disclosure rules are left out: the disclosures component judges them (FACT-02 on
+    the caption alone, the legacy REC-07 on the caption or an image). A semantic rule needs a model check,
     which does not run in the request, so then it needs review.
 
     Never a pass on text not read: an image still being checked keeps it PENDING, one whose text

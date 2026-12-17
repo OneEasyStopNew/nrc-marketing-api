@@ -1,6 +1,8 @@
 # Where a required disclosure counts in validation-only content. Product decision by Prabhu on
 # Jira NRC-40, 10 Dec (https://24hlogistics.atlassian.net/browse/NRC-40): for an image post the
 # disclosure in the caption or in an image is enough. Only the rules it covers are overridden.
+# FACT-02 is not one of them: Firoz decided it is checked on captions only (the active bundle),
+# so the disclosures component reports the caption's result for it and nothing here applies.
 
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
