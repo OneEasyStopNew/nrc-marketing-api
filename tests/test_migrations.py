@@ -884,6 +884,70 @@ async def test_rolling_back_client_video_runs_refuses_while_their_history_exists
         await owner.dispose()
 
 
+# NRC-40's cross-media validation jobs for validation-only versions (20261217_a4c8e2b6d913).
+CLIENT_CROSS_MEDIA_JOBS: Final = "a4c8e2b6d913"
+_CROSS_MEDIA_JOB_SEED: Final = (
+    "INSERT INTO jobs (id, tenant_id, kind, study_snapshot_id, study_snapshot_version, state,"
+    " attempt_count, max_attempts, deadline_at, created_by, client_creative_id,"
+    " client_creative_version) VALUES (:job, :tenant, 'cross_media_validation',"
+    " gen_random_uuid(), 1, 'QUEUED', 0, 3, now() + interval '1 hour', 'reviewer-a',"
+    " :creative, 1)"
+)
+_CLIENT_CROSS_MEDIA_SEED: Final = (
+    *_CLIENT_IMAGE_SEED[:5],
+    _CROSS_MEDIA_JOB_SEED,
+    "INSERT INTO outbox_events (id, tenant_id, event_type, payload, attempts, job_id)"
+    " VALUES (gen_random_uuid(), :tenant, 'validation.run', '{}', 0, :job)",
+)
+
+
+async def test_rolling_back_cross_media_jobs_refuses_while_they_exist(
+    scratch_database: URL,
+) -> None:
+    config = Config(str(ROOT / "alembic.ini"))
+    script = ScriptDirectory.from_config(config).get_revision(CLIENT_CROSS_MEDIA_JOBS)
+    assert script is not None
+    assert isinstance(script.down_revision, str)
+    await asyncio.to_thread(_migrate, scratch_database, CLIENT_CROSS_MEDIA_JOBS)
+    ids: dict[str, Any] = {key: uuid4() for key in ("tenant", "study", "creative", "job")}
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            for statement in _CLIENT_CROSS_MEDIA_SEED:
+                await conn.execute(text(statement), ids)
+
+        # The job exists, so the downgrade refuses before any change.
+        with pytest.raises(RuntimeError, match="Refusing to downgrade a4c8e2b6d913: 1 "):
+            await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
+
+        async with owner.connect() as conn:
+            jobs = await conn.scalar(text("SELECT count(*) FROM jobs WHERE id = :job"), ids)
+            events = await conn.scalar(
+                text("SELECT count(*) FROM outbox_events WHERE job_id = :job"), ids
+            )
+            version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+        # Job and outbox event are as they were, at this revision, with the wider CHECK.
+        assert (jobs, events, version) == (1, 1, CLIENT_CROSS_MEDIA_JOBS)
+
+        # With no cross-media job left, the downgrade goes through.
+        async with owner.begin() as conn:
+            await conn.execute(text("DELETE FROM outbox_events WHERE job_id = :job"), ids)
+            await conn.execute(text("DELETE FROM jobs WHERE id = :job"), ids)
+        await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
+
+        # The narrower CHECK is back: a cross-media job can't belong to a client creative.
+        with pytest.raises(IntegrityError, match="ck_jobs_one_creative"):
+            async with owner.begin() as conn:
+                await conn.execute(text(_CROSS_MEDIA_JOB_SEED), {**ids, "job": uuid4()})
+
+        await asyncio.to_thread(_migrate, scratch_database, CLIENT_CROSS_MEDIA_JOBS)
+        async with owner.connect() as conn:
+            version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+        assert version == CLIENT_CROSS_MEDIA_JOBS
+    finally:
+        await owner.dispose()
+
+
 # NRC-40's approvals and publications of validation-only creatives (20261210_c9e4b7a1d3f6).
 CLIENT_APPROVALS: Final = "c9e4b7a1d3f6"
 _CLIENT_APPROVAL_SEED: Final = (

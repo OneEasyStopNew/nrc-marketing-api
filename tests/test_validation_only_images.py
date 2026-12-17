@@ -27,7 +27,7 @@ from app.services.providers.base import ProviderRejectedError
 from app.services.providers.higgsfield import HiggsfieldProvider
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.simulator import SimulatedImageProvider
-from app.services.validation_only.components import CROSS_MEDIA_PROVIDER
+from app.services.validation_only.components import CROSS_MEDIA_JOB_PROVIDER
 from app.services.validation_only.disclosures import (
     COVERED_REASON,
     DISCLOSURE_DECISION,
@@ -496,7 +496,7 @@ async def test_an_image_and_a_clean_caption_read_together_pass_end_to_end(
     assert "\n".join(CLEAN) not in json.dumps(done)
     usage = await connection.execute(
         text("SELECT provider FROM usage_events WHERE provider = :provider"),
-        {"provider": CROSS_MEDIA_PROVIDER},
+        {"provider": CROSS_MEDIA_JOB_PROVIDER},
     )
     assert len(usage.all()) == 1
 

@@ -173,7 +173,11 @@ VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v6"
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
 TEXT_SUGGESTION_JOB_KIND: Final = "text_suggestion"
-VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, TEXT_SUGGESTION_JOB_KIND)
+# The cross-media check of a validation-only version (NRC-40). Its run is a text run, so it has
+# no input kind; in VALIDATION_JOB_KINDS it shares the text jobs' tenant limit, daily budget and
+# worker handler.
+CROSS_MEDIA_JOB_KIND: Final = "cross_media_validation"
+VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, TEXT_SUGGESTION_JOB_KIND, CROSS_MEDIA_JOB_KIND)
 # Its own outbox event type, so validation never queues behind (or runs with) paid generation.
 VALIDATION_RUN_EVENT: Final = "validation.run"
 # Only a definite result is reused. PASS and FAIL always are. NEEDS_REVIEW is when nothing in it

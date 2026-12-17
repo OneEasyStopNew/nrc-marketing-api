@@ -47,10 +47,11 @@ JOB_ID_UNLESS_DOMAIN_EVENT = (
 
 
 # The rows a validation-only creative (NRC-40) may own: its image checks (NRC-8), video checks
-# (NRC-9) and caption checks (NRC-7), and its publications. SQL for the one_creative CHECKs;
-# migration e5b8d2c4a917 writes the same text.
+# (NRC-9), caption checks and cross-media checks (NRC-7), and its publications. SQL for the
+# one_creative CHECKs; migrations e5b8d2c4a917 and a4c8e2b6d913 write the same text.
 CLIENT_JOB_KINDS = (
-    "kind IN ('image_validation', 'text_validation', 'video_validation', 'publication')"
+    "kind IN ('cross_media_validation', 'image_validation', 'text_validation',"
+    " 'video_validation', 'publication')"
 )
 CLIENT_RUN_KINDS = "input_kind IN ('image', 'text', 'video')"
 

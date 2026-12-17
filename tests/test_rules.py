@@ -1003,6 +1003,103 @@ def test_no_selected_rules_across_texts_needs_review() -> None:
     assert rules.NO_RULES_SELECTED_GAP in evaluation.coverage_gaps
 
 
+# The model's answers for the semantic rules across texts (the cross-media job).
+
+
+def test_a_model_pass_across_texts_lets_a_semantic_rule_pass() -> None:
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("A clean caption.", "A clean image."),
+        [_graph_rule()],
+        FACTS,
+        _review(_said(RuleResultValue.PASS)),
+    )
+
+    assert (_result_of(evaluation), evaluation.outcome) == (RuleResultValue.PASS, Outcome.PASS)
+    assert evaluation.coverage_gaps == []
+
+
+def test_a_model_fail_across_texts_fails_the_rule_and_drops_its_span() -> None:
+    caption = "The study is free and a cure."
+    finding = JudgeFinding(start=0, end=9, excerpt="The study ", suggested_correction=None)
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts(caption, "Join now"),
+        [_graph_rule("FED-02")],
+        FACTS,
+        _review(
+            JudgeRuleAnswer.model_validate(
+                {
+                    "rule_id": "FED-02",
+                    "result": RuleResultValue.FAIL,
+                    "explanation": "The image and the caption disagree.",
+                    "findings": [finding],
+                }
+            )
+        ),
+    )
+
+    assert (_result_of(evaluation, "FED-02"), evaluation.outcome) == (
+        RuleResultValue.FAIL,
+        Outcome.FAIL,
+    )
+    (found,) = evaluation.findings
+    # The model counted offsets in the labelled statement, which nobody sees.
+    assert (found.text_span, found.offending_excerpt) == (None, "The study ")
+
+
+def test_a_failed_model_check_across_texts_never_passes() -> None:
+    review = _review(failure=ModelCheckFailure.MODEL_UNAVAILABLE)
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("A clean caption.", "A clean image."), [_graph_rule()], FACTS, review
+    )
+
+    assert _result_of(evaluation) is RuleResultValue.UNABLE_TO_ASSESS
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+
+
+def test_a_simulated_model_check_across_texts_is_marked_and_cannot_be_evidence() -> None:
+    review = rules.ModelReview(
+        answers={"R-1": _said(RuleResultValue.PASS)}, failure=None, is_simulated=True
+    )
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("A clean caption.", "A clean image."), [_graph_rule()], FACTS, review
+    )
+
+    assert rules.SIMULATED_REVIEW_GAP in evaluation.coverage_gaps
+
+
+def test_a_split_hit_stands_over_a_model_pass_across_texts() -> None:
+    rule = _graph_rule("REC-05", phrases=("free treatment",))
+    review = _review(_said(RuleResultValue.PASS).model_copy(update={"rule_id": "REC-05"}))
+
+    evaluation = rules.evaluate_graph_rules_across(
+        _parts("Treatment and parking for every visit.", "Ask about it\nFREE"),
+        [rule],
+        FACTS,
+        review,
+    )
+
+    assert evaluation.outcome is Outcome.FAIL
+
+
+def test_only_semantic_rules_without_a_split_hit_are_open_for_the_model_across_texts() -> None:
+    open_rule = _graph_rule("FED-02")
+    split = _graph_rule("REC-05", phrases=("free treatment",))
+    code_only = _graph_rule("REC-04", check_type=CheckType.DETERMINISTIC, phrases=("cure",))
+    not_loaded = _graph_rule("FED-03", loaded=False)
+    suggestion_only = _graph_rule("FACT-03")
+
+    chosen = rules.rules_for_model_across(
+        _parts("Treatment and parking for every visit.", "Ask about it\nFREE"),
+        [open_rule, split, code_only, not_loaded, suggestion_only],
+        FACTS,
+    )
+
+    assert [rule.rule_id for rule in chosen] == ["FED-02"]
+
+
 def test_the_legacy_checks_catch_a_split_promise_too() -> None:
     evaluation = rules.evaluate_text_across(
         _parts("treatment for adults.", "Get free"), rules.applicable_rules(_policy(), TEXT), FACTS

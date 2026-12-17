@@ -19,6 +19,7 @@ from app.models.enums import ExecutionState, ValidationInputKind
 from app.services.providers.base import ProviderRejectedError
 from app.services.validation_only.media_checks import VIDEO_WAITS_ON
 from app.services.validations import (
+    CROSS_MEDIA_JOB_KIND,
     JOB_KIND_BY_INPUT,
     VALIDATION_RUN_EVENT,
     VIDEO_JOB_KIND,
@@ -85,12 +86,14 @@ async def _upload(
 
 
 async def _run_jobs(sessions: Sessions, rig: Rig) -> int:
-    # The video jobs, and the caption job every captioned version gets.
+    # The video jobs, the caption job every captioned version gets and the cross-media job of a
+    # version with two texts.
     handlers: dict[str, JobHandler] = {
         VIDEO_JOB_KIND: rig.handler(),
         JOB_KIND_BY_INPUT[ValidationInputKind.TEXT]: ValidationJobHandler(
             judge=PassingJudge("text-model")
         ),
+        CROSS_MEDIA_JOB_KIND: ValidationJobHandler(judge=PassingJudge("text-model")),
     }
     return await run_once(
         sessions,
@@ -110,8 +113,14 @@ async def _report_and_refresh(
     creative: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     running = await request_report(client, auth, world, creative)
-    await _run_jobs(sessions, rig)
-    return running, await refresh_report(client, auth, world, creative, running["report_id"])
+    done = running
+    # The cross-media job is queued once the texts are read, so it takes a second round.
+    for _ in range(3):
+        await _run_jobs(sessions, rig)
+        done = await refresh_report(client, auth, world, creative, running["report_id"])
+        if done["state"] != "RUNNING":
+            break
+    return running, done
 
 
 def _component(report: dict[str, Any], name: str) -> dict[str, Any]:

@@ -28,9 +28,8 @@ from tests.validation_only_world import (
     create_client_creative,
     make_rig,
     ocr_of,
-    refresh_report,
     request_report,
-    run_validation_jobs,
+    settle_report,
     upload_image,
 )
 
@@ -98,8 +97,7 @@ async def test_the_stored_ocr_text_is_never_returned_or_logged(
     headers = auth("creator-a", world.a.tenant_id)
 
     running = await request_report(client, auth, world, creative)
-    await run_validation_jobs(sessions, rig)
-    done = await refresh_report(client, auth, world, creative, running["report_id"])
+    done = await settle_report(client, auth, world, sessions, rig, creative, running["report_id"])
     paths = [f"validation-reports/{done['report_id']}", "", "versions/1"]
     reads = [
         await client.get(f"{CLIENT}/{creative}/{path}".rstrip("/"), headers=headers)

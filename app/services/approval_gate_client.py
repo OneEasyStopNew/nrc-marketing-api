@@ -29,6 +29,7 @@ from app.models import (
     ValidationRun,
 )
 from app.models.enums import ExecutionState
+from app.models.validation_only import ComponentKind
 from app.schemas.approvals import (
     CLIENT_MANIFEST_SCHEMA,
     ApprovalManifest,
@@ -241,11 +242,13 @@ def _manifest_report(report: ValidationReport) -> ManifestValidationReport:
 
 
 def _run_ids(components: list[dict[str, object]]) -> set[UUID]:
-    # The stored runs a report names: the caption's run and each media check's run.
+    # The stored runs a report names: the caption's run and each media check's run. The
+    # cross-media run is left out: it carries no IRB flag of its own (its texts' runs do).
     found: set[UUID] = set()
     for component in components:
         checks = component.get("media_checks")
-        for entry in [component, *(checks if isinstance(checks, list) else [])]:
+        own = [] if component.get("component") == ComponentKind.CROSS_MEDIA else [component]
+        for entry in [*own, *(checks if isinstance(checks, list) else [])]:
             run_id = entry.get("validation_run_id") if isinstance(entry, dict) else None
             if isinstance(run_id, str):
                 found.add(UUID(run_id))

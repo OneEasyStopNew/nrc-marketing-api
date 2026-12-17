@@ -8,7 +8,7 @@
 - image: NRC-8's image validation job on each uploaded image (validation_only.media_checks).
 - video: NRC-9's video validation job on each uploaded video (validation_only.media_checks).
 - cross-media: the caption, each image's OCR text and each video's on-screen text and speech read
-  together (CrossMediaValidator).
+  together by a cross-media validation job on the worker (CrossMediaValidator).
 """
 
 from collections.abc import Mapping, Sequence
@@ -29,11 +29,19 @@ from app.schemas.tenancy import StudyFacts
 from app.schemas.validation_only import MediaCheck
 from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
 from app.services import rules, validations
+from app.services.jobs import TERMINAL_STATES
 from app.services.policy_context import PolicyContextProvider
 from app.services.policy_context.manifest import MAX_STATEMENT_CHARS
+from app.services.validation_only import job_admission
 from app.services.validation_only.captions import (
     NO_FACTS,
     CaptionRulesValidator,
+)
+from app.services.validation_only.cross_media_jobs import judged_only
+from app.services.validation_only.cross_media_keys import (
+    cross_media_reuse_key,
+    cross_media_statement,
+    cross_media_target,
 )
 from app.services.validation_only.media_checks import (
     IMAGE,
@@ -41,7 +49,6 @@ from app.services.validation_only.media_checks import (
     VIDEO,
     MediaSpec,
     UploadedMediaValidator,
-    snapshot_target,
 )
 from app.services.validation_only.ports import (
     ComponentResult,
@@ -135,7 +142,7 @@ class DisclosureCoverageValidator:
             result = earlier.get(kind)
             if result is None or result.status is ComponentStatus.NOT_APPLICABLE:
                 continue
-            media_judged = _disclosure_judged(result, rule)
+            media_judged = _disclosurejudged_only(result, rule)
             # A video's speech and on-screen text, read in full, count as one more text.
             read = await _video_texts(db, subject, result) if kind is ComponentKind.VIDEO else None
             if result.status is ComponentStatus.COMPLETED and result.extracted_text is not None:
@@ -239,7 +246,7 @@ def _has_disclosure(text: str, rule_id: str, facts: StudyFacts) -> bool:
     return not rules.TEXT_CHECKS[rule_id](text, facts)
 
 
-def _disclosure_judged(result: ComponentResult, rule: PolicyRule) -> bool | None:
+def _disclosurejudged_only(result: ComponentResult, rule: PolicyRule) -> bool | None:
     """Whether a media component that keeps no text found the disclosure, from its own results.
 
     Each media item is judged on its own (a carousel needs it in one image, like one text).
@@ -263,6 +270,8 @@ def _rules_missing(component: ComponentKind, detail: str) -> ComponentResult:
 
 
 CROSS_MEDIA_PROVIDER: Final = "nrc7-rules-across+nrc5-context"
+CROSS_MEDIA_JOB_PROVIDER: Final = "nrc7-cross-media-job"
+CROSS_MEDIA_WAITS_ON: Final = "NRC-7 cross-media validation job (worker)"
 CROSS_MEDIA_NO_TEXT_DETAIL: Final = (
     "Fewer than two texts have words in them, so nothing could be split or contradicted across "
     "the caption and the media."
@@ -274,6 +283,20 @@ TEXT_UNSURE_GAP: Final = (
     "The text read from {label} may be wrong (words read with low confidence, or by the "
     "SIMULATED OCR engine) or incomplete (part of a video not read), so the check across texts "
     "can't pass."
+)
+WAITING_DETAIL: Final = "Waiting for the worker's NRC-7 cross-media validation job."
+WAITING_FOR_SLOT_DETAIL: Final = (
+    "The tenant's validation limit or daily budget is reached; refresh the report later to queue "
+    "the cross-media validation job."
+)
+JOB_STOPPED_GAP: Final = (
+    "The cross-media validation job did not finish ({reason}), so only the code checks ran here "
+    "and the semantic rules stay unassessed; a person must review them."
+)
+RUN_DETAIL: Final = (
+    "Caption and media text read together by an NRC-7 cross-media validation job on the worker: "
+    "the code checks, then the model check of the semantic rules they left open when it is on. "
+    "Policy context manifest {manifest}."
 )
 
 
@@ -287,27 +310,39 @@ class _MediaTexts:
 
 
 @dataclass(frozen=True, slots=True)
+class _Read:
+    # What one cross-media check works from: the policy and target, the texts read (the ones with
+    # words in them, the caption first) and what of the media was not read, or not with confidence.
+    policy: PolicyBundleRead
+    target: validations.Target
+    texts: list[rules.TextPart]
+    media: _MediaTexts
+
+
+@dataclass(frozen=True, slots=True)
 class CrossMediaValidator:
     """The caption and each media item's text read together (NRC-40 cross-media).
 
     Each text is checked on its own by its component; this reads them together, with the text
     each image's NRC-8 run and each video's NRC-9 run (on-screen text and speech) kept
-    (result.ocr), and reports only what no text shows alone
-    (rules.evaluate_graph_rules_across): a prohibited phrase or study fact split across two
-    texts, and age ranges that differ between texts. Rules come from the policy context gathered
-    for the texts together (NRC-5), as for the caption; without it the legacy rules decide and
-    it can't pass. Disclosure rules are left out: the disclosures component judges them over the
-    whole content (the caption or an image is enough). A semantic rule needs a model check,
-    which does not run in the request, so then it needs review.
+    (result.ocr). A cross-media validation job on the worker (app.services.validation_only.
+    cross_media_jobs) checks them, queued like the caption's job: reuse a finished run, join a
+    running job, else queue within the tenant's limit and daily budget. The job reports what no
+    text shows alone (a prohibited phrase or study fact split across two texts, age ranges that
+    differ) and asks the model about the semantic rules (CHV-01, FED-02 to FED-09). Disclosure
+    rules are left out: the disclosures component judges them over the whole content.
 
     Never a pass on text not read: an item still being checked keeps it PENDING, one whose text
     was not read makes it EXTRACTION_FAILED (or that item's status) unless a FAIL was found, and
     text read with low confidence, by a simulated reader, or from a video not read in full can't
-    pass.
+    pass. Only texts that are all read, and read with confidence, queue a job; otherwise the
+    request runs the code checks alone (no model), which can't pass. A job that stops without a
+    run is held at NEEDS_REVIEW at best, with a coverage gap.
     """
 
     context_provider: PolicyContextProvider
     context_timeout_seconds: float
+    settings: Settings
     component: ComponentKind = ComponentKind.CROSS_MEDIA
 
     async def check(
@@ -341,7 +376,7 @@ class CrossMediaValidator:
                 detail=CROSS_MEDIA_NO_TEXT_DETAIL,
                 provider=CROSS_MEDIA_PROVIDER,
             )
-        target = snapshot_target(subject)
+        target = cross_media_target(subject)
         if target is None:
             # Unreachable while media needs a snapshot to be read; never a pass without one.
             return ComponentResult(
@@ -349,7 +384,80 @@ class CrossMediaValidator:
                 status=ComponentStatus.NOT_AVAILABLE,
                 detail=NO_SNAPSHOT_DETAIL,
             )
-        evaluation, gaps, detail = await self._evaluate(db, subject, policy, target, texts)
+        read = _Read(policy, target, texts, media)
+        if previous is not None and previous.job_id is not None:
+            return await self._from_job(db, subject, read, previous.job_id)
+        if media.unread or media.unsure:
+            # No job for text that is not final, or that can't pass anyway: nothing to pay for.
+            return await self._in_request(db, subject, read)
+        return await self._queued(db, subject, read)
+
+    async def _queued(
+        self, db: AsyncSession, subject: ValidationSubject, read: _Read
+    ) -> ComponentResult:
+        # This version's run from the cross-media job: a reused run, a joined job, or a new one.
+        now = datetime.now(tz=UTC)
+        admitted = await job_admission.admit(
+            db,
+            subject,
+            job_kind=validations.CROSS_MEDIA_JOB_KIND,
+            key=cross_media_reuse_key(
+                read.texts, read.target, read.policy, self.settings, now.date()
+            ),
+            target=read.target,
+            policy=read.policy,
+            settings=self.settings,
+            now=now,
+        )
+        if admitted.run is not None:
+            return _from_run(admitted.run, job_id=None)
+        return _waiting(admitted.job_id)
+
+    async def _from_job(
+        self, db: AsyncSession, subject: ValidationSubject, read: _Read, job_id: UUID
+    ) -> ComponentResult:
+        # The job's state now; its stored run once it succeeded, if it checked the texts read
+        # now. A run stored for another version of this creative (a joined job) is copied here.
+        job, run = await job_admission.job_and_run(
+            db, subject, job_id, validations.CROSS_MEDIA_JOB_KIND
+        )
+        if job is not None and job.state not in TERMINAL_STATES:
+            return _waiting(job.id)
+        statement_hash = validations.input_hash(
+            ValidationInputKind.TEXT, cross_media_statement(read.texts)
+        )
+        if job is None or run is None or run.outcome is None or run.input_hash != statement_hash:
+            reason = job_admission.stopped_reason(job)
+            return await self._stopped(db, subject, read, job_id, reason)
+        if run.client_creative_version != subject.version:
+            run = await job_admission.copied(db, subject, run)
+        return _from_run(run, job_id=job.id)
+
+    async def _stopped(
+        self, db: AsyncSession, subject: ValidationSubject, read: _Read, job_id: UUID, reason: str
+    ) -> ComponentResult:
+        # The code checks' result, held from passing, with a gap saying why.
+        inline = await self._in_request(db, subject, read)
+        if inline.outcome is None:
+            return inline
+        return replace(
+            inline,
+            outcome=rules.strictest([inline.outcome, Outcome.NEEDS_REVIEW]),
+            coverage_gaps=(
+                *inline.coverage_gaps,
+                CoverageGap(reason=JOB_STOPPED_GAP.format(reason=reason)),
+            ),
+            job_id=job_id,
+        )
+
+    async def _in_request(
+        self, db: AsyncSession, subject: ValidationSubject, read: _Read
+    ) -> ComponentResult:
+        # The code checks in the request, never the model.
+        media = read.media
+        evaluation, gaps, detail = await self._evaluate(
+            db, subject, read.policy, read.target, read.texts
+        )
         if media.unread and evaluation.outcome is not Outcome.FAIL:
             return self._unread(media.unread)
         if media.unsure:
@@ -407,7 +515,7 @@ class CrossMediaValidator:
             }
             across = rules.evaluate_text_across(texts, legacy, target.facts)
             evaluation = rules.apply_missing_policy_context(
-                across, _judged(legacy, across), validations.CONTEXT_UNAVAILABLE_RULE
+                across, judged_only(legacy, across), validations.CONTEXT_UNAVAILABLE_RULE
             )
             detail = "Caption and media text read together with the legacy phrase checks."
             return evaluation, gaps, detail
@@ -420,7 +528,7 @@ class CrossMediaValidator:
         ]
         across = rules.evaluate_graph_rules_across(texts, selected, target.facts)
         evaluation = rules.apply_policy_context(
-            across, _judged({rule.rule_id: rule for rule in selected}, across), stored.manifest
+            across, judged_only({rule.rule_id: rule for rule in selected}, across), stored.manifest
         )
         detail = (
             "Caption and media text read together by NRC-7's code checks: phrases and study facts "
@@ -440,10 +548,35 @@ class CrossMediaValidator:
         )
 
 
-def _judged[Rule](checked: Mapping[str, Rule], evaluation: rules.Evaluation) -> dict[str, Rule]:
-    # The rules the evaluation has a result for: one with nothing to check across is left out.
-    ids = {result.rule_id for result in evaluation.rule_results}
-    return {rule_id: rule for rule_id, rule in checked.items() if rule_id in ids}
+def _from_run(run: ValidationRun, *, job_id: UUID | None) -> ComponentResult:
+    # No text here: the run's rules, findings and gaps only (the media text is never returned).
+    result = validations.StoredResult.model_validate(run.result)
+    if run.outcome is None:
+        raise ValueError(f"cross-media run {run.id} has no outcome")
+    return ComponentResult(
+        component=ComponentKind.CROSS_MEDIA,
+        status=ComponentStatus.COMPLETED,
+        outcome=run.outcome,
+        detail=RUN_DETAIL.format(manifest=run.context_manifest_id or "none"),
+        rule_results=tuple(result.rule_results),
+        findings=tuple(result.findings),
+        coverage_gaps=tuple(result.coverage_gaps),
+        provider=CROSS_MEDIA_JOB_PROVIDER,
+        job_id=job_id,
+        validation_run_id=run.id,
+    )
+
+
+def _waiting(job_id: UUID | None) -> ComponentResult:
+    # No provider: nothing was checked in this request, so no usage row (the job's run logs one
+    # when a refresh reads it).
+    return ComponentResult(
+        component=ComponentKind.CROSS_MEDIA,
+        status=ComponentStatus.PENDING,
+        detail=WAITING_DETAIL if job_id is not None else WAITING_FOR_SLOT_DETAIL,
+        waits_on=CROSS_MEDIA_WAITS_ON,
+        job_id=job_id,
+    )
 
 
 async def _media_texts(
@@ -520,5 +653,7 @@ def default_validators(
         ComponentKind.IMAGE: UploadedMediaValidator(settings, IMAGE),
         ComponentKind.VIDEO: UploadedMediaValidator(settings, VIDEO),
         ComponentKind.DISCLOSURES: DisclosureCoverageValidator(),
-        ComponentKind.CROSS_MEDIA: CrossMediaValidator(context_provider, context_timeout_seconds),
+        ComponentKind.CROSS_MEDIA: CrossMediaValidator(
+            context_provider, context_timeout_seconds, settings
+        ),
     }

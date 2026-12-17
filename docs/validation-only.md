@@ -46,7 +46,7 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 | image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
 | video | a video is attached | Wired: one NRC-9 video validation job per video, the same as an image (see Images). NOT_AVAILABLE while `VIDEO_VALIDATION_MODE=off`; a video is never read as an image |
 | disclosures | always | Wired: disclosure rules over every text read |
-| cross_media | caption + media, or 2+ media | Wired: the caption, each image's OCR text and each video's on-screen text and speech read together (see Cross-media) |
+| cross_media | caption + media, or 2+ media | Wired: one cross-media validation job per version once every text is read, the caption, each image's OCR text and each video's on-screen text and speech judged together; its stored run is the result (see Cross-media) |
 
 - The caption is checked on the worker and its stored run decides it (see Caption). Without
   policy context the legacy bundle rules decide and the caption can't pass.
@@ -151,36 +151,77 @@ is generated and no social account is used.
 
 Each text is checked on its own by its component. `cross_media` reads the caption and the text
 each image's NRC-8 run and each video's NRC-9 run (on-screen text and speech, without time
-labels) kept together, and reports only what no text shows alone:
+labels) kept together, and reports what no text shows alone. Like the caption it goes through
+the worker: a cross-media validation job (`cross_media_validation`, outbox event
+`validation.run`) owned by the validation-only version, and its stored run is the result. The
+request never calls the model, so the model-judged rules (CHV-01, FED-02 to FED-09) now run.
+
+1. `POST .../validation-reports` (or a refresh) with every text read: `cross_media` is `PENDING`,
+   `components[cross_media].job_id` names the job, `waits_on` is "NRC-7 cross-media validation
+   job (worker)" and the report is `RUNNING`.
+2. The worker reads the texts again from the version's stored rows (the caption, and each
+   image's and video's run for exactly the pinned asset, checksum and storage version), never
+   from the request. It gathers the policy context for the texts together (as for the caption),
+   runs the code checks across them, asks the judge about the semantic rules they left open when
+   `VALIDATION_MODEL_MODE` is on, and stores a text run under the job's id.
+3. `POST .../refresh` reads it: `validation_run_id`, outcome, rule results, findings and
+   coverage gaps. The run is kept only if its input hash (the labelled texts) matches the texts
+   read now.
+
+What the checks find:
 
 - a prohibited phrase or a study fact split across two texts, e.g. "FREE" ending the image and
   "Treatment and parking are covered" starting the caption (REC-05). Both orders are read,
   joined by a space. The finding has the excerpt and says which texts; no span or region.
 - age ranges that differ between texts (caption "aged 30 to 75", image "ages 18-75"): REC-08
   FAIL, even when each range alone is inside the approved one (a review on its own).
+- the model's answer for the other semantic rules (CHV-01, FED-02 to FED-09), over the texts
+  under their labels. The judge is told it reads the texts of one post, not one caption. A
+  model finding has no span (its offsets would be into a statement the reader never sees).
 
-Rules come from the policy context gathered for the texts together, as for the caption, and
-the same request limits apply: a semantic rule without such a hit is UNABLE_TO_ASSESS (no model
-check in a request), so cross-media then needs review. Without policy context the legacy
-checks run and it can't pass. A rule that only requires wording, and every disclosure rule
-(REC-07), are left out: a disclosure is judged over the whole content by the disclosures
-component (caption or image is enough).
+A rule that only requires wording, and every disclosure rule (REC-07, FACT-02), are left out: a
+disclosure is judged over the whole content by the disclosures component (caption or image is
+enough). With `VALIDATION_MODEL_MODE=off` the semantic rules stay UNABLE_TO_ASSESS and the run
+needs review. Without policy context the legacy checks run and it can't pass.
 
-- Image still being checked: `PENDING` (`waits_on` the NRC-8 job), so the report waits.
-- Image text not read (OCR failed, a run stored before the text was kept, image validation off,
-  no snapshot): that status (`EXTRACTION_FAILED`, `NOT_AVAILABLE`). Never a pass, unless a FAIL
-  was already found in the texts that were read.
-- Text read with low confidence, by a simulated reader, or from a video not read in full
-  (frames left out, speech not transcribed): at best NEEDS_REVIEW, with a gap.
-- No words to read together (an image with no text): PASS, with a detail saying so.
-- A video still being checked: `PENDING` (`waits_on` the NRC-9 job), like an image.
+- Reuse: a finished run with an equal key (same labelled texts and sources, target, policy
+  version, study snapshot, judge setup and day) is copied to this version at once
+  (`source_run_id`), with no job. A job still running for this creative with an equal key is
+  joined. The key and the job's target are `cross_media_reuse_key` and `cross_media_target` in
+  `app/services/validation_only/cross_media_keys.py`.
+- Limits: the same as the caption's (`job_admission.admit`): the per-tenant active validation
+  limit and the early daily budget check. At either the component stays `PENDING` with no job
+  and a later refresh tries again. The worker's per-check cap, spend ledger, retries and
+  deadline are the caption job's (`ValidationJobHandler`).
+- A job that stops without a run (failed, cancelled, gone) or whose run was made from other
+  texts than the ones read now: the request runs the code checks and holds their result at
+  NEEDS_REVIEW at best, with a coverage gap saying the job did not finish. Never a pass. A FAIL
+  from the code checks stays a FAIL.
+- `GET /validations/{id}` and `GET /jobs/{id}` serve generated creatives only, so they answer 404
+  for these jobs and runs. The cross-media run has no IRB flag and is not in the approval
+  manifest's `validation_run_ids`.
+
+What stays in the request, with no job and no model call:
+
+- No active policy: `RULES_MISSING`. No approved snapshot: `NOT_AVAILABLE`.
+- Fewer than two texts with words (an image with no text): PASS, with a detail saying so.
+- A media item still being checked: `PENDING` (`waits_on` the NRC-8 or NRC-9 job), so the
+  report waits. Nothing is queued until every text is read.
+- Text not read (OCR failed, a run stored before the text was kept, image or video validation
+  off): that status (`EXTRACTION_FAILED`, `NOT_AVAILABLE`). Never a pass, unless a FAIL was
+  already found in the texts that were read.
+- Text read with low confidence, by a simulated reader, or from a video not read in full (frames
+  left out, speech not transcribed): the code checks run in the request and it is at best
+  NEEDS_REVIEW, with a gap. No job: it could not pass anyway.
 
 The disclosures component reads a video's text as one more text when the video was read in full
 and with confidence; otherwise the video run's own disclosure results count, as an image's do.
 The NRC-40 decision that a disclosure in the caption covers the media's own result is for image
 posts only: a video keeps its own disclosure result.
 
-Usage: one `validation` event with provider `nrc7-rules-across+nrc5-context` when it completes.
+Usage: one `validation` event with provider `nrc7-cross-media-job` when the job's run is first
+read; the request's own code checks (`nrc7-rules-across+nrc5-context`) are recorded only when
+they run in the request.
 
 ## Approve and publish
 
@@ -247,7 +288,7 @@ are different content: another hash, never matched.
 ## Usage
 
 `usage_events` is insert-only, by category: `validation` (per component that ran; the caption's
-stored job run as `nrc7-caption-job`, and its code checks as `nrc7-rules+nrc5-context` only
+stored job run as `nrc7-caption-job`, the cross-media run as `nrc7-cross-media-job`, and the code checks as `nrc7-rules+nrc5-context` only
 when they run in the request: no approved snapshot, or a job that stopped; the image
 component as `nrc8-image`, on the report and on each refresh that read its jobs), `correction`
 (proposals, accepts) and `generation` (only after a confirmed opt-in). The validation-only flow
@@ -387,6 +428,11 @@ runs). Its rollback does not delete anything: while any validation-only video jo
 it refuses before changing anything, because their spend, operator actions and outbox events are
 the audit trail and upgrading again could not bring them back. Archive them under a reviewed plan
 first. With none, it only restores the narrower CHECKs.
+
+`a4c8e2b6d913` widens the `jobs` CHECK once more for cross-media checks (`cross_media_validation`
+jobs; their run is an ordinary `text` run, so `validation_runs` is untouched). Its rollback also
+refuses, before changing anything, while any validation-only cross-media job exists, for the same
+reason, and otherwise only restores the narrower CHECK.
 
 `c9e4b7a1d3f6` lets `approvals` and `publications` belong to a validation-only version (same
 columns, foreign keys and `one_creative` CHECK as `jobs`), allows a `publication` carrier job

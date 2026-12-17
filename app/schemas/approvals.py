@@ -182,7 +182,8 @@ class ManifestValidationReport(ApiModel):
     policy_bundle_version: int | None
     study_snapshot_version: int | None
     validation_run_ids: list[UUID] = Field(
-        description="The stored NRC-7 caption and NRC-8 image runs the report used, sorted."
+        description="The stored NRC-7 caption, NRC-8 image and NRC-9 video runs the report used, "
+        "sorted. The cross-media run is not listed: it has no IRB flag of its own."
     )
 
 

@@ -269,12 +269,14 @@ class ComponentReport(ApiModel):
     job_id: UUID | None = Field(
         default=None,
         description="Caption: the NRC-7 caption validation job that runs the model check of its "
-        "semantic rules, while it runs or once it stopped. Null when no model check was needed.",
+        "semantic rules, while it runs or once it stopped. Null when no model check was needed. "
+        "Cross-media: the NRC-7 cross-media validation job, queued once every text is read; "
+        "null while a text is still being read or when it can't be checked by a job.",
     )
     validation_run_id: UUID | None = Field(
         default=None,
-        description="Caption: the stored NRC-7 caption validation run it reports. Set when "
-        "COMPLETED from a worker run.",
+        description="Caption: the stored NRC-7 caption validation run it reports. Cross-media: "
+        "the stored cross-media validation run. Set when COMPLETED from a worker run.",
     )
     overrides: list[RuleOverride] = Field(default_factory=list, description=_OVERRIDES_DESCRIPTION)
 

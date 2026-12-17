@@ -143,8 +143,10 @@ from app.services.providers.video_aws import caller_account_id
 from app.services.publications import PUBLICATION_EVENT
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
+from app.services.validation_only import cross_media_jobs
 from app.services.validation_spend import JobSpendLedger
 from app.services.validations import (
+    CROSS_MEDIA_JOB_KIND,
     IMAGE_JOB_KIND,
     TEXT_SUGGESTION_JOB_KIND,
     VALIDATION_JOB_KINDS,
@@ -790,8 +792,9 @@ class GenerationHandler[RequestT, OutputT, SinkT]:
 
 
 class ValidationJobHandler:
-    """Runs a brief or caption validation job (app.services.validation_jobs), or the
-    suggestion job of a text set (app.services.text_suggestions).
+    """Runs a brief or caption validation job (app.services.validation_jobs), the cross-media
+    job of a validation-only version (validation_only.cross_media_jobs), or the suggestion job
+    of a text set (app.services.text_suggestions).
 
     The judge and the context provider come from the settings unless a test passes its own. The
     worker builds them at start (prepare, in a thread: creating a boto3 client blocks), so a
@@ -829,7 +832,10 @@ class ValidationJobHandler:
                     heartbeat=step.heartbeat,
                     retry_delay=lambda attempt: backoff_seconds(attempt, step.settings),
                 )
-            return await validation_jobs.run(
+            # The cross-media check of a validation-only version runs on the same judge and
+            # spend cap as the caption's.
+            run = cross_media_jobs.run if job.kind == CROSS_MEDIA_JOB_KIND else validation_jobs.run
+            return await run(
                 db,
                 job,
                 judge=judge,

@@ -29,13 +29,11 @@ from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import ValidationBudgetError, ValidationLimitError
-from app.models import Job, ValidationRun
-from app.models.enums import ExecutionState, Outcome, PolicyContextReason, ValidationInputKind
+from app.models import ValidationRun
+from app.models.enums import Outcome, PolicyContextReason, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
@@ -43,6 +41,7 @@ from app.schemas.validations import CoverageGap, CoverageGapCode, Gate
 from app.services import rules, validations
 from app.services.jobs import TERMINAL_STATES
 from app.services.policy_context import PolicyContextProvider
+from app.services.validation_only import job_admission
 from app.services.validation_only.ports import ComponentResult, ValidationSubject
 
 TEXT: Final = ValidationInputKind.TEXT
@@ -195,45 +194,19 @@ class CaptionRulesValidator:
         caption = subject.caption or ""
         now = datetime.now(tz=UTC)
         key = validations.reuse_key(TEXT, caption, target, policy, self.settings, now.date())
-        reused = await validations.reusable(db, subject.tenant_id, key)
-        if reused is not None:
-            run = await _copied(db, subject, reused)
-            return _from_run(run, caption, job_id=None)
-        # Admission is serialised per tenant (the lock is held until the report commits), so
-        # two reports can't both miss an equal job and pay twice.
-        await validations.admission_lock(db, subject.tenant_id)
-        joined = await validations.joinable(
-            db, subject.tenant_id, subject.creative_id, subject.version, key, client=True
-        )
-        if joined is not None:
-            return _waiting(joined.id)
-        try:
-            await validations.check_active_limit(db, subject.tenant_id, self.settings)
-            # The same early budget refusal as a generated caption's check (#115).
-            await validations.check_daily_budget(
-                db,
-                subject.tenant_id,
-                self.settings,
-                live=self.settings.validation_model_mode == "live",
-            )
-        except ValidationLimitError, ValidationBudgetError:
-            # The limit is only enforced here, at admission: the worker runs every queued job.
-            return _waiting(None)
-        job_id = await validations.queue_job(
+        admitted = await job_admission.admit(
             db,
-            subject.tenant_id,
-            subject.actor,
+            subject,
             job_kind=CAPTION_JOB_KIND,
-            creative_id=subject.creative_id,
-            creative_version=subject.version,
+            key=key,
             target=target,
             policy=policy,
             settings=self.settings,
             now=now,
-            reuse_key=key,
-            client=True,
         )
-        return _waiting(job_id)
+        if admitted.run is not None:
+            return _from_run(admitted.run, caption, job_id=None)
+        return _waiting(admitted.job_id)
 
     async def _from_job(
         self, db: AsyncSession, subject: ValidationSubject, job_id: UUID
@@ -241,33 +214,18 @@ class CaptionRulesValidator:
         # The job's state now; its stored run once it succeeded. A run stored for another
         # version of this creative (a joined job) is copied to this one.
         caption = subject.caption or ""
-        job = await db.scalar(
-            select(Job).where(
-                Job.tenant_id == subject.tenant_id,
-                Job.id == job_id,
-                Job.client_creative_id == subject.creative_id,
-                Job.kind == CAPTION_JOB_KIND,
-            )
-        )
+        job, run = await job_admission.job_and_run(db, subject, job_id, CAPTION_JOB_KIND)
         if job is not None and job.state not in TERMINAL_STATES:
             return _waiting(job.id)
-        run = None
-        if job is not None and job.state is ExecutionState.SUCCEEDED:
-            run = await db.scalar(
-                select(ValidationRun).where(
-                    ValidationRun.tenant_id == subject.tenant_id, ValidationRun.id == job.id
-                )
-            )
         if (
             job is None
             or run is None
             or run.outcome is None
             or run.input_hash != validations.input_hash(TEXT, caption)
         ):
-            reason = "the job is gone" if job is None else _stopped_reason(job)
-            return await self._stopped(db, subject, job_id, reason)
+            return await self._stopped(db, subject, job_id, job_admission.stopped_reason(job))
         if run.client_creative_version != subject.version:
-            run = await _copied(db, subject, run)
+            run = await job_admission.copied(db, subject, run)
         return _from_run(run, caption, job_id=job.id)
 
     async def _stopped(
@@ -317,23 +275,6 @@ def caption_target(subject: ValidationSubject) -> validations.Target | None:
     )
 
 
-async def _copied(
-    db: AsyncSession, subject: ValidationSubject, source: ValidationRun
-) -> ValidationRun:
-    # The same result for this version (equal reuse key or a joined job): no model call again.
-    run = validations.reuse_run(
-        source,
-        subject.tenant_id,
-        subject.actor,
-        subject.creative_id,
-        subject.version,
-        client=True,
-    )
-    db.add(run)
-    await db.flush()
-    return run
-
-
 def _from_run(run: ValidationRun, caption: str, *, job_id: UUID | None) -> ComponentResult:
     result = validations.StoredResult.model_validate(run.result)
     if run.outcome is None:
@@ -363,10 +304,6 @@ def _waiting(job_id: UUID | None) -> ComponentResult:
         waits_on=CAPTION_WAITS_ON,
         job_id=job_id,
     )
-
-
-def _stopped_reason(job: Job) -> str:
-    return job.failure_message or job.failure_code or f"the job ended {job.state.value}"
 
 
 def _context_gap(reason: str) -> CoverageGap:

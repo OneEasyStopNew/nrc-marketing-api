@@ -19,7 +19,12 @@ from app.services.providers.base import ProviderError
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.text_judge import JudgeReply, JudgeRequest
 from app.services.storage import StorageError
-from app.services.validations import IMAGE_JOB_KIND, JOB_KIND_BY_INPUT, VALIDATION_RUN_EVENT
+from app.services.validations import (
+    CROSS_MEDIA_JOB_KIND,
+    IMAGE_JOB_KIND,
+    JOB_KIND_BY_INPUT,
+    VALIDATION_RUN_EVENT,
+)
 from app.workers.connector import (
     ImageValidationHandler,
     JobHandler,
@@ -212,10 +217,12 @@ async def refresh_report(
 
 
 async def run_validation_jobs(sessions: Sessions, rig: Rig) -> int:
-    # The image jobs, and the caption job every captioned version gets, with the rig's text judge.
+    # The image jobs, the caption job every captioned version gets and the cross-media job of a
+    # version with two texts, with the rig's text judge.
     handlers: dict[str, JobHandler] = {
         IMAGE_JOB_KIND: rig.handler(),
         JOB_KIND_BY_INPUT[ValidationInputKind.TEXT]: ValidationJobHandler(judge=rig.text_judge),
+        CROSS_MEDIA_JOB_KIND: ValidationJobHandler(judge=rig.text_judge),
     }
     return await run_once(
         sessions,
@@ -234,11 +241,31 @@ async def report_and_refresh(
     rig: Rig,
     creative: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    # Report, let the worker run the image and caption jobs, refresh: the running and the
-    # settled report.
+    # Report, let the worker run the jobs, refresh: the running and the settled report.
     running = await request_report(client, auth, world, creative)
-    await run_validation_jobs(sessions, rig)
-    return running, await refresh_report(client, auth, world, creative, running["report_id"])
+    return running, await settle_report(
+        client, auth, world, sessions, rig, creative, running["report_id"]
+    )
+
+
+async def settle_report(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    rig: Rig,
+    creative: str,
+    report: str,
+) -> dict[str, Any]:
+    # The cross-media job is queued only once the image and caption texts are read, so a report
+    # with a caption and an image takes a second round of jobs before it settles.
+    done: dict[str, Any] = {}
+    for _ in range(3):
+        await run_validation_jobs(sessions, rig)
+        done = await refresh_report(client, auth, world, creative, report)
+        if done["state"] != "RUNNING":
+            break
+    return done
 
 
 def imagery_judged_rest_by_code() -> PolicyGraphImport:

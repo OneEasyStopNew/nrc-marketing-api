@@ -30362,7 +30362,7 @@
               }
             ],
             "title": "Job Id",
-            "description": "Caption: the NRC-7 caption validation job that runs the model check of its semantic rules, while it runs or once it stopped. Null when no model check was needed."
+            "description": "Caption: the NRC-7 caption validation job that runs the model check of its semantic rules, while it runs or once it stopped. Null when no model check was needed. Cross-media: the NRC-7 cross-media validation job, queued once every text is read; null while a text is still being read or when it can't be checked by a job."
           },
           "validation_run_id": {
             "anyOf": [
@@ -30375,7 +30375,7 @@
               }
             ],
             "title": "Validation Run Id",
-            "description": "Caption: the stored NRC-7 caption validation run it reports. Set when COMPLETED from a worker run."
+            "description": "Caption: the stored NRC-7 caption validation run it reports. Cross-media: the stored cross-media validation run. Set when COMPLETED from a worker run."
           },
           "overrides": {
             "items": {
@@ -36427,7 +36427,7 @@
             },
             "type": "array",
             "title": "Validation Run Ids",
-            "description": "The stored NRC-7 caption and NRC-8 image runs the report used, sorted."
+            "description": "The stored NRC-7 caption, NRC-8 image and NRC-9 video runs the report used, sorted. The cross-media run is not listed: it has no IRB flag of its own."
           }
         },
         "type": "object",

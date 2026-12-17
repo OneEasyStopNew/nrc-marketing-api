@@ -701,7 +701,10 @@ NEEDS_MEANING_ACROSS: Final = (
 
 
 def evaluate_graph_rules_across(
-    parts: Sequence[TextPart], rules: Sequence[GraphRule], facts: StudyFacts
+    parts: Sequence[TextPart],
+    rules: Sequence[GraphRule],
+    facts: StudyFacts,
+    review: ModelReview | None = None,
 ) -> Evaluation:
     """Check texts read together (NRC-40 cross-media) against the rules a manifest selected.
 
@@ -709,11 +712,13 @@ def evaluate_graph_rules_across(
     elsewhere: a prohibited phrase or study fact split across two texts, and age ranges that
     differ between texts. A rule that only requires wording (or the disclosure) is left out:
     whether wording in one text covers another is not decided here. A semantic rule without
-    such a hit needs a review of meaning (UNABLE_TO_ASSESS), as does a rule with no stored row.
+    such a hit takes the model's verified answer from `review` (the cross-media job's); without
+    one it needs a review of meaning (UNABLE_TO_ASSESS), as does a rule with no stored row.
     """
     checked: dict[str, GraphRule] = {}
     hits: dict[str, list[Hit]] = {}
     unassessed: dict[str, str] = {}
+    not_applicable: dict[str, str] = {}
     for rule in rules:
         content = rule.content
         fact_check = _ACROSS_FACT_CHECKS.get(rule.rule_id)
@@ -727,13 +732,45 @@ def evaluate_graph_rules_across(
         found = _hits_across(parts, _graph_text_check(content, fact_check), facts, rule.rule_id)
         if found or not semantic:
             hits[rule.rule_id] = found
-        else:
+            continue
+        answer = _model_result(rule, review)
+        if answer == NEEDS_MEANING:
             unassessed[rule.rule_id] = NEEDS_MEANING_ACROSS
-    evaluation = summarise(checked, hits, extra_gaps=[], unassessed=unassessed)
+        elif isinstance(answer, str):
+            unassessed[rule.rule_id] = answer
+        elif isinstance(answer, _NotApplicable):
+            not_applicable[rule.rule_id] = answer.reason
+        else:
+            # The model counted offsets in the labelled statement, which nobody sees: no span.
+            hits[rule.rule_id] = [replace(hit, span=None) for hit in answer]
+    gaps = [SIMULATED_REVIEW_GAP] if review is not None and review.is_simulated else []
+    evaluation = summarise(
+        checked, hits, extra_gaps=gaps, unassessed=unassessed, not_applicable=not_applicable
+    )
     if rules:
         return evaluation
     # Nothing selected is not the same as nothing broken (as in evaluate_graph_rules).
     return without_pass(replace(evaluation, coverage_gaps=[NO_RULES_SELECTED_GAP]))
+
+
+def rules_for_model_across(
+    parts: Sequence[TextPart], rules: Sequence[GraphRule], facts: StudyFacts
+) -> list[GraphRule]:
+    # The semantic rules the code checks left open across the texts: a row loaded and no split
+    # phrase or fact (a hit already fails the rule, so the model is not paid for it).
+    return [
+        rule
+        for rule in rules
+        if rule.content is not None
+        and rule.check_type is CheckType.SEMANTIC
+        and rule.rule_id not in SUGGESTION_ONLY_RULE_IDS
+        and not _hits_across(
+            parts,
+            _graph_text_check(rule.content, _ACROSS_FACT_CHECKS.get(rule.rule_id)),
+            facts,
+            rule.rule_id,
+        )
+    ]
 
 
 def evaluate_text_across(
