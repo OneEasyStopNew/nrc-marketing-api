@@ -915,14 +915,15 @@ async def _run(
     return await client.get(f"{API}/validations/{run_id}", headers=auth("creator-a", tenant_id))
 
 
-def _renamed_facts_rule(check_name: CheckName | None) -> PolicyGraphImport:
-    # The synthetic graph with REC-08 under an id no code knows: only its stored check name can
-    # give it the study-facts check (NRC-7 check names).
+def _facts_rule_named(check_name: CheckName | None) -> PolicyGraphImport:
+    # The synthetic graph with a stored check name on REC-08. Without one, REC-08 runs its
+    # legacy check (ages and payment); with CONTACT_MATCH it runs the contact check instead
+    # (NRC-7 check names). The bundle's rule ids stay as they are.
     base = load_synthetic_graph()
     return base.model_copy(
         update={
             "rules": [
-                rule.model_copy(update={"rule_id": "NEW-08", "check_name": check_name})
+                rule.model_copy(update={"check_name": check_name})
                 if rule.rule_id == "REC-08"
                 else rule
                 for rule in base.rules
@@ -931,29 +932,32 @@ def _renamed_facts_rule(check_name: CheckName | None) -> PolicyGraphImport:
     )
 
 
-WRONG_AGES = "Adults aged 5 to 99 with high blood pressure may learn about our research study."
+# No age range or payment, so REC-08's legacy check finds nothing; a contact that is not the
+# study's, so the contact check does.
+OTHER_CONTACT = f"{CLEAN_PROMPT} Apply at https://evil.example today."
 
 
 @pytest.mark.parametrize(
-    ("graph", "result", "outcome"),
+    ("graph", "result"),
     [
-        (_renamed_facts_rule(CheckName.STUDY_FACTS), "FAIL", "FAIL"),
-        (_renamed_facts_rule(None), "UNABLE_TO_ASSESS", "NEEDS_REVIEW"),
+        (_facts_rule_named(CheckName.CONTACT_MATCH), "FAIL"),
+        (_facts_rule_named(None), "PASS"),
     ],
 )
-async def test_a_stored_check_name_decides_the_check_of_a_rule_with_a_new_id(
+async def test_a_stored_check_name_decides_which_check_a_rule_runs(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
     sessions: Sessions,
     result: str,
-    outcome: str,
 ) -> None:
-    # Only the stored check name differs between the two cases, and it flips the outcome.
-    _, run_id = await _queued(client, auth, world, prompt=WRONG_AGES)
+    # Only the stored check name differs between the two cases, and it flips REC-08's result.
+    _, run_id = await _queued(client, auth, world, prompt=OTHER_CONTACT)
 
     await _work(sessions)
     done = await _read(client, auth, world, run_id)
 
     by_rule = {item["rule_id"]: item["result"] for item in done["rule_results"]}
-    assert (done["state"], by_rule["NEW-08"], done["outcome"]) == ("SUCCEEDED", result, outcome)
+    assert (done["state"], by_rule["REC-08"]) == ("SUCCEEDED", result)
+    if result == "FAIL":
+        assert done["outcome"] == "FAIL"

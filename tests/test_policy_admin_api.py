@@ -1498,7 +1498,10 @@ async def test_a_rule_keeps_the_check_it_names_and_an_edit_changes_or_clears_it(
     created = (
         await api.ok(api.call("POST", f"{path}/rule-records", json=named, if_match=1), 201)
     ).json()
-    listed = (await api.ok(api.call("GET", f"{path}/rule-records"))).json()["items"]
+    # A new rule is a proposal: only listed with include_proposals.
+    listed = (
+        await api.ok(api.call("GET", f"{path}/rule-records", params={"include_proposals": "true"}))
+    ).json()["items"]
     changed = (
         await api.ok(
             api.call(

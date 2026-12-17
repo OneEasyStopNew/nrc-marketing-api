@@ -1107,3 +1107,68 @@ async def test_audit_rows_from_the_operator_script_stay_readable_as_script_rows(
         ).one()
     await owner.dispose()
     assert tuple(row) == ("operator-1", None, "script")
+
+
+# NRC-7 check names on policy rules (20261217_a4c9e2f17b30).
+RULE_CHECK_NAMES: Final = "a4c9e2f17b30"
+# Rule rows only: replica mode skips the foreign keys to bundles and nodes, and the frozen-graph
+# trigger, so the test needs no graph around them. Constants, never input.
+_NAMED_RULE_SEED: Final = (
+    "INSERT INTO policy_rules (id, tenant_id, policy_bundle_id, node_id, rule_id, rule_version,"
+    " title, requirement, gate, severity, mandatory, check_type, check_name) VALUES"
+    " (gen_random_uuid(), :tenant, :bundle, gen_random_uuid(), :rule_id, 1, 'Synthetic rule',"
+    " 'Synthetic requirement.', 'completeness', 'critical', true, 'deterministic', :check_name)"
+)
+_NAMED_RULES: Final = "SELECT rule_id, check_name FROM policy_rules ORDER BY rule_id"
+
+
+async def test_rolling_back_check_names_refuses_while_a_rule_names_a_check(
+    scratch_database: URL,
+) -> None:
+    config = Config(str(ROOT / "alembic.ini"))
+    script = ScriptDirectory.from_config(config).get_revision(RULE_CHECK_NAMES)
+    assert script is not None
+    assert isinstance(script.down_revision, str)
+    await asyncio.to_thread(_migrate, scratch_database, RULE_CHECK_NAMES)
+    ids = {"tenant": uuid4(), "bundle": uuid4()}
+    # A rule with a new id that names its check, and a legacy id that overrides its old check.
+    named = [("FACT-02", "CONTACT_MATCH"), ("NEW-01", "REQUIRED_WORDING")]
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            for rule_id, check_name in named:
+                await conn.execute(
+                    text(_NAMED_RULE_SEED), {**ids, "rule_id": rule_id, "check_name": check_name}
+                )
+
+        with pytest.raises(RuntimeError, match="Refusing to downgrade a4c9e2f17b30: 2 "):
+            await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
+
+        async with owner.connect() as conn:
+            kept = [tuple(row) for row in await conn.execute(text(_NAMED_RULES))]
+            version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+        # Both mappings survive the refused downgrade, and the column is still there.
+        assert kept == named
+        assert version == RULE_CHECK_NAMES
+
+        # With every check name cleared, the downgrade drops the column and an upgrade brings
+        # it back empty.
+        async with owner.begin() as conn:
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            await conn.execute(text("UPDATE policy_rules SET check_name = NULL"))
+        await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
+        async with owner.connect() as conn:
+            column = await conn.scalar(
+                text(
+                    "SELECT count(*) FROM information_schema.columns"
+                    " WHERE table_name = 'policy_rules' AND column_name = 'check_name'"
+                )
+            )
+        assert column == 0
+        await asyncio.to_thread(_migrate, scratch_database, RULE_CHECK_NAMES)
+        async with owner.connect() as conn:
+            back = [tuple(row) for row in await conn.execute(text(_NAMED_RULES))]
+        assert back == [("FACT-02", None), ("NEW-01", None)]
+    finally:
+        await owner.dispose()
