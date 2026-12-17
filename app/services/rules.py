@@ -613,7 +613,8 @@ NAMED_TEXT_CHECKS: Final[Mapping[CheckName, _Check]] = {
 # shortcut: rules stored before check names (bundle 1.2.0 and earlier, the demo seed) resolve
 # their check by rule id. Frozen: a new rule names its check instead of joining this map. Remove
 # it once no active or pinned bundle in any environment lacks check names (check-name deploy 3,
-# NRC-7); rules of such a bundle would then name no check.
+# NRC-7); rules of such a bundle would then name no check. Until then a rule with one of these ids
+# keeps this check even when a new bundle gives it no name: such a rule changes its id to drop it.
 LEGACY_CHECK_NAMES: Final[Mapping[str, CheckName]] = {
     DISCLOSURE_RULE_ID: CheckName.RESEARCH_AND_VOLUNTARY,
     BUNDLE_DISCLOSURE_RULE_ID: CheckName.REQUIRED_WORDING,

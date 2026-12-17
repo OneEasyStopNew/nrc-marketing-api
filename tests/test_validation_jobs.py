@@ -20,7 +20,13 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ValidationJobError
 from app.main import create_app
 from app.models import Job, ValidationRun
-from app.models.enums import ExecutionState, JudgeFailure, ModelCheckFailure, PolicyLanguage
+from app.models.enums import (
+    CheckName,
+    ExecutionState,
+    JudgeFailure,
+    ModelCheckFailure,
+    PolicyLanguage,
+)
 from app.services import judging, rules, validation_jobs, validations
 from app.services.jobs import RUN_EVENT, transition
 from app.services.policy_context import AuroraPolicyContextProvider
@@ -907,3 +913,47 @@ async def _run(
     client: httpx.AsyncClient, auth: AuthHeaders, tenant_id: UUID, run_id: str
 ) -> httpx.Response:
     return await client.get(f"{API}/validations/{run_id}", headers=auth("creator-a", tenant_id))
+
+
+def _renamed_facts_rule(check_name: CheckName | None) -> PolicyGraphImport:
+    # The synthetic graph with REC-08 under an id no code knows: only its stored check name can
+    # give it the study-facts check (NRC-7 check names).
+    base = load_synthetic_graph()
+    return base.model_copy(
+        update={
+            "rules": [
+                rule.model_copy(update={"rule_id": "NEW-08", "check_name": check_name})
+                if rule.rule_id == "REC-08"
+                else rule
+                for rule in base.rules
+            ]
+        }
+    )
+
+
+WRONG_AGES = "Adults aged 5 to 99 with high blood pressure may learn about our research study."
+
+
+@pytest.mark.parametrize(
+    ("graph", "result", "outcome"),
+    [
+        (_renamed_facts_rule(CheckName.STUDY_FACTS), "FAIL", "FAIL"),
+        (_renamed_facts_rule(None), "UNABLE_TO_ASSESS", "NEEDS_REVIEW"),
+    ],
+)
+async def test_a_stored_check_name_decides_the_check_of_a_rule_with_a_new_id(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    result: str,
+    outcome: str,
+) -> None:
+    # Only the stored check name differs between the two cases, and it flips the outcome.
+    _, run_id = await _queued(client, auth, world, prompt=WRONG_AGES)
+
+    await _work(sessions)
+    done = await _read(client, auth, world, run_id)
+
+    by_rule = {item["rule_id"]: item["result"] for item in done["rule_results"]}
+    assert (done["state"], by_rule["NEW-08"], done["outcome"]) == ("SUCCEEDED", result, outcome)
