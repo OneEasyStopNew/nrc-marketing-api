@@ -240,12 +240,18 @@ async def test_a_clip_over_the_cost_cap_is_refused_with_the_longest_that_fits(
 
 
 @pytest.mark.usefixtures("video_models")
-@pytest.mark.parametrize(("extra", "status"), [(0, 202), (1, 422)], ids=["at-limit", "one-over"])
+# 1,950 over is the old 3,000-character limit: a client that listed the model before this change.
+@pytest.mark.parametrize(
+    ("extra", "status"),
+    [(0, 202), (1, 422), (1950, 422)],
+    ids=["at-limit", "one-over", "old-limit"],
+)
 async def test_a_brief_may_fill_the_models_room_exactly(
     client: httpx.AsyncClient,
     world: World,
     auth: AuthHeaders,
     sessions: Sessions,
+    connection: AsyncConnection,
     extra: int,
     status: int,
 ) -> None:
@@ -257,8 +263,19 @@ async def test_a_brief_may_fill_the_models_room_exactly(
     response = await _post_video(client, auth, world, _body(creative_id))
 
     assert response.status_code == status, response.text
+    counts = await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT count(*), count(r.job_id) FROM jobs j"
+        " LEFT JOIN credit_reservations r ON r.job_id = j.id WHERE j.kind = 'video_generation'",
+    )
     if status == 422:
-        assert response.json()["details"] == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": room}
+        body = response.json()
+        assert body["details"] == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": room}
+        # Refused before anything is stored: no job and no credits held.
+        assert tuple(counts[0]) == (0, 0)
+    else:
+        assert tuple(counts[0]) == (1, 1)
 
 
 @pytest.mark.usefixtures("video_models")

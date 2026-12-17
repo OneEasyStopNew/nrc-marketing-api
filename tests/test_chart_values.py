@@ -969,7 +969,10 @@ def test_production_holds_validation_off_and_generates_live(
     assert "haiku" not in str(settings.model_dump()).lower()
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
     assert settings.generation_prompt_templates_enabled is True
-    assert settings.video_prompt_templates_enabled is True
+    # Held off with the rest of the production video change until the staging results are in
+    # (Vishnu's review of api#154, 16 Dec). Owner: Firoz. Whoever turns production video on sets
+    # VIDEO_PROMPT_TEMPLATES_ENABLED to "true" in values-production.yaml and flips this to True.
+    assert settings.video_prompt_templates_enabled is False
 
 
 @pytest.mark.parametrize("environment", ["staging", "production"])

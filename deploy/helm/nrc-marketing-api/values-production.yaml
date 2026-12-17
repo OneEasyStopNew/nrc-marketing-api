@@ -38,12 +38,9 @@ env:
   # The models the picker lists, in this order (each has approved settings in PINNED_MODELS).
   # Soul 2 is the default; Ideogram 4.0 is the only one that writes words in the image.
   HIGGSFIELD_MODELS: higgsfield-ai/soul/v2/standard,marketing-studio/image,ideogram/v4.0
-  # Needed by Ideogram 4.0, Marketing Studio and Soul 2 (NRC-10): while off, a draft with image text is
+  # Needed by Ideogram 4.0 and Marketing Studio (NRC-10): while off, a draft with image text is
   # refused with IMAGE_TEXT_NOT_SUPPORTED, so the words-in-image model would be listed but unusable.
   GENERATION_PROMPT_TEMPLATES_ENABLED: "true"
-  # Video stays off here, but its style template is on from the start so turning video on later
-  # cannot send a bare brief (Firoz, 16 Dec: every generation gets a style prompt).
-  VIDEO_PROMPT_TEMPLATES_ENABLED: "true"
   # Higgsfield's own output CDN (not ours), the only host generated images are fetched from.
   HIGGSFIELD_OUTPUT_HOSTS: d3u0tzju9qaucj.cloudfront.net
   # The worker reads the key at startup through its Pod Identity role; the API never needs it.
