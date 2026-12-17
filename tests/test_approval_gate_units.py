@@ -786,6 +786,46 @@ def test_a_client_post_counts_its_image_checked_only_through_a_clearing_report(
     )
 
 
+def _client_manifest_state(post_format: PostFormat, asset: ManifestAsset | None) -> VersionState:
+    state = _state([])
+    placement = state.manifest.placement.model_copy(update={"post_format": post_format})
+    manifest = state.manifest.model_copy(
+        update={
+            "manifest_schema": CLIENT_MANIFEST_SCHEMA,
+            "placement": placement,
+            "asset": asset,
+            "policy": _POLICY,
+            "validation_runs": [],
+            "validation_report": _client_report(),
+        }
+    )
+    return replace(state, manifest=manifest)
+
+
+@pytest.mark.parametrize(
+    ("post_format", "asset", "codes"),
+    [
+        (PostFormat.SHORT_VIDEO, _ASSET, []),
+        (PostFormat.SHORT_VIDEO, None, [BlockerCode.VIDEO_MISSING]),
+        (PostFormat.FEED_IMAGE, None, [BlockerCode.IMAGE_MISSING]),
+    ],
+    ids=["reel-with-video", "reel-without-video", "feed-image-without-image"],
+)
+def test_a_client_reel_is_approvable_with_its_video_and_blocked_without_it(
+    post_format: PostFormat, asset: ManifestAsset | None, codes: list[BlockerCode]
+) -> None:
+    state = _client_manifest_state(post_format, asset)
+
+    blockers = [
+        blocker.code
+        for blocker in evaluate(state, NOW).blockers
+        if blocker.code in {BlockerCode.VIDEO_MISSING, BlockerCode.IMAGE_MISSING}
+    ]
+
+    assert blockers == codes
+    assert evaluate(state, NOW).adjudications_required == []
+
+
 def test_a_generated_post_is_not_cleared_by_a_report() -> None:
     # Only a client manifest reads the report; a generated image still needs its own image run.
     state = _state([])

@@ -1,7 +1,8 @@
 """The worker's half of video validation (NRC-9): one video validation job, start to end.
 
 POST /validations queued the job with everything pinned (creative version, study snapshot, policy
-bundle version, the asset's id, hash and S3 version). Here the worker:
+bundle version, the asset's id, hash and S3 version); a validation-only report (NRC-40) queues the
+same job for a client creative version's uploaded video. Here the worker:
 
 1. checks the pinned asset row (the hash, the S3 version, the bucket, that it is a video that still
    passes today's limits), before any provider is called;
@@ -16,7 +17,9 @@ bundle version, the asset's id, hash and S3 version). Here the worker:
    required disclosure's time on screen, contrast and size (app.services.video_checks) and applies
    the coverage rules (app.services.video_coverage): whatever could hide a violation and was not
    examined keeps a rule from passing;
-7. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction.
+7. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction, with
+   the on-screen text and speech it read (result.ocr: validation-only cross-media checks read it
+   with the caption).
 
 Each paid or slow stage is a checkpoint (app.services.video_stages) keyed by the tenant, the
 video's hash, the stage and its tool version, so a retry, or a second job on the same file, never
@@ -55,8 +58,9 @@ from app.core.errors import (
     VideoToolUnavailableError,
 )
 from app.core.media_types import VIDEO_EXTENSIONS
-from app.models import Asset, Creative, Job, MediaUpload
+from app.models import Asset, Job, MediaUpload
 from app.models.enums import (
+    AudioStatus,
     ExecutionState,
     ModelCheckFailure,
     ValidationInputKind,
@@ -146,6 +150,8 @@ from app.services.video_timeline import FrameText, TextLine, Timeline, build_tim
 
 VIDEO: Final = ValidationInputKind.VIDEO
 _ACTIVE: Final = frozenset({ExecutionState.QUEUED, ExecutionState.RUNNING})
+# The sound was heard in full, or there is none: nothing of it is left unread.
+_HEARD: Final = frozenset({AudioStatus.PROCESSED, AudioStatus.NO_AUDIO})
 
 
 def _speech_languages(settings: Settings) -> frozenset[str]:
@@ -248,6 +254,8 @@ class _Video:
 class _JobContext:
     # What every step of one job needs, so no path can leave one out (the media hold, the pin).
     job: Job
+    # The creative version checked: a generated one, or a validation-only one (NRC-40).
+    owner: validations.Owner
     target: validations.Target
     policy: PolicyBundleRead
     pin: validations.AssetPin
@@ -436,11 +444,8 @@ async def _prepare(
     # today's limits, and the state of the asset's usage authorization. Database reads only; the
     # transaction ends here.
     try:
-        # A video job is a generated creative's (validation-only videos wait for NRC-9).
-        creative_id, creative_version = validations.creative_of(job)
-        target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), creative_id, creative_version
-        )
+        owner = validations.owner_of(job)
+        target = await validations.load_owner_target(db, job.tenant_id, owner)
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
         raise ValidationJobError(
@@ -467,6 +472,7 @@ async def _prepare(
     # The authorization state at this moment is part of the reuse hash, like the video itself.
     return _JobContext(
         job=job,
+        owner=owner,
         target=target,
         policy=policy,
         pin=replace(pin, authorization=None if authorization is None else authorization.key),
@@ -930,6 +936,7 @@ async def _check(
         coverage=coverage,
         engine=evidence.ocr.checkpoint.engine_version,
         text=text,
+        read=_text_read(ctx, evidence, coverage),
     )
 
 
@@ -1190,14 +1197,7 @@ def _with_reading_gaps(
     # may have run on the wrong words or on no evidence: the run can't pass (FAIL and
     # NEEDS_REVIEW stand).
     gaps: list[CoverageGap] = []
-    low = sum(
-        1
-        for frame in evidence.frames
-        for line in frame.lines
-        if line.min_confidence is not None
-        and line.min_confidence < minimum_confidence
-        and _has_word(line.text)
-    )
+    low = _low_confidence_lines(evidence, minimum_confidence)
     if low:
         gaps.append(CoverageGap(reason=LOW_CONFIDENCE_GAP.format(count=low)))
     if simulated:
@@ -1206,6 +1206,33 @@ def _with_reading_gaps(
         return evaluation
     held = rules.without_pass(evaluation)
     return replace(held, coverage_gaps=[*held.coverage_gaps, *gaps])
+
+
+def _low_confidence_lines(evidence: _Evidence, minimum_confidence: float) -> int:
+    return sum(
+        1
+        for frame in evidence.frames
+        for line in frame.lines
+        if line.min_confidence is not None
+        and line.min_confidence < minimum_confidence
+        and _has_word(line.text)
+    )
+
+
+def _text_read(
+    ctx: _JobContext, evidence: _Evidence, coverage: VideoCoverage
+) -> validations.StoredOcr:
+    # The on-screen text and speech without their time labels (a label's numbers are not words
+    # of the video), and how far to trust them: kept for validation-only cross-media checks.
+    timeline = evidence.timeline
+    return validations.StoredOcr(
+        text="\n".join(timeline.text[entry.first : entry.last] for entry in timeline.entries),
+        low_confidence_words=_low_confidence_lines(evidence, ctx.settings.ocr_min_word_confidence),
+        is_simulated=evidence.simulated,
+        complete=not coverage.unreadable_spans
+        and not coverage.unexamined_spans
+        and coverage.audio.status in _HEARD,
+    )
 
 
 def _unread(policy: PolicyBundleRead, reason: str) -> rules.Evaluation:
@@ -1231,6 +1258,7 @@ async def _store(
     coverage: VideoCoverage | None = None,
     engine: str | None = None,
     text: str = "",
+    read: validations.StoredOcr | None = None,
 ) -> float | None:
     # The media gate needs a person when the video's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
@@ -1250,13 +1278,13 @@ async def _store(
     ):
         logger.warning("video validation job no longer running, run not stored job=%s", job.id)
         return None
-    creative_id, creative_version = validations.creative_of(job)
     db.add(
         validations.new_run(
             run_id=job.id,
             tenant_id=job.tenant_id,
-            creative_id=creative_id,
-            creative_version=creative_version,
+            creative_id=ctx.owner.creative_id,
+            creative_version=ctx.owner.version,
+            client=ctx.owner.client,
             kind=VIDEO,
             text="",
             target=ctx.target,
@@ -1281,6 +1309,8 @@ async def _store(
             ocr_engine_version=engine,
             video_coverage=coverage,
             irb_flag=irb_flag,
+            # None when the video was not read (the run then needs review).
+            ocr=read,
         )
     )
     logger.info(

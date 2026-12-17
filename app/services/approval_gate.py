@@ -247,6 +247,7 @@ _REPORT_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         BlockerCode.VALIDATION_INCOMPLETE: "The validation report is not ready for approval: a "
         "check could not run or its evidence is missing (see the report's blockers).",
         BlockerCode.IMAGE_MISSING: "Attach the image this post shows.",
+        BlockerCode.VIDEO_MISSING: "Attach the video this post shows.",
     }
 )
 
@@ -1260,10 +1261,14 @@ def _for_item(
 
 
 def _client_blockers(manifest: ApprovalManifest) -> list[ApprovalBlocker]:
-    # A validation-only version: an image post needs its image, and the report must pass.
+    # A validation-only version: an image post needs its image, a Reel its video, and the report
+    # must pass.
     blockers = []
-    if manifest.placement.post_format in IMAGE_POST_FORMATS and manifest.asset is None:
+    post_format = manifest.placement.post_format
+    if post_format in IMAGE_POST_FORMATS and manifest.asset is None:
         blockers.append(_report_blocker(BlockerCode.IMAGE_MISSING))
+    if post_format in VIDEO_POST_FORMATS and manifest.asset is None:
+        blockers.append(_report_blocker(BlockerCode.VIDEO_MISSING))
     code = report_gate(manifest.validation_report, manifest.policy)
     if code is not None:
         blockers.append(_report_blocker(code))

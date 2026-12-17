@@ -17,7 +17,13 @@ regeneration estimate reuses `GENERATION_MAX_COST_USD_PER_IMAGE`.
 
 1. `POST /client-creatives`: `study_id` (one you are authorized for), `language`, `channel`,
    `post_format`, `caption` and/or `media_asset_ids` (READY uploads of the same study). Stores
-   version 1 with `origin=CLIENT_UPLOAD`, `workflow_mode=VALIDATION_ONLY`.
+   version 1 with `origin=CLIENT_UPLOAD`, `workflow_mode=VALIDATION_ONLY`. A version with a
+   video takes its post format from the video's shape (`post_formats.video_post_format`, from the
+   upload's stored width and height): 9:16 is `short_video` (a Reel), any other shape keeps
+   `feed_image` until the feed video formats exist. The response shows the stored format. Only
+   a new version (create, or a manual replacement with new `media_asset_ids`) picks a format;
+   a stored version never changes. An approval needs the video of a `short_video` version
+   (`VIDEO_MISSING`); the publish path takes it as the Reel content type.
 2. `POST /client-creatives/{id}/validation-reports` with `{"version": n}`: one combined report.
 3. If the report is `RUNNING`, `POST .../validation-reports/{report_id}/refresh` later.
 4. Fix it in one of three ways:
@@ -44,18 +50,30 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 |---|---|---|
 | caption | there is a caption | Wired: one NRC-7 caption validation job per version (NRC-5 policy context, code checks, model check of the semantic rules); its stored run is the result (see Caption) |
 | image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
-| video | a video is attached | NOT_AVAILABLE (NRC-9). NRC-3 accepts MP4 since #54; a video is never read as an image |
-| disclosures | always | Wired: disclosure rules over every text read |
-| cross_media | caption + media, or 2+ media | Wired for images: the caption and each image's OCR text read together (see Cross-media). NOT_AVAILABLE with a video (NRC-9 transcripts) |
+| video | a video is attached | Wired: one NRC-9 video validation job per video, the same as an image (see Images). NOT_AVAILABLE while `VIDEO_VALIDATION_MODE=off`; a video is never read as an image |
+| disclosures | always | Wired: FACT-02 from the caption check (captions only); the legacy REC-07 also counts media |
+| cross_media | caption + media, or 2+ media | Wired: the caption, each image's OCR text and each video's on-screen text and speech read together (see Cross-media) |
 
 - The caption is checked on the worker and its stored run decides it (see Caption). Without
   policy context the legacy bundle rules decide and the caption can't pass.
-- Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
-  (REC-07). Found in the caption or in an image: PASS (product decision by Prabhu on Jira
-  [NRC-40](https://24hlogistics.atlassian.net/browse/NRC-40), 10 Dec: for an image post a
-  disclosure in the caption is enough). For an image its NRC-8 rule results count, not
-  its text: REC-07 passed on one image is found. Not in the caption while an image is unread:
-  it takes the image's status. Only content where neither has it is flagged (disclosures FAIL).
+- The disclosure rule is FACT-02, the study's required wording, or REC-07, its legacy id in the
+  demo seed (FACT-02 is preferred; no rule: `RULES_MISSING`). Product decision by Firoz
+  (FACT-02 stays captions only, as the active bundle says): the disclosures box shows exactly
+  the caption check's FACT-02 result. It waits (`PENDING`) while the caption check runs, is
+  `UNABLE_TO_ASSESS` when the caption check completed without judging FACT-02, and takes the
+  caption's status when the caption could not be checked. Wording found only in an image, an
+  image run's judgement or a video's text is added to the component `detail` as information
+  ("The wording is in the image, but the rule checks captions only.") and never changes the
+  result: a caption FAIL stays FAIL. Text read with low confidence or by the simulated OCR is
+  mentioned the same way, as "read with low confidence". Unread, pending or doubtful media
+  never blocks or changes it, and our code adds no on-screen disclosure requirement for a
+  video: a video run's own FACT-02 result stays in the video component.
+- The legacy REC-07 keeps the NRC-40 decision (Prabhu, 10 Dec,
+  [NRC-40](https://24hlogistics.atlassian.net/browse/NRC-40)): the caption or an image can
+  pass it. For an image its NRC-8 rule results count, not its text. Not in the caption while an
+  image is unread: it takes the image's status. Text read with low confidence or by the
+  simulated OCR never passes it: needs review. Only content where neither has it is flagged
+  (disclosures FAIL). It goes once rules carry a check name.
 - A disclosure found for the content covers the caption's and each image's own disclosure
   result, only for the rules the decision covers: REC-07 (`CAPTION_OR_IMAGE_RULES`; policy rules
   have no placement field) and only while the bundle checks it on both `text` and `image`. Their
@@ -150,7 +168,8 @@ is generated and no social account is used.
 ## Cross-media
 
 Each text is checked on its own by its component. `cross_media` reads the caption and the text
-each image's NRC-8 run kept together, and reports only what no text shows alone:
+each image's NRC-8 run and each video's NRC-9 run (on-screen text and speech, without time
+labels) kept together, and reports only what no text shows alone:
 
 - a prohibited phrase or a study fact split across two texts, e.g. "FREE" ending the image and
   "Treatment and parking are covered" starting the caption (REC-05). Both orders are read,
@@ -162,16 +181,24 @@ Rules come from the policy context gathered for the texts together, as for the c
 the same request limits apply: a semantic rule without such a hit is UNABLE_TO_ASSESS (no model
 check in a request), so cross-media then needs review. Without policy context the legacy
 checks run and it can't pass. A rule that only requires wording, and every disclosure rule
-(REC-07), are left out: a disclosure is judged over the whole content by the disclosures
-component (caption or image is enough).
+(FACT-02, REC-07), are left out: the disclosures component judges them (FACT-02 on the
+caption alone, REC-07 on the caption or an image).
 
 - Image still being checked: `PENDING` (`waits_on` the NRC-8 job), so the report waits.
 - Image text not read (OCR failed, a run stored before the text was kept, image validation off,
   no snapshot): that status (`EXTRACTION_FAILED`, `NOT_AVAILABLE`). Never a pass, unless a FAIL
   was already found in the texts that were read.
-- Text read with low confidence or by the simulated OCR: at best NEEDS_REVIEW, with a gap.
+- Text read with low confidence, by a simulated reader, or from a video not read in full
+  (frames left out, speech not transcribed): at best NEEDS_REVIEW, with a gap.
 - No words to read together (an image with no text): PASS, with a detail saying so.
-- A video: `NOT_AVAILABLE`, `waits_on` "NRC-9 transcripts (Firoz)".
+- A video still being checked: `PENDING` (`waits_on` the NRC-9 job), like an image.
+
+For the legacy REC-07 the disclosures component reads a video's text as one more text when the
+video was read in full and with confidence; otherwise the video run's own disclosure results
+count, as an image's do. For FACT-02 a video's text is information only (see the disclosures
+box above): a FACT-02 FAIL on the video run does not fail the box.
+The NRC-40 decision that a disclosure in the caption covers the media's own result is for image
+posts only: a video keeps its own disclosure result.
 
 Usage: one `validation` event with provider `nrc7-rules-across+nrc5-context` when it completes.
 
@@ -193,7 +220,7 @@ Same endpoints and rules as a generated creative (`approvals.md`, `publications.
 Blockers: no report or one still running `VALIDATION_MISSING`; FAIL `VALIDATION_FAILED`;
 NEEDS_REVIEW `VALIDATION_UNRESOLVED` (no adjudication for reports yet); other not-ready
 `VALIDATION_INCOMPLETE`; another policy version `VALIDATION_STALE`; an image post without an
-image `IMAGE_MISSING`. The caption-or-image disclosure rule is part of the report, so it holds
+image `IMAGE_MISSING`. The disclosure rule is part of the report, so it holds
 here too. A new version (manual replacement or accepted correction) records `CONTENT_CHANGED`
 on every approval of an older one; publish then answers 409 `PUBLICATION_NOT_ALLOWED`
 (`APPROVAL_NOT_FRESH`). `GET /client-creatives/{id}/approvals` lists decisions and the
@@ -375,6 +402,12 @@ invalidates every report naming one of them (`components[].job_id` or `validatio
 `invalidation_reason` starting "Caption checks removed by a rollback") and clears those ids,
 then deletes those jobs, their outbox events and their runs, and restores the image-only CHECKs.
 
+`e5b8d2c4a917` widens them again for video checks (`video_validation` jobs, input kind `video`
+runs). Its rollback does not delete anything: while any validation-only video job or run exists
+it refuses before changing anything, because their spend, operator actions and outbox events are
+the audit trail and upgrading again could not bring them back. Archive them under a reviewed plan
+first. With none, it only restores the narrower CHECKs.
+
 `c9e4b7a1d3f6` lets `approvals` and `publications` belong to a validation-only version (same
 columns, foreign keys and `one_creative` CHECK as `jobs`), allows a `publication` carrier job
 for one, and grants the worker SELECT on `client_creatives` (and UPDATE of `updated_at`, for
@@ -384,18 +417,17 @@ validation-only publications (items, attempts, carrier jobs, outbox events) and 
 
 ## What is simulated
 
-Only in tests, and labelled SIMULATED: the video validator, the NRC-11 engine and the
-generation handoff. Production wiring uses the NotAvailable stand-ins. The image and
-cross-media components are real; their tests script only OCR, the judges and storage
-(`tests/test_validation_only_images.py`).
+Only in tests, and labelled SIMULATED: the NRC-11 engine and the generation handoff.
+Production wiring uses the NotAvailable stand-ins. The image, video and cross-media components
+are real; their tests script only OCR, the transcriber, the judges and storage
+(`tests/test_validation_only_images.py`, `tests/test_validation_only_videos.py`).
 
 ## Waiting on others
 
 | What | Owner | Blocker |
 |---|---|---|
-| Video component | Firoz | NRC-9 not started. NRC-3 (#54) now stores READY MP4s with probe metadata; NRC-9 needs a transcript/scene validator behind the `video` port, and a video post format (`feed_image` is the only one). |
-| Cross-media with a video | Firoz | NRC-9 transcripts. Images are wired (NRC-8 runs keep their OCR text). |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
+| Feed video formats | Firoz / Dinesh | A video that is not 9:16 (1:1, 4:5, 16:9) has no video post format yet and stays `feed_image`. When they land, change `video_post_format` in `app/services/validation_only/post_formats.py`. |
 | Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. The image component already checks each image and reports per image. |
 | Several accounts in one approval | Dinesh | NRC-68 (branch `feature/NRC-68-multi-account`) not in this branch; client approvals follow it once merged. |
 | Instagram for client uploads | Product (Prabhu) | Publishing needs a converted JPEG; converting means the bytes posted differ from the bytes validated. |

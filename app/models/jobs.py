@@ -46,10 +46,13 @@ JOB_ID_UNLESS_DOMAIN_EVENT = (
 )
 
 
-# The rows a validation-only creative (NRC-40) may own: its image checks (NRC-8) and its caption
-# checks (NRC-7). SQL for the one_creative CHECKs; migration f3c7a1d9e5b2 writes the same text.
-CLIENT_JOB_KINDS = "kind IN ('image_validation', 'text_validation', 'publication')"
-CLIENT_RUN_KINDS = "input_kind IN ('image', 'text')"
+# The rows a validation-only creative (NRC-40) may own: its image checks (NRC-8), video checks
+# (NRC-9) and caption checks (NRC-7), and its publications. SQL for the one_creative CHECKs;
+# migration e5b8d2c4a917 writes the same text.
+CLIENT_JOB_KINDS = (
+    "kind IN ('image_validation', 'text_validation', 'video_validation', 'publication')"
+)
+CLIENT_RUN_KINDS = "input_kind IN ('image', 'text', 'video')"
 
 
 def one_creative_check(client_only: str | None = None) -> str:

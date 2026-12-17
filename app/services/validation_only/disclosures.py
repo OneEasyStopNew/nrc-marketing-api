@@ -1,6 +1,8 @@
 # Where a required disclosure counts in validation-only content. Product decision by Prabhu on
 # Jira NRC-40, 10 Dec (https://24hlogistics.atlassian.net/browse/NRC-40): for an image post the
 # disclosure in the caption or in an image is enough. Only the rules it covers are overridden.
+# FACT-02 is not one of them: Firoz decided it is checked on captions only (the active bundle),
+# so the disclosures component reports the caption's result for it and nothing here applies.
 
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
@@ -12,7 +14,7 @@ from app.schemas.policies import PolicyBundleRead
 from app.schemas.validation_only import MediaCheck, RuleOverride
 from app.schemas.validations import Finding, RuleResult, RuleResultValue
 from app.services import rules
-from app.services.validation_only.images import combined
+from app.services.validation_only.media_checks import IMAGE, combined
 from app.services.validation_only.ports import ComponentResult
 
 DISCLOSURE_DECISION: Final = (
@@ -53,7 +55,7 @@ def with_found_disclosures(
             adjusted.append(_covered_component(result, found))
         elif result.component is ComponentKind.IMAGE and result.media_checks:
             checks = [_covered_check(check, found) for check in result.media_checks]
-            image = combined(checks)
+            image = combined(IMAGE, checks)
             overrides = tuple(item for check in checks for item in check.overrides)
             adjusted.append(replace(image, provider=result.provider, overrides=overrides))
         else:

@@ -79,7 +79,10 @@ class ClientCreativeCreate(RequestModel):
     study_id: UUID = Field(description="A study you are authorized for.")
     language: Language
     channel: Channel = Field(description="Where the content is meant to run.")
-    post_format: PostFormat
+    post_format: PostFormat = Field(
+        description="With a video, the stored format follows the video's shape: short_video "
+        "when it is 9:16, otherwise feed_image (until feed video formats exist)."
+    )
     caption: CaptionText | None = None
     media_asset_ids: list[UUID] = Field(
         default_factory=list,
