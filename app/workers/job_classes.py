@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import Final
 
 from app.core.config import Settings
+from app.services.alert_emails import ALERT_EMAIL_EVENT
 from app.services.analytics.exports import EXPORT_EVENT
 from app.services.jobs import RUN_EVENT
 from app.services.publications import PUBLICATION_EVENT
@@ -23,6 +24,7 @@ class JobClass(StrEnum):
     VALIDATION = "validation"
     PUBLICATION = "publication"
     ANALYTICS_EXPORT = "analytics_export"
+    ALERT_EMAIL = "alert_email"
 
 
 # Text and image validation share "validation.run", so they share one cap (decided 11 Dec).
@@ -32,6 +34,7 @@ EVENT_CLASSES: Final[Mapping[str, JobClass]] = MappingProxyType(
         VALIDATION_RUN_EVENT: JobClass.VALIDATION,
         PUBLICATION_EVENT: JobClass.PUBLICATION,
         EXPORT_EVENT: JobClass.ANALYTICS_EXPORT,
+        ALERT_EMAIL_EVENT: JobClass.ALERT_EMAIL,
     }
 )
 
@@ -41,6 +44,7 @@ _CAPS: Final[Mapping[JobClass, Callable[[Settings], int]]] = MappingProxyType(
         JobClass.VALIDATION: lambda settings: settings.validation_max_concurrent_events,
         JobClass.PUBLICATION: lambda settings: settings.publication_max_concurrent_events,
         JobClass.ANALYTICS_EXPORT: lambda settings: settings.analytics_export_max_concurrent_events,
+        JobClass.ALERT_EMAIL: lambda settings: settings.alert_email_max_concurrent_events,
     }
 )
 

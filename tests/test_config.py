@@ -929,3 +929,77 @@ def test_the_enabled_video_list_keeps_its_order_and_must_hold_the_default() -> N
     assert _settings(video_model="b", video_models="a,b").enabled_video_models == ("a", "b")
     with pytest.raises(ValidationError, match="VIDEO_MODELS must include VIDEO_MODEL"):
         _settings(video_model="c", video_models="a,b")
+
+
+def test_alert_email_defaults_are_off_and_safe() -> None:
+    settings = _settings()
+    assert settings.alert_email_mode == "off"
+    assert settings.alert_email_from_address is None
+    assert settings.alert_email_timeout_seconds == 10
+    assert settings.alert_email_max_concurrent_events == 1
+    # A process that never sends email starts without a from address or web address.
+    assert settings.web_app_url is None
+
+
+def test_alert_email_live_needs_a_from_address_and_names_only_the_variable() -> None:
+    live: dict[str, Any] = {"alert_email_mode": "live", "web_app_url": "https://app.example.org"}
+    with pytest.raises(ValidationError, match="ALERT_EMAIL_FROM_ADDRESS is not set"):
+        _settings(**live)
+    # A blank value (as in .env.example) means unset, not an address of "".
+    with pytest.raises(ValidationError, match="ALERT_EMAIL_FROM_ADDRESS is not set"):
+        _settings(**live, alert_email_from_address="")
+    settings = _settings(**live, alert_email_from_address="Alerts@Example.org")
+    assert settings.alert_email_from_address == "alerts@example.org"
+
+
+def test_alert_email_live_needs_the_web_app_url() -> None:
+    with pytest.raises(ValidationError, match="WEB_APP_URL is not set"):
+        _settings(alert_email_mode="live", alert_email_from_address="alerts@example.org")
+
+
+def test_alert_email_off_needs_neither_address() -> None:
+    assert _settings(alert_email_mode="off", alert_email_from_address="").alert_email_mode == "off"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "Name <a@example.org>",
+        "a@example.org\r\nBcc: b@example.org",
+        "not-an-address",
+        "ü@example.org",
+    ],
+)
+def test_alert_email_from_address_must_be_one_plain_address(bad: str) -> None:
+    with pytest.raises(ValidationError, match="alert_email_from_address"):
+        _settings(alert_email_from_address=bad)
+
+
+def test_alert_email_timeout_must_be_below_the_lease_in_live_mode() -> None:
+    live: dict[str, Any] = {
+        "alert_email_mode": "live",
+        "alert_email_from_address": "alerts@example.org",
+        "web_app_url": "https://app.example.org",
+        "worker_lease_seconds": 30,
+    }
+    assert _settings(**live, alert_email_timeout_seconds=29).alert_email_timeout_seconds == 29
+    with pytest.raises(
+        ValidationError, match="ALERT_EMAIL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS"
+    ):
+        _settings(**live, alert_email_timeout_seconds=30)
+    # The default timeout fits the default lease.
+    assert _settings(**{**live, "worker_lease_seconds": 60}).alert_email_mode == "live"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("alert_email_timeout_seconds", 0),
+        ("alert_email_timeout_seconds", 61),
+        ("alert_email_max_concurrent_events", 0),
+        ("alert_email_max_concurrent_events", 101),
+    ],
+)
+def test_alert_email_limits_are_bounded(field: str, value: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: value})

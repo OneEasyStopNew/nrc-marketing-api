@@ -297,6 +297,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "post_insight_metrics": {"SELECT", "INSERT", "UPDATE"},
         # The same sync (NRC-70) opens, refreshes and resolves Meta policy alerts.
         "policy_alerts": {"SELECT", "INSERT", "UPDATE"},
+        # The alert emails (NRC-100): the worker reads who gets them; an owner script writes them.
+        "alert_recipients": {"SELECT"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }

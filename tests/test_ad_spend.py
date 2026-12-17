@@ -27,7 +27,7 @@ from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher
 from app.core.errors import AdSpendSyncLeaseLostError, AdSpendSyncRunningError
 from app.db.session import bind_tenant
-from app.models import Membership
+from app.models import Membership, SocialSetAdAccount
 from app.models.ad_spend import BudgetLevel, BudgetType, PacingState, SyncOutcome
 from app.services import meta_graph as meta_graph_module
 from app.services.ad_spend import (
@@ -45,6 +45,7 @@ from app.services.ad_spend import (
     sync_social_set,
     to_major,
 )
+from app.services.alert_emails import PacingAlerts, queue_ad_alerts
 from app.services.channel_accounts import MetaConfig, require_config
 from app.services.meta_graph import (
     HttpMetaGraph,
@@ -1126,6 +1127,179 @@ async def test_a_failing_alert_write_is_logged_and_the_spend_sync_still_succeeds
     )
 
 
+# ---- Alert emails queued by the sync (NRC-100)
+
+
+async def _queued(connection: AsyncConnection, tenant: UUID) -> list[dict[str, Any]]:
+    # The alert email events, most ads first (a test is one transaction, so created_at is the same
+    # for all of them), with the alerts' Meta ad ids for readable asserts.
+    rows = await owner_sql(
+        connection,
+        tenant,
+        "SELECT job_id, payload, (SELECT coalesce(jsonb_agg(a.meta_ad_id ORDER BY a.meta_ad_id),"
+        " '[]') FROM policy_alerts a WHERE e.payload->'policy_alert_ids' ? a.id::text) AS ads"
+        " FROM outbox_events e WHERE event_type = 'alert_email.send'",
+    )
+    assert all(row.job_id is None for row in rows)
+    return sorted(({**row.payload, "ads": row.ads} for row in rows), key=lambda e: -len(e["ads"]))
+
+
+def _spend_on_track(graph: FakeAdsGraph) -> None:
+    # The fake's usual $12.50 a day is ahead of a $50 budget early in the day: too little to be
+    # ahead at any hour, so these tests don't depend on when they run.
+    graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("0.50"), 90, 3, 0)
+
+
+async def test_one_email_is_queued_for_everything_new_in_a_sync_and_none_for_what_is_known(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    rejected = [_disapproved(f"1200000000005{n:02}", "policy: Rejected") for n in range(40)]
+    meta_graph.ads = [*AWARENESS_ADS, *rejected]
+    meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("80.00"), 9000, 300, 5)
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+
+    await _sync(client, auth, tenant, set_id, worker)
+    (queued,) = await _queued(connection, tenant)
+    assert (queued["kind"], queued["social_set_id"], queued["ad_account_id"]) == (
+        "ads",
+        set_id,
+        SANDBOX.account_id,
+    )
+    assert queued["ads"] == sorted(ad.ad_id for ad in rejected)
+    assert queued["meta_campaign_ids"] == [AWARENESS.campaign_id]
+
+    # The same ads and the same overspend an hour later: nothing new, no email.
+    await _sync(client, auth, tenant, set_id, worker)
+    assert len(await _queued(connection, tenant)) == 1
+
+    # One more rejected ad: the next email names only that one.
+    meta_graph.ads = [*meta_graph.ads, _disapproved("120000000000599", "policy: Rejected")]
+    await _sync(client, auth, tenant, set_id, worker)
+    _, second = await _queued(connection, tenant)
+    assert (second["ads"], second["meta_campaign_ids"]) == (["120000000000599"], [])
+
+
+async def test_a_reopened_alert_is_emailed_again_and_a_resolved_one_is_not(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    _spend_on_track(meta_graph)
+    ad = _disapproved("120000000000401", "policy: Rejected")
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    counts = []
+    for status in ("DISAPPROVED", "ACTIVE", "DISAPPROVED"):
+        meta_graph.ads = [*AWARENESS_ADS, replace(ad, effective_status=status)]
+        await _sync(client, auth, tenant, set_id, worker)
+        counts.append(len(await _queued(connection, tenant)))
+
+    assert counts == [1, 1, 2]
+
+
+async def test_two_social_sets_on_one_ad_account_email_a_rejected_ad_once(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    _spend_on_track(meta_graph)
+    meta_graph.ads = [*AWARENESS_ADS, _disapproved("120000000000404", "policy: Rejected")]
+    tenant = world.a.tenant_id
+    for _ in range(2):
+        await _sync(client, auth, tenant, await _bound_set(client, auth, tenant), worker)
+
+    (queued,) = await _queued(connection, tenant)
+    assert queued["ads"] == ["120000000000404"]
+
+
+async def test_a_campaign_flipping_ahead_of_budget_is_emailed_once_a_day_and_over_budget_always(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    settings: list[Settings],
+) -> None:
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+
+    async def sync_at(now: datetime, spend: str) -> int:
+        meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal(spend), 9000, 300, 5)
+        await owner_sql(
+            connection,
+            tenant,
+            "UPDATE ad_spend_syncs SET next_attempt_at = NULL, last_synced_at = NULL"
+            " WHERE social_set_id = :s RETURNING social_set_id",
+            {"s": set_id},
+        )
+        result = await _direct_sync(sessions, tenant, set_id, meta_graph, settings[0], now)
+        assert result.outcome is SyncOutcome.SUCCEEDED
+        return len(await _queued(connection, tenant))
+
+    # $50 a day. At noon $49 is ahead and $1 is on track; more than $50 is over budget.
+    noon = datetime(2026, 12, 14, 17, 0, tzinfo=UTC)
+    assert await sync_at(noon, "49.00") == 1
+    assert await sync_at(noon + timedelta(hours=1), "1.00") == 1
+    assert await sync_at(noon + timedelta(hours=2), "49.00") == 1
+    assert await sync_at(noon + timedelta(hours=3), "51.00") == 2
+    # A day after the last email, running ahead again is news.
+    assert await sync_at(noon + timedelta(hours=26), "1.00") == 2
+    assert await sync_at(noon + timedelta(hours=27), "49.00") == 3
+
+
+async def test_a_failing_email_queue_keeps_the_sync_and_the_alert_and_the_next_sync_queues_it(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _spend_on_track(meta_graph)
+
+    async def failing(
+        db: AsyncSession, account: SocialSetAdAccount, pacing: PacingAlerts, now: datetime
+    ) -> bool:
+        # After the claim, so the savepoint must undo it.
+        await queue_ad_alerts(db, account, pacing, now)
+        await db.execute(text("SELECT 1 / 0"))
+        return True
+
+    meta_graph.ads = [*AWARENESS_ADS, _disapproved("120000000000405", "policy: Rejected")]
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.services.ad_spend.queue_ad_alerts", failing)
+        with caplog.at_level(logging.ERROR, logger="app.services.ad_spend"):
+            freshness = await _sync(client, auth, tenant, set_id, worker)
+
+    assert freshness["last_outcome"] == SyncOutcome.SUCCEEDED
+    assert len(await _policy_alerts(connection, tenant)) == 1
+    assert await _queued(connection, tenant) == []
+    assert any(
+        "alert email not queued" in r.getMessage() and "sqlstate=22012" in r.getMessage()
+        for r in caplog.records
+    )
+
+    await _sync(client, auth, tenant, set_id, worker)
+    (queued,) = await _queued(connection, tenant)
+    assert queued["ads"] == ["120000000000405"]
+
+
 async def test_no_alert_opens_for_ads_meta_does_not_disapprove(
     client: httpx.AsyncClient,
     connection: AsyncConnection,
@@ -1158,8 +1332,11 @@ async def test_the_ads_listing_reads_metas_review_feedback_as_short_reasons() ->
             "effective_status": "DISAPPROVED",
             "ad_review_feedback": {
                 "global": {"policy": "Health claims", "number": 7, "long": long_reason},
-                # Only text is kept: nested objects and lists are dropped.
-                "placement_specific": {"facebook": {"nested": "x"}, "story": ["x"]},
+                # Reasons for one platform only are nested under its name; other shapes are dropped.
+                "placement_specific": {
+                    "facebook": {"Alcohol": "Not allowed here", "number": 7},
+                    "story": ["x"],
+                },
                 "ignored": "not a group",
             }
             | {f"group{n}": {f"reason{n}": "text"} for n in range(12)},
@@ -1183,6 +1360,7 @@ async def test_the_ads_listing_reads_metas_review_feedback_as_short_reasons() ->
     assert len(rejected.reasons) == 10
     assert rejected.reasons[0] == "policy: Health claims"
     assert rejected.reasons[1] == f"long: {long_reason}"[:300]
+    assert rejected.reasons[2] == "facebook: Alcohol: Not allowed here"
     assert plain_ad.reasons == ()
 
 

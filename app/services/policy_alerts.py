@@ -86,6 +86,10 @@ async def record_disapprovals(
                     "dismissed_at": case((was_resolved, None), else_=PolicyAlert.dismissed_at),
                     "dismissed_by": case((was_resolved, None), else_=PolicyAlert.dismissed_by),
                     "resolved_at": None,
+                    # A reopened alert is emailed again (NRC-100, app.services.alert_emails).
+                    "email_queued_at": case(
+                        (was_resolved, None), else_=PolicyAlert.email_queued_at
+                    ),
                 },
             )
         )

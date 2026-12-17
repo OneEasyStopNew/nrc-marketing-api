@@ -108,6 +108,7 @@ from app.schemas.ad_spend import (
 )
 from app.services import recruitment_figures
 from app.services.account_access import record_event
+from app.services.alert_emails import PacingAlerts, queue_ad_alerts
 from app.services.channel_accounts import PUBLISHABLE
 from app.services.meta_ads import READ_SCOPE
 from app.services.meta_graph import (
@@ -837,11 +838,12 @@ async def _pacing_event(
     campaign_id: str,
     before: PacingState | None,
     pacing: Pacing,
-) -> None:
+) -> bool:
+    # Records a change into, between or out of the alert states. True when it is an alert now.
     was_alert = before in ALERT_STATES
     is_alert = pacing.state in ALERT_STATES
     if pacing.state == before or not (was_alert or is_alert):
-        return
+        return False
     action = AccessEventAction.AD_PACING_ALERT if is_alert else AccessEventAction.AD_PACING_CLEARED
     details: dict[str, object] = {
         "ad_account_id": account.ad_account_id,
@@ -872,6 +874,7 @@ async def _pacing_event(
         pacing.state.value,
         pacing.ratio,
     )
+    return is_alert
 
 
 @dataclass(frozen=True, slots=True)
@@ -1011,13 +1014,15 @@ async def _upsert_campaigns(
     today: LocalDay,
     now: datetime,
     settings: Settings,
-) -> int:
+) -> tuple[int, PacingAlerts]:
+    # Returns how many campaigns are in an alert state, and which ones entered one now.
     before = await _previous_pacing(db, account)
     today_spend: dict[str, Decimal] = {}
     for day in report.campaign_days:
         if day.day == today.day:
             today_spend[day.object_id] = today_spend.get(day.object_id, Decimal(0)) + day.spend
     alerts = 0
+    entered = PacingAlerts()
     rows: list[dict[str, object]] = []
     for campaign in report.campaigns:
         budget = campaign_budget(campaign, source.ad_sets, account.currency, report.delivered_today)
@@ -1039,9 +1044,10 @@ async def _upsert_campaigns(
             tolerance_pct=settings.ad_pacing_tolerance_pct,
         )
         alerts += pacing.state in ALERT_STATES
-        await _pacing_event(
+        if await _pacing_event(
             db, account, campaign, campaign.campaign_id, before.get(campaign.campaign_id), pacing
-        )
+        ):
+            entered.add(campaign.campaign_id, pacing.state)
         rows.append(
             {
                 "id": uuid4(),
@@ -1081,7 +1087,7 @@ async def _upsert_campaigns(
             )
         )
     await _not_listed(db, account, {c.campaign_id for c in report.campaigns}, before, now)
-    return alerts
+    return alerts, entered
 
 
 async def _not_listed(
@@ -1128,6 +1134,24 @@ def coverage(first: date | None, last: date | None, window: tuple[date, date]) -
     return min(since, first), max(until, last)
 
 
+async def _queue_alert_email(
+    db: AsyncSession, account: SocialSetAdAccount, entered: PacingAlerts, now: datetime
+) -> None:
+    # NRC-100: what is new in this sync, as one email. Its own savepoint, like the alerts: a
+    # failure is logged and the sync goes on. Rejected ads stay unclaimed then, so the next sync
+    # queues them; a pacing change is only in the app (it is a change of this sync).
+    try:
+        async with db.begin_nested():
+            await queue_ad_alerts(db, account, entered, now)
+    except SQLAlchemyError as error:
+        logger.exception(
+            "alert email not queued tenant=%s social_set=%s sqlstate=%s",
+            account.tenant_id,
+            account.social_set_id,
+            getattr(getattr(error, "orig", None), "sqlstate", None),
+        )
+
+
 async def _store(
     db: AsyncSession,
     account: SocialSetAdAccount,
@@ -1141,7 +1165,7 @@ async def _store(
 ) -> SyncResult:
     sync = await _fence(db, account.tenant_id, account.social_set_id, lease)
     unique = _deduplicated(report, today.day)
-    alerts = await _upsert_campaigns(db, account, unique, report, today, now, settings)
+    alerts, entered = await _upsert_campaigns(db, account, unique, report, today, now, settings)
     await _upsert_ads(db, account, unique.ads, now)
     # Same transaction as the ads, so an alert never exists for an ad the sync did not store. A
     # savepoint keeps a failing alert write from failing the spend sync; the error is logged.
@@ -1155,6 +1179,7 @@ async def _store(
             account.social_set_id,
             getattr(getattr(error, "orig", None), "sqlstate", None),
         )
+    await _queue_alert_email(db, account, entered, now)
     await _replace_metrics(db, account, unique, window, now)
     sync.synced_from_date, sync.synced_to_date = coverage(
         sync.synced_from_date, sync.synced_to_date, window
