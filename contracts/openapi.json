@@ -29963,7 +29963,8 @@
             "description": "Where the content is meant to run."
           },
           "post_format": {
-            "$ref": "#/components/schemas/PostFormat"
+            "$ref": "#/components/schemas/PostFormat",
+            "description": "With a video, the stored format follows the video's shape: short_video when it is 9:16, otherwise feed_image (until feed video formats exist)."
           },
           "caption": {
             "anyOf": [
