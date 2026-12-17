@@ -66,6 +66,7 @@ from app.models import (
 )
 from app.models.enums import (
     Channel,
+    CheckName,
     CheckType,
     ExecutionState,
     Language,
@@ -1052,7 +1053,7 @@ async def graph_rules(
     )
     rows = {(row.rule_id, row.rule_version): row for row in stored.rules}
     # Not part of the evidence response (the contract the web client reads): read here.
-    violations = await _violation_outcomes(db, tenant_id, policy.policy_bundle_id, rows)
+    stored_checks = await _stored_checks(db, tenant_id, policy.policy_bundle_id, rows)
     selected_rules = []
     for selected in chosen:
         row = rows.get((selected.rule_id, selected.rule_version))
@@ -1070,6 +1071,7 @@ async def graph_rules(
                 exact_wording=row.exact_wording,
                 prohibited_phrases=tuple(row.prohibited_phrases),
             )
+        checked = stored_checks.get((selected.rule_id, selected.rule_version), _NO_STORED_CHECK)
         selected_rules.append(
             rules.GraphRule(
                 rule_id=selected.rule_id,
@@ -1081,19 +1083,29 @@ async def graph_rules(
                 source=source,
                 check_type=selected.check_type,
                 content=content,
-                violation_outcome=violations.get(
-                    (selected.rule_id, selected.rule_version), ViolationOutcome.FAIL
-                ),
+                violation_outcome=checked.violation_outcome,
+                check_name=checked.check_name,
             )
         )
     return selected_rules
 
 
-async def _violation_outcomes(
+@dataclass(frozen=True, slots=True)
+class _StoredCheck:
+    # How a stored rule is checked beyond its content: what a violation becomes (the bundle's
+    # on_violation) and the computed check it names (NRC-7).
+    violation_outcome: ViolationOutcome
+    check_name: CheckName | None
+
+
+# A selected rule with no stored row: FAIL on violation and no named check (it is not checked).
+_NO_STORED_CHECK: Final = _StoredCheck(ViolationOutcome.FAIL, None)
+
+
+async def _stored_checks(
     db: AsyncSession, tenant_id: UUID, bundle_id: UUID, rows: Mapping[tuple[str, int], object]
-) -> dict[tuple[str, int], ViolationOutcome]:
-    # What a violation of each rule becomes (the bundle's on_violation); one query for the rules
-    # that were selected, none when no rule has a stored row.
+) -> dict[tuple[str, int], _StoredCheck]:
+    # One query for the rules that were selected, none when no rule has a stored row.
     if not rows:
         return {}
     found = await db.execute(
@@ -1101,13 +1113,17 @@ async def _violation_outcomes(
             PolicyRuleRecord.rule_id,
             PolicyRuleRecord.rule_version,
             PolicyRuleRecord.violation_outcome,
+            PolicyRuleRecord.check_name,
         ).where(
             PolicyRuleRecord.tenant_id == tenant_id,
             PolicyRuleRecord.policy_bundle_id == bundle_id,
             PolicyRuleRecord.rule_id.in_({rule_id for rule_id, _ in rows}),
         )
     )
-    return {(rule_id, version): outcome for rule_id, version, outcome in found}
+    return {
+        (rule_id, version): _StoredCheck(outcome, check_name)
+        for rule_id, version, outcome, check_name in found
+    }
 
 
 def new_run(

@@ -639,6 +639,46 @@ class CheckType(StrEnum):
     IRB_FLAG = "irb_flag"
 
 
+class CheckName(StrEnum):
+    """The computed check a rule runs, beyond its phrases, wording and model check (NRC-7).
+
+    A rule names its check, so a new or renamed rule is checked without a code change. Only checks
+    the code has are members: a new name ships with its code. A rule with no check name is checked
+    by its phrases, its exact wording and, for semantic rules, the model. Rules stored before this
+    field (bundle 1.2.0 and earlier, the demo seed) resolve by rule id in
+    app.services.rules.LEGACY_CHECK_NAMES.
+    """
+
+    # The study's required disclosures, each verbatim (the bundle's FACT-02).
+    REQUIRED_WORDING = "REQUIRED_WORDING"
+    # "Research study" and "voluntary" both present (the demo seed's REC-07).
+    RESEARCH_AND_VOLUNTARY = "RESEARCH_AND_VOLUNTARY"
+    # Age ranges and payment against the study snapshot (the demo seed's REC-08).
+    AGES_AND_PAYMENT = "AGES_AND_PAYMENT"
+    # Ages, payment and the sites a text names (the bundle's FACT-01).
+    STUDY_FACTS = "STUDY_FACTS"
+    # Every URL and email in the text is the study's contact_url (CTRL-01).
+    CONTACT_MATCH = "CONTACT_MATCH"
+    # The study snapshot records what the other rules rely on (CTX-01).
+    SNAPSHOT_COMPLETE = "SNAPSHOT_COMPLETE"
+    # The post's language is enabled and approved for the study (FED-11).
+    POST_LANGUAGE = "POST_LANGUAGE"
+    # Checked on suggested corrections in the suggestion job, not in a validation run (FACT-03).
+    SUGGESTION_ONLY = "SUGGESTION_ONLY"
+
+
+# Check types that never run a computed check: a person attests the rule, or it only raises the
+# IRB flag. A check name on such a rule would judge posts the rule never meant code to judge.
+NO_CHECK_NAME_TYPES: Final = frozenset({CheckType.MANUAL_ATTESTATION, CheckType.IRB_FLAG})
+CHECK_NAME_NOT_ALLOWED: Final = (
+    "A {check_type} rule runs no computed check, so it takes no check name."
+)
+
+
+def check_name_fits(check_type: CheckType, check_name: CheckName | None) -> bool:
+    return check_name is None or check_type not in NO_CHECK_NAME_TYPES
+
+
 class IndexBuildState(StrEnum):
     BUILDING = "BUILDING"
     READY = "READY"

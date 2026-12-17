@@ -30,6 +30,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.models.enums import (
+    CheckName,
     CheckType,
     Gate,
     IndexBuildState,
@@ -256,6 +257,9 @@ class PolicyRuleRecord(Base):
     severity: Mapped[Severity] = mapped_column(enum_column(Severity))
     mandatory: Mapped[bool]
     check_type: Mapped[CheckType] = mapped_column(enum_column(CheckType))
+    # The computed check the rule runs (NRC-7). NULL: phrases, wording and the model only, or a
+    # rule stored before the field, which resolves by rule id (rules.LEGACY_CHECK_NAMES).
+    check_name: Mapped[CheckName | None] = mapped_column(enum_column(CheckName))
     # What a violation of this rule becomes (bundle outcome_policy.on_violation); FAIL for rules
     # written in the editor.
     violation_outcome: Mapped[ViolationOutcome] = mapped_column(

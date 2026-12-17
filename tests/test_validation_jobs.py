@@ -20,7 +20,13 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ValidationJobError
 from app.main import create_app
 from app.models import Job, ValidationRun
-from app.models.enums import ExecutionState, JudgeFailure, ModelCheckFailure, PolicyLanguage
+from app.models.enums import (
+    CheckName,
+    ExecutionState,
+    JudgeFailure,
+    ModelCheckFailure,
+    PolicyLanguage,
+)
 from app.services import judging, rules, validation_jobs, validations
 from app.services.jobs import RUN_EVENT, transition
 from app.services.policy_context import AuroraPolicyContextProvider
@@ -907,3 +913,51 @@ async def _run(
     client: httpx.AsyncClient, auth: AuthHeaders, tenant_id: UUID, run_id: str
 ) -> httpx.Response:
     return await client.get(f"{API}/validations/{run_id}", headers=auth("creator-a", tenant_id))
+
+
+def _facts_rule_named(check_name: CheckName | None) -> PolicyGraphImport:
+    # The synthetic graph with a stored check name on REC-08. Without one, REC-08 runs its
+    # legacy check (ages and payment); with CONTACT_MATCH it runs the contact check instead
+    # (NRC-7 check names). The bundle's rule ids stay as they are.
+    base = load_synthetic_graph()
+    return base.model_copy(
+        update={
+            "rules": [
+                rule.model_copy(update={"check_name": check_name})
+                if rule.rule_id == "REC-08"
+                else rule
+                for rule in base.rules
+            ]
+        }
+    )
+
+
+# No age range or payment, so REC-08's legacy check finds nothing; a contact that is not the
+# study's, so the contact check does.
+OTHER_CONTACT = f"{CLEAN_PROMPT} Apply at https://evil.example today."
+
+
+@pytest.mark.parametrize(
+    ("graph", "result"),
+    [
+        (_facts_rule_named(CheckName.CONTACT_MATCH), "FAIL"),
+        (_facts_rule_named(None), "PASS"),
+    ],
+)
+async def test_a_stored_check_name_decides_which_check_a_rule_runs(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    result: str,
+) -> None:
+    # Only the stored check name differs between the two cases, and it flips REC-08's result.
+    _, run_id = await _queued(client, auth, world, prompt=OTHER_CONTACT)
+
+    await _work(sessions)
+    done = await _read(client, auth, world, run_id)
+
+    by_rule = {item["rule_id"]: item["result"] for item in done["rule_results"]}
+    assert (done["state"], by_rule["REC-08"]) == ("SUCCEEDED", result)
+    if result == "FAIL":
+        assert done["outcome"] == "FAIL"

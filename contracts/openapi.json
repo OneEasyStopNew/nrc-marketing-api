@@ -17065,7 +17065,7 @@
           "policy"
         ],
         "summary": "Edit a rule; its node goes back to PROPOSED for review",
-        "description": "rule_record_id in the path is PolicyRuleRead.id, not the rule code.",
+        "description": "rule_record_id in the path is PolicyRuleRead.id, not the rule code. A check_name on a manual_attestation or irb_flag rule is refused: 422 when check_type is sent with it, 409 POLICY_ITEM_INVALID with details.check_type when the rule already has that check type.",
         "operationId": "update_policy_rule",
         "security": [
           {
@@ -29098,6 +29098,17 @@
           "check_type": {
             "$ref": "#/components/schemas/CheckType"
           },
+          "check_name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null for a rule checked only by its phrases, wording and, if semantic, the model."
+          },
           "exact_wording": {
             "anyOf": [
               {
@@ -29935,6 +29946,21 @@
           "INDEX_STALE"
         ],
         "title": "CheckCode"
+      },
+      "CheckName": {
+        "type": "string",
+        "enum": [
+          "REQUIRED_WORDING",
+          "RESEARCH_AND_VOLUNTARY",
+          "AGES_AND_PAYMENT",
+          "STUDY_FACTS",
+          "CONTACT_MATCH",
+          "SNAPSHOT_COMPLETE",
+          "POST_LANGUAGE",
+          "SUGGESTION_ONLY"
+        ],
+        "title": "CheckName",
+        "description": "The computed check a rule runs, beyond its phrases, wording and model check (NRC-7).\n\nA rule names its check, so a new or renamed rule is checked without a code change. Only checks\nthe code has are members: a new name ships with its code. A rule with no check name is checked\nby its phrases, its exact wording and, for semantic rules, the model. Rules stored before this\nfield (bundle 1.2.0 and earlier, the demo seed) resolve by rule id in\napp.services.rules.LEGACY_CHECK_NAMES."
       },
       "CheckType": {
         "type": "string",
@@ -39870,6 +39896,17 @@
           "check_type": {
             "$ref": "#/components/schemas/CheckType"
           },
+          "check_name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null for a rule checked only by its phrases, wording and, if semantic, the model."
+          },
           "node": {
             "$ref": "#/components/schemas/PolicyNodeRead"
           },
@@ -44079,6 +44116,17 @@
           "check_type": {
             "$ref": "#/components/schemas/CheckType"
           },
+          "check_name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null for a rule checked only by its phrases, wording and, if semantic, the model."
+          },
           "text": {
             "type": "string",
             "maxLength": 20000,
@@ -44409,6 +44457,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CheckType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckName"
               },
               {
                 "type": "null"

@@ -57,6 +57,7 @@ from app.core.errors import (
 from app.core.media_types import VIDEO_EXTENSIONS
 from app.models import Asset, Creative, Job, MediaUpload
 from app.models.enums import (
+    CheckName,
     ExecutionState,
     ModelCheckFailure,
     ValidationInputKind,
@@ -909,7 +910,7 @@ async def _check(
                 # The disclosure check runs whenever the study requires wording; it settles
                 # the bundle's disclosure rule (not a wording match in the video's text) and a
                 # shortfall makes it stricter (_assemble).
-                checked_elsewhere=frozenset({rules.BUNDLE_DISCLOSURE_RULE_ID})
+                checked_elsewhere=rules.rules_naming(selected, {CheckName.REQUIRED_WORDING})
                 if _required_wordings(ctx)
                 else frozenset(),
                 post=rules.PostContext.of(
@@ -1085,7 +1086,7 @@ def _assemble(
     check = _disclosure_check(ctx, evidence)
     if check is not None:
         evaluation = apply_disclosure_check(
-            evaluation, check, infos, rules.VIDEO_DISCLOSURE_RULE_IDS
+            evaluation, check, infos, rules.video_disclosure_rule_ids(infos)
         )
     checkpoint = evidence.ocr.checkpoint
     coverage = build_coverage(

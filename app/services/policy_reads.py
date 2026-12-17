@@ -223,6 +223,7 @@ async def list_rules(
             severity=rule.severity,
             mandatory=rule.mandatory,
             check_type=rule.check_type,
+            check_name=rule.check_name,
             node=PolicyNodeRead.model_validate(node),
             wordings=wordings.get(rule.id, []),
         )

@@ -45,6 +45,7 @@ from app.models import (
     PolicySourceClause,
 )
 from app.models.enums import (
+    CHECK_NAME_NOT_ALLOWED,
     REASON_REQUIRED_COMMANDS,
     BundleLifecycleState,
     CheckCode,
@@ -58,6 +59,7 @@ from app.models.enums import (
     StudyWordingSource,
     ValidationInputKind,
     WordingKind,
+    check_name_fits,
 )
 from app.schemas.policies import MAX_RULES_PER_BUNDLE, PolicyRule
 from app.schemas.policy_admin import (
@@ -731,7 +733,7 @@ async def add_rule(
     await _node_key_free(db, bundle, body.rule_id)
     await _rule_id_free(db, bundle, body.rule_id)
     rule_fields = {"rule_id", "rule_version", "title", "requirement", "gate", "severity"}
-    rule_fields |= {"mandatory", "check_type"}
+    rule_fields |= {"mandatory", "check_type", "check_name"}
     node_values = body.model_dump(exclude=rule_fields)
     node = PolicyNode(
         id=uuid4(),
@@ -776,6 +778,11 @@ async def update_rule(
     await _room_to_revive(db, bundle, node, max_items)
     for name, value in _changes(body).items():
         setattr(rule, name, value)
+    if not check_name_fits(rule.check_type, rule.check_name):
+        raise PolicyItemInvalidError(
+            CHECK_NAME_NOT_ALLOWED.format(check_type=rule.check_type.value),
+            details={"check_type": rule.check_type.value},
+        )
     _back_to_proposed(node)
     await _finish(
         db,

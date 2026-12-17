@@ -311,6 +311,7 @@ def _rule(
         severity=rule.severity,
         mandatory=rule.mandatory,
         check_type=rule.check_type,
+        check_name=rule.check_name,
         exact_wording=rule.exact_wording,
         prohibited_phrases=list(rule.prohibited_phrases),
         applicability=_applicability(node),

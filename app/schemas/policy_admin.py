@@ -8,10 +8,12 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, StringConstraints, model_validator
 
 from app.models.enums import (
+    CHECK_NAME_NOT_ALLOWED,
     REASON_REQUIRED_COMMANDS,
     BundleLifecycleState,
     Channel,
     CheckCode,
+    CheckName,
     CheckType,
     Command,
     ExtractionCode,
@@ -30,6 +32,7 @@ from app.models.enums import (
     StudyWordingSource,
     ValidationInputKind,
     WordingKind,
+    check_name_fits,
 )
 from app.models.policy_graph import (
     NODE_KEY_PATTERN,
@@ -146,8 +149,19 @@ class RuleCreate(Applicability):
     severity: Severity
     mandatory: bool
     check_type: CheckType
+    check_name: CheckName | None = Field(
+        default=None,
+        description="The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null "
+        "for a rule checked only by its phrases, wording and, if semantic, the model.",
+    )
     text: Text = Field(description="The rule as it reads in the policy; searched by retrieval.")
     language: PolicyLanguage = PolicyLanguage.EN
+
+    @model_validator(mode="after")
+    def _check_name_fits(self) -> Self:
+        if not check_name_fits(self.check_type, self.check_name):
+            raise ValueError(CHECK_NAME_NOT_ALLOWED.format(check_type=self.check_type.value))
+        return self
 
 
 class RuleUpdate(RequestModel):
@@ -158,10 +172,15 @@ class RuleUpdate(RequestModel):
     severity: Severity | None = None
     mandatory: bool | None = None
     check_type: CheckType | None = None
+    # null removes the rule's check name.
+    check_name: CheckName | None = None
 
     @model_validator(mode="after")
     def _nothing_cleared(self) -> Self:
-        _check_not_cleared(self, frozenset())
+        _check_not_cleared(self, frozenset({"check_name"}))
+        # Both sent: checked here (422); one against the stored other: by the service (409).
+        if self.check_type is not None and not check_name_fits(self.check_type, self.check_name):
+            raise ValueError(CHECK_NAME_NOT_ALLOWED.format(check_type=self.check_type.value))
         return self
 
 
@@ -386,6 +405,11 @@ class PolicyRuleRead(ApiModel):
     severity: Severity
     mandatory: bool
     check_type: CheckType
+    check_name: CheckName | None = Field(
+        default=None,
+        description="The computed check the rule runs (REQUIRED_WORDING, STUDY_FACTS, ...); null "
+        "for a rule checked only by its phrases, wording and, if semantic, the model.",
+    )
     node: PolicyNodeRead
     wordings: list[PolicyWordingRead]
 
