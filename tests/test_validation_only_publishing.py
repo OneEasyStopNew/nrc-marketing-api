@@ -253,6 +253,7 @@ async def test_a_passing_checked_post_is_listed_and_sent_through_the_review_queu
     assert (draft["creative_kind"], draft["version"], draft["has_image"]) == (KIND, 1, True)
     assert (draft["validation"], draft["review"]) == ("PASS", "PENDING")
     assert draft["prompt_preview"] == CAPTION[:80]
+    assert draft["caption_preview"] == CAPTION[:80]
     # Waiting for its first decision, with the report as its check.
     assert (entry["approval_id"], entry["state"]) == (f"{creative}:v1", "PENDING")
     assert (entry["creative_kind"], entry["prompt"], entry["is_own"]) == (KIND, "", False)

@@ -164,6 +164,10 @@ class DraftSummary(ApiModel):
         description="The first 80 characters of the current prompt; of the caption for a "
         "client_creative, which has no prompt."
     )
+    caption_preview: str | None = Field(
+        description="The first 80 characters of the current version's caption; null when it has "
+        "none."
+    )
     updated_at: datetime
     created_at: datetime
     created_by: str = Field(description="Token subject of who created the draft.")

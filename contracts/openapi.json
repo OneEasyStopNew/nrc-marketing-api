@@ -32769,6 +32769,18 @@
             "title": "Prompt Preview",
             "description": "The first 80 characters of the current prompt; of the caption for a client_creative, which has no prompt."
           },
+          "caption_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption Preview",
+            "description": "The first 80 characters of the current version's caption; null when it has none."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",
@@ -32804,6 +32816,7 @@
           "study_title",
           "version",
           "prompt_preview",
+          "caption_preview",
           "updated_at",
           "created_at",
           "created_by",

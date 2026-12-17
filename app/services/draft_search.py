@@ -61,6 +61,8 @@ from app.services.validation_only import versions as client_versions
 
 # The web app's DraftSummary shows this much of the prompt (code points, as Postgres left()).
 PROMPT_PREVIEW_CHARS: Final = 80
+# The web app's row title: the caption's first characters (code points, as Postgres left()).
+CAPTION_PREVIEW_CHARS: Final = 80
 
 
 async def search_drafts(
@@ -128,6 +130,9 @@ def _generated(scope: StatusScope, studies: CTE) -> Select[*tuple[object, ...]]:
             Study.title.label("study_title"),
             Creative.current_version.label("version"),
             func.left(CreativeVersion.prompt, PROMPT_PREVIEW_CHARS).label("prompt_preview"),
+            func.left(func.nullif(CreativeVersion.caption, ""), CAPTION_PREVIEW_CHARS).label(
+                "caption_preview"
+            ),
             Creative.updated_at,
             Creative.created_at,
             Creative.created_by,
@@ -138,6 +143,7 @@ def _generated(scope: StatusScope, studies: CTE) -> Select[*tuple[object, ...]]:
             current_asset_id().is_not(None).label("has_image"),
             # Searched, not returned.
             CreativeVersion.prompt,
+            func.coalesce(CreativeVersion.caption, "").label("caption"),
             Membership.display_name.label("created_by_name"),
         )
         .join(
@@ -198,6 +204,7 @@ def _client(scope: StatusScope, studies: CTE) -> Select[*tuple[object, ...]]:
             Study.title.label("study_title"),
             ClientCreative.current_version.label("version"),
             func.left(caption, PROMPT_PREVIEW_CHARS).label("prompt_preview"),
+            func.left(func.nullif(caption, ""), CAPTION_PREVIEW_CHARS).label("caption_preview"),
             ClientCreative.updated_at,
             ClientCreative.created_at,
             ClientCreative.created_by,
@@ -207,6 +214,7 @@ def _client(scope: StatusScope, studies: CTE) -> Select[*tuple[object, ...]]:
             ).label("review"),
             has_image.label("has_image"),
             caption.label("prompt"),
+            caption.label("caption"),
             Membership.display_name.label("created_by_name"),
         )
         .join(
@@ -260,6 +268,7 @@ def _filters(drafts: Subquery, query: DraftQuery) -> list[ColumnElement[bool]]:
                 query.q,
                 (
                     drafts.c.prompt,
+                    drafts.c.caption,
                     drafts.c.study_title,
                     drafts.c.created_by,
                     drafts.c.created_by_name,

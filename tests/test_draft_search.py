@@ -243,6 +243,31 @@ async def test_search_words_match_the_brief_study_and_creator_literally(
     assert await ids("'; DROP TABLE creatives; --") == set()
 
 
+async def test_each_row_carries_a_short_caption_and_search_looks_inside_it(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    a = world.a
+    long_caption = "Taking part is voluntary. " * 6 + "Ask the study team about 50%_extras."
+    async with owner_session(connection, a.tenant_id) as db:
+        short = await add_draft(db, a, prompt="Brief one.", caption="Taking part is voluntary.")
+        long = await add_draft(db, a, prompt="Brief two.", caption=long_caption)
+        bare = await add_draft(db, a, prompt="Brief three.")
+
+    rows = _by_id(await _search(client, auth, a.tenant_id))
+    assert rows[str(short)]["caption_preview"] == "Taking part is voluntary."
+    assert rows[str(long)]["caption_preview"] == long_caption[:80]
+    assert len(rows[str(long)]["caption_preview"]) == 80
+    assert rows[str(bare)]["caption_preview"] is None
+
+    async def ids(q: str) -> set[str]:
+        return {row["id"] for row in (await _search(client, auth, a.tenant_id, q=q))["items"]}
+
+    # A caption word the brief does not have, past the 80-character preview, matched literally.
+    assert await ids("voluntary") == {str(short), str(long)}
+    assert await ids("50%_extras") == {str(long)}
+    assert await ids("50%x") == set()
+
+
 async def test_sorts_with_id_tiebreak_and_pages_with_a_total(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:

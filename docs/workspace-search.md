@@ -59,8 +59,8 @@ while it checked what the version holds (same content hash):
 ## Drafts: `POST /creatives/search`
 
 Filters: `validation[]`, `review[]`, `study_id`, `created_by` (token subject), `updated_from`,
-`updated_to`, `created_from`, `created_to`, `q` (the current prompt, the study title, the
-creator's subject or display name). Sort: `updated_at`, `created_at`, `prompt_preview`.
+`updated_to`, `created_from`, `created_to`, `q` (the current prompt, the current caption, the study
+title, the creator's subject or display name). Sort: `updated_at`, `created_at`, `prompt_preview`.
 `counts`: drafts matching every filter except `validation`, per check result (results with no
 draft are left out).
 
@@ -69,6 +69,7 @@ draft are left out).
 | `id`, `study_id`, `version` | the creative and its current version |
 | `study_title` | the study's current title |
 | `prompt_preview` | first 80 characters of the current version's prompt |
+| `caption_preview` | first 80 characters of the current version's caption; `null` when it has none |
 | `created_at`, `updated_at`, `created_by` | the creative row (`created_by` is the token subject) |
 | `has_image` | the current version has a generated image (as `asset_id` on `GET /creatives/{id}`) |
 | `validation` | below |

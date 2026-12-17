@@ -47,6 +47,7 @@ DRAFT_SUMMARY: Final = {
     "study_title": Field("string"),
     "version": Field("int"),
     "prompt_preview": Field("string"),
+    "caption_preview": Field("string", nullable=True),
     "updated_at": Field("datetime"),
     "created_at": Field("datetime", optional=True),
     "created_by": Field("string"),
