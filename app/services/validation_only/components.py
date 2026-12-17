@@ -359,9 +359,9 @@ class CrossMediaValidator:
     (rules.evaluate_graph_rules_across): a prohibited phrase or study fact split across two
     texts, and age ranges that differ between texts. Rules come from the policy context gathered
     for the texts together (NRC-5), as for the caption; without it the legacy rules decide and
-    it can't pass. Disclosure rules are left out: the disclosures component judges them (FACT-02 on
-    the caption alone, the legacy REC-07 on the caption or an image). A semantic rule needs a model check,
-    which does not run in the request, so then it needs review.
+    it can't pass. Disclosure rules are left out: the disclosures component judges them (FACT-02
+    on the caption alone, the legacy REC-07 on the caption or an image). A semantic rule needs a
+    model check, which does not run in the request, so then it needs review.
 
     Never a pass on text not read: an image still being checked keeps it PENDING, one whose text
     was not read makes it EXTRACTION_FAILED (or that image's status) unless a FAIL was found,
