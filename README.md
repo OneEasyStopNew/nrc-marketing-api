@@ -591,6 +591,10 @@ checksums first. The go-live version is v1.2.0 (`scripts/data/nrc-ipb-bundle-v1.
 (v1.0 plus IRB-01) with the `video` input on the rules a video is checked against, so the video
 check selects them. Without `--file` the importer reads v1.0, which has no rule for video.
 
+v1.2.1 (`scripts/data/nrc-ipb-bundle-v1.2.1.json`) is v1.2.0 with `check.check_name` on the rules the
+engine otherwise binds by rule id (FACT-01, FACT-02, FACT-03, CTRL-01, CTX-01, FED-11), and FACT-02
+reading the caption only (no `video` input). It is imported the same way; v1.2.0 stays as published.
+
 ```powershell
 uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle> --file scripts/data/nrc-ipb-bundle-v1.2.0.json
 ```
