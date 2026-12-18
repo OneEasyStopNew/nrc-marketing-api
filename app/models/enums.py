@@ -759,6 +759,14 @@ class VideoAudioSupport(StrEnum):
     OPTIONAL = "optional"
 
 
+class ImageKind(StrEnum):
+    # The two kinds of image draft: one without words in the image, one that carries image text.
+    # Each has its own style template; `recommended_for` in GET /generation-models names the
+    # model the picker leads with for each.
+    NO_TEXT = "NO_TEXT"
+    TEXT = "TEXT"
+
+
 def media_kind(mime_type: str) -> MediaKind:
     # Unknown types count as images: every stored type before video was one.
     return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE

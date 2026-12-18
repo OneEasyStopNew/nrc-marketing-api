@@ -6,8 +6,9 @@ per pinned model, the price (rate times seconds, checked against Higgsfield's qu
 `video.url` output and a bigger download.
 
 Facts from the free probe and two paid clips (9 Dec 2026, `_context/tasks/NRC-10-video-models.md`):
-- The body is {"prompt", "resolution", "aspect_ratio", "duration"} plus, for a model with an audio
-  switch, `sound`: "on" or "off" (a boolean is refused).
+- The body holds "prompt" and "duration" plus only the fields the model's schema lists, from its
+  VideoRequestSpec: "resolution", "aspect_ratio" and the model's own audio switch (Kling `sound`
+  "on" or "off", a boolean is refused; Wan 3.0 and Seedance `generate_audio` true or false).
 - Most models answer /estimate with a pricing description (rates per second), not a dollar price;
   Kling 4.0 Flash quotes dollars. Billed amounts matched rate times seconds (Wan 2.6 5 s: 0.376,
   Kling 3.0 Std with sound 5 s: 0.5355), so the description is checked for the pinned rates and
@@ -53,9 +54,6 @@ from app.services.providers.pinned_video_models import (
     quote_states_rates,
 )
 
-# Kling takes the audio switch as the strings "on" and "off"; every model with a switch in the
-# catalogue is a Kling model.
-_SOUND_FIELD = "sound"
 # A dollar quote may be rounded to cents (0.28 for 0.094 x 3 s = 0.282); a rate change moves it by
 # far more than half a cent at any allowed length, so this stays a rate check.
 _QUOTE_ROUNDING_USD = Decimal("0.005")
@@ -109,14 +107,20 @@ class HiggsfieldVideoProvider(HiggsfieldApi[FetchedVideo]):
             )
         if request.audio and pinned.audio is VideoAudioSupport.NONE:
             raise ProviderRejectedError("The model has no audio option")
-        body: dict[str, object] = {
-            "prompt": request.prompt,
-            "resolution": pinned.resolution,
-            "aspect_ratio": request.aspect_ratio,
-            "duration": request.duration_seconds,
-        }
-        if pinned.audio is VideoAudioSupport.OPTIONAL:
-            body[_SOUND_FIELD] = "on" if request.audio else "off"
+        # Only the fields this model's schema lists (Higgsfield ignores any other without an
+        # error, so an extra field would be lost silently and a wrong audio name would let the
+        # model's default sound through).
+        spec = pinned.spec
+        body: dict[str, object] = {"prompt": request.prompt, "duration": request.duration_seconds}
+        if spec.sends_resolution:
+            body["resolution"] = pinned.resolution
+        if spec.sends_aspect_ratio:
+            body["aspect_ratio"] = request.aspect_ratio
+        switch = spec.audio_switch
+        if switch is not None:
+            # A silent clip always sends the off value: left out, a model like Wan 3.0 or
+            # Seedance makes sound by default.
+            body[switch.field] = switch.on if request.audio else switch.off
         return body
 
     async def submit(self, request: VideoRequest) -> SubmitResult:

@@ -776,18 +776,61 @@ async def test_a_job_sends_the_brief_as_typed_when_the_switch_is_off(
     assert job.prompt_template_version is None
 
 
-async def test_soul_2_keeps_sending_the_brief_as_typed_with_the_switch_on(
+async def test_a_soul_2_job_sends_the_no_text_template_when_the_switch_is_on(
     sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
 ) -> None:
+    # Soul 2 sent the brief as typed until 16 Dec 2026; every generation now gets a style prompt.
     await _use_model(connection, world, job_id, SOUL_MODEL)
     provider = _PromptRecorder(SOUL_MODEL)
 
     await _run_model(sessions, provider, _templates(True))
 
     job, _ = await _load(sessions, world, job_id)
+    expected = build_prompt(PromptTemplate.NT_A_V1, BRIEF, "1:1")
     assert job.state is ExecutionState.SUCCEEDED
-    assert (provider.estimate_prompts, provider.submit_prompts) == ([BRIEF], [BRIEF])
-    assert job.prompt_template_version is None
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([expected], [expected])
+    assert job.prompt_template_version == PromptTemplate.NT_A_V1
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "recraft/v4.1/text-to-image",
+        "recraft/v4.1/utility/text-to-image",
+        "xai/grok-imagine-image-2.0",
+    ],
+)
+async def test_a_new_no_text_model_sends_the_no_text_template(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection, model: str
+) -> None:
+    await _use_model(connection, world, job_id, model)
+    provider = _PromptRecorder(model)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    expected = build_prompt(PromptTemplate.NT_A_V1, BRIEF, "1:1")
+    assert job.state is ExecutionState.SUCCEEDED
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([expected], [expected])
+    assert job.prompt_template_version == PromptTemplate.NT_A_V1
+
+
+async def test_recraft_gets_the_text_template_when_the_draft_has_image_text_and_the_other_without(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # The template follows the draft, not the model: one model, two kinds.
+    model = "recraft/v4.1/text-to-image"
+    await _use_model(connection, world, job_id, model)
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    provider = _PromptRecorder(model)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    expected = build_prompt(PromptTemplate.TA_V1, BRIEF, "1:1", IMAGE_TEXT_LINES)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert provider.submit_prompts == [expected]
+    assert job.prompt_template_version == PromptTemplate.TA_V1
 
 
 async def test_a_resend_after_the_switch_is_turned_off_sends_the_identical_request(
@@ -918,13 +961,14 @@ async def test_a_model_that_cannot_render_text_never_gets_a_draft_with_image_tex
 async def test_a_job_priced_before_the_image_text_check_is_resent_not_parked(
     sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
 ) -> None:
-    # Queued and priced on Soul 2 (brief as typed) before the check existed; the draft carries image
-    # text, which Soul 2 can't render. The same-key resend rebuilds what was priced: parking it
-    # would hold the credits for a request the provider may already have.
+    # Queued and priced on Soul 2 (brief as typed, switch off) before the check existed; the draft
+    # carries image text, which Soul 2 can't render. The same-key resend rebuilds what was priced:
+    # parking it would hold the credits for a request the provider may already have.
     await _use_model(connection, world, job_id, SOUL_MODEL)
     provider = _PromptRecorder(SOUL_MODEL)
     provider.submit_errors = [ProviderOutcomeUnknownError("Simulated lost response.")]
-    await _run_model(sessions, provider, _templates(True))
+    # Priced with the switch off: the brief as typed, version NULL, kept by every resend.
+    await _run_model(sessions, provider, _templates(False))
     unknown, _ = await _load(sessions, world, job_id)
     assert unknown.state is ExecutionState.UNKNOWN
     await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)

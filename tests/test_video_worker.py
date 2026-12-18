@@ -3,6 +3,7 @@
 # with a clip's own request, cost cap, limits and sink. Every clip here is SIMULATED.
 
 import asyncio
+import logging
 import os
 import shutil
 import tempfile
@@ -804,6 +805,36 @@ class TestStoredVideoSink:
         assert str(row["key"]).startswith("generated-videos/")
         assert row["job"] == video_job
         assert storage.saved == [SIMULATED_CLIP.read_bytes()]
+
+    @pytest.mark.parametrize(("asked", "warned"), [(False, True), (True, False)])
+    async def test_a_silent_request_that_comes_back_with_an_audio_track_is_logged(
+        self,
+        sessions: Sessions,
+        video_job: UUID,
+        world: World,
+        caplog: pytest.LogCaptureFixture,
+        asked: bool,
+        warned: bool,
+    ) -> None:
+        # The simulated clip carries an AAC track, like a Wan clip that ignores a silent request.
+        sink = StoredVideoSink(self._Storage(), get_settings())
+        async with sessions() as db:
+            await bind_tenant(db, world.a.tenant_id)
+            job = await db.get(Job, video_job)
+            assert job is not None
+            job.audio = asked
+            with caplog.at_level(logging.WARNING, logger="app.services.assets"):
+                await sink.store(
+                    db, job, self._clip(), "simulator", SIMULATOR_VIDEO_MODEL, heartbeat=_beat
+                )
+            await db.rollback()
+
+        messages = [r.getMessage() for r in caplog.records if "audio stream" in r.getMessage()]
+        assert bool(messages) is warned
+        if warned:
+            assert f"job={video_job}" in messages[0]
+            assert f"model={SIMULATOR_VIDEO_MODEL}" in messages[0]
+            assert "codec=aac" in messages[0]
 
     async def test_bytes_that_are_not_an_mp4_are_refused_and_never_stored(
         self, sessions: Sessions, video_job: UUID, world: World

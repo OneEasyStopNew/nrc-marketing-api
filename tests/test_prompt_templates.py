@@ -3,7 +3,11 @@ import pytest
 from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.schemas.common import MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
-from app.services.providers.pinned_video_models import VIDEO_TEMPLATE_RESERVE_CHARS
+from app.services.providers.pinned_video_models import (
+    PINNED_VIDEO_MODELS,
+    VIDEO_TEMPLATE_RESERVE_CHARS,
+    max_video_brief_chars,
+)
 from app.services.providers.prompt_templates import (
     PromptTemplate,
     PromptTemplateError,
@@ -47,12 +51,66 @@ No other words, letters, numbers, logos or watermarks.
 Never show: needles, pills, medical procedures, anyone ill, before/after, charts, money."""  # noqa: E501
 
 
-def test_each_model_names_its_template_and_soul_2_has_none() -> None:
-    # Vishnu, 4 Dec 2026: Marketing Studio without text on NT-A, Ideogram with text on TA, and
-    # Soul 2 stays on its current behaviour (the brief as typed).
-    assert PINNED_MODELS[MARKETING_STUDIO].prompt_template == PromptTemplate.NT_A_V1
-    assert PINNED_MODELS[IDEOGRAM].prompt_template == PromptTemplate.TA_V1
-    assert PINNED_MODELS[SOUL].prompt_template is None
+def test_each_model_names_the_templates_it_is_used_with() -> None:
+    # Vishnu, 4 Dec 2026: Marketing Studio without text on NT-A, Ideogram with text on TA. Soul 2
+    # kept sending the brief as typed then; Firoz, 16 Dec: every generation gets a style prompt, so
+    # Soul 2 takes NT-A too (the PR says it was missing). Recraft 4.1 does both kinds.
+    nt, ta = PromptTemplate.NT_A_V1, PromptTemplate.TA_V1
+    expected = {
+        SOUL: (nt, None),
+        MARKETING_STUDIO: (nt, None),
+        IDEOGRAM: (None, ta),
+        "recraft/v4.1/text-to-image": (nt, ta),
+        "recraft/v4.1/utility/text-to-image": (nt, None),
+        "xai/grok-imagine-image-2.0": (nt, None),
+    }
+    assert {
+        model: (pinned.no_text_template, pinned.text_template)
+        for model, pinned in PINNED_MODELS.items()
+    } == expected
+
+
+def test_every_model_has_a_template_for_at_least_one_kind_of_draft() -> None:
+    # A model with neither would send a bare brief (or nothing): it fails here, not in a worker.
+    for model, pinned in PINNED_MODELS.items():
+        assert pinned.no_text_template or pinned.text_template, model
+
+
+def test_the_template_follows_the_draft_not_the_model() -> None:
+    both = PINNED_MODELS["recraft/v4.1/text-to-image"]
+    assert both.template_for(image_text=False) is PromptTemplate.NT_A_V1
+    assert both.template_for(image_text=True) is PromptTemplate.TA_V1
+    only_text = PINNED_MODELS[IDEOGRAM]
+    assert only_text.template_for(image_text=False) is None
+
+
+def _longest_image_text(line_count: int) -> list[str]:
+    per_line, rest = divmod(MAX_IMAGE_TEXT_CHARS - (line_count - 1), line_count)
+    lines = ["y" * per_line] * line_count
+    lines[0] += "y" * rest
+    return lines
+
+
+@pytest.mark.parametrize("ratio", ["1:1", "9:16"])
+@pytest.mark.parametrize("model", sorted(PINNED_MODELS))
+def test_every_template_of_every_model_fits_its_prompt_limit_at_the_longest_brief(
+    model: str, ratio: str
+) -> None:
+    # The estimate and the submit get this exact prompt: the template, a brief at the model's own
+    # brief limit and, for a text template, the longest image text, must stay inside the model's
+    # limit for each ratio the post formats use (FORMAT_SPECS: 1:1 and 9:16).
+    pinned = PINNED_MODELS[model]
+    brief = "x" * max_brief_chars(model)
+    for template, lines in (
+        (pinned.no_text_template, []),
+        *(
+            (pinned.text_template, _longest_image_text(count))
+            for count in (1, MAX_IMAGE_TEXT_LINES)
+        ),
+    ):
+        if template is None:
+            continue
+        assert len(build_prompt(template, brief, ratio, lines)) <= pinned.max_prompt_chars
 
 
 def test_nt_a_is_exactly_the_tested_wording() -> None:
@@ -204,13 +262,17 @@ def test_video_audio_template_pastes_the_brief_as_typed_and_adds_a_sound_line() 
     assert "speech or conversation when the brief calls for it" in prompt
 
 
-def test_video_silent_template_is_the_audio_one_without_the_sound_line() -> None:
+def test_video_silent_template_says_there_is_no_sound_and_the_audio_one_does_not() -> None:
     audio = build_prompt(PromptTemplate.VIDEO_AUDIO_V1, BRIEF_WITH_BRACES, "16:9")
     silent = build_prompt(PromptTemplate.VIDEO_SILENT_V1, BRIEF_WITH_BRACES, "16:9")
 
+    sentence = "No sound: no speech, voices, music or sound effects; completely silent."
+    assert silent.endswith(sentence)
     assert "Sound:" not in silent
-    assert audio.startswith(silent)
-    assert audio[len(silent) :].startswith("\nSound:")
+    assert sentence not in audio
+    assert "completely silent" not in audio
+    # Everything before the last line is the same style, so only the sound line differs.
+    assert silent.removesuffix("\n" + sentence) == audio.split("\nSound:")[0]
 
 
 @pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
@@ -237,16 +299,37 @@ def test_the_video_template_follows_the_audio_choice() -> None:
     assert video_template(audio=False) is PromptTemplate.VIDEO_SILENT_V1
 
 
-def test_video_templates_state_no_prohibitions_on_speech_or_camera() -> None:
-    # Firoz, 9 Dec: the template helps the model; it does not fence the brief.
+def test_video_templates_state_no_prohibitions_on_camera_and_the_audio_one_none_on_speech() -> None:
+    # Firoz, 9 Dec: the template helps the model; it does not fence the brief. Since 16 Dec the
+    # silent version states the one rule he asked for (no sound), and nothing else is fenced.
     for version in (PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1):
         prompt = build_prompt(version, "brief", "16:9").lower()
-        assert "no speech" not in prompt
-        assert "no music" not in prompt
         assert "no cuts" not in prompt
+    audio = build_prompt(PromptTemplate.VIDEO_AUDIO_V1, "brief", "16:9").lower()
+    assert "no speech" not in audio
+    assert "no music" not in audio
 
 
 @pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
 def test_a_video_template_fits_the_room_kept_for_it(version: PromptTemplate) -> None:
     # The brief gets what is left of the prompt limit; a longer template would break that.
     assert len(build_prompt(version, "", "16:9")) <= VIDEO_TEMPLATE_RESERVE_CHARS
+
+
+@pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
+@pytest.mark.parametrize("model", sorted(PINNED_VIDEO_MODELS))
+def test_a_video_prompt_at_the_longest_brief_fits_every_models_limit(
+    version: PromptTemplate, model: str
+) -> None:
+    # Kling 3.0 keeps less room than the default and cuts a longer prompt silently, taking the
+    # last (sound) line with it: the template plus a brief at the model's limit must fit whole.
+    pinned = PINNED_VIDEO_MODELS[model]
+    template = len(build_prompt(version, "", "16:9"))
+    assert template <= pinned.template_reserve_chars
+    assert template + max_video_brief_chars(pinned) <= pinned.max_prompt_chars
+
+
+def test_kling_3_brief_room_is_the_prompt_limit_minus_its_own_reserve() -> None:
+    for model in ("kling-video/v3.0/std/text-to-video", "kling-video/v3.0/pro/text-to-video"):
+        assert max_video_brief_chars(PINNED_VIDEO_MODELS[model]) == 1050
+    assert max_video_brief_chars(PINNED_VIDEO_MODELS["kling-video/v2.6/pro/text-to-video"]) == 3000

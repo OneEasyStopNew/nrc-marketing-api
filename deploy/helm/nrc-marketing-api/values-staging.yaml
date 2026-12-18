@@ -38,15 +38,19 @@ env:
   GENERATION_MODE: live
   GENERATION_DAILY_CREDIT_CEILING_PER_TENANT: "100"
   # The approved model and Higgsfield's output host (confirmed by Prabhu, 3 Dec).
-  HIGGSFIELD_MODEL: higgsfield-ai/soul/v2/standard
+  # Marketing Studio is the default (Firoz, 16 Dec): the recommended model for images without
+  # text. Ideogram 4.0 is the recommended one for images with text.
+  HIGGSFIELD_MODEL: marketing-studio/image
   # The models the picker lists, in this order (each has approved settings in PINNED_MODELS).
-  # Soul 2 stays the default. Ideogram 4.0 is the only one that writes words in the image, so
-  # without it the "With words" list in the web app is empty (Prabhu, 7 Dec).
-  HIGGSFIELD_MODELS: higgsfield-ai/soul/v2/standard,marketing-studio/image,ideogram/v4.0
-  # On for staging (Prabhu, 7 Dec): Ideogram 4.0 writes the draft's image text and Marketing
-  # Studio wraps the brief in its style template (NRC-10, api#59). Soul 2 has no template and
-  # is unchanged. The API and the worker read it from this same env, as the setting requires.
-  # While off, a draft with image text is refused with IMAGE_TEXT_NOT_SUPPORTED.
+  # Ideogram 4.0 and Recraft 4.1 write the draft's image text, so without them the "With words"
+  # list in the web app is empty (Prabhu, 7 Dec). Recraft 4.1, Recraft 4.1 Utility and Grok
+  # Imagine 2.0 are Firoz's 16 Dec shortlist; each was submitted once with the code's own prompt
+  # (Recraft 4.1 for both kinds, Grok at a 4,891-character prompt) and returned an image.
+  HIGGSFIELD_MODELS: marketing-studio/image,ideogram/v4.0,higgsfield-ai/soul/v2/standard,recraft/v4.1/text-to-image,recraft/v4.1/utility/text-to-image,xai/grok-imagine-image-2.0
+  # On for staging (Prabhu, 7 Dec): every model wraps the brief in its style template (NRC-10,
+  # api#59; Soul 2 too since 16 Dec), and the template follows the draft: one for images without
+  # text, one for images with. The API and the worker read it from this same env, as the setting
+  # requires. While off, a draft with image text is refused with IMAGE_TEXT_NOT_SUPPORTED.
   GENERATION_PROMPT_TEMPLATES_ENABLED: "true"
   HIGGSFIELD_OUTPUT_HOSTS: d3u0tzju9qaucj.cloudfront.net
   # Usage page Top up link (NRC-62): Higgsfield's API console, where funds are added. The module
@@ -85,6 +89,9 @@ env:
   # (app.services.providers.pinned_video_models); Wan 2.7 is the default.
   VIDEO_MODEL: wan/v2.7/text-to-video
   VIDEO_MODELS: wan/v2.7/text-to-video,alibaba/wan-3.0/text-to-video,kling-video/v3.0/std/text-to-video,kling-video/v3.0/pro/text-to-video,kling-video/v4.0-flash/text-to-video,kling-video/v4.0/text-to-video,bytedance/seedance-2.0/text-to-video
+  # The clip's style template, with sound or silent by the creator's choice (Firoz, 16 Dec: sent on
+  # every generation). The API and the worker read it from this same env.
+  VIDEO_PROMPT_TEMPLATES_ENABLED: "true"
   # The video allowance (Prabhu, 15 Dec). The app default is 30 credits at 10 a clip, 3 clips per
   # organisation in 24 hours, which the 15 Dec walkthrough used up. 300 allows 30 clips, and two
   # may be made at once. The US$2.50 per-clip cap and the provider balance still bound spend.

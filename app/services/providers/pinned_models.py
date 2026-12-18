@@ -9,6 +9,7 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import Final
 
+from app.models.enums import ImageKind
 from app.services.providers.prompt_templates import PromptTemplate
 
 
@@ -28,8 +29,12 @@ class PinnedModel:
     # yet. Remove when templates are stored per version: compute the brief room from the actual
     # template length instead, and update test_brief_room_leaves_space_for_the_template.
     template_reserve_chars: int
-    # Text-in-image model: used only when the draft carries text to show in the image.
-    text_in_image: bool
+    # The style template for a draft with no image text and for one with, picked from the draft
+    # (GENERATION_PROMPT_TEMPLATES_ENABLED on). None: the model is not used for that kind, so a
+    # request of that kind is refused before anything is estimated: no image goes out without
+    # its template. Marketing Studio and Soul 2 do no image text; Ideogram does only that.
+    no_text_template: PromptTemplate | None
+    text_template: PromptTemplate | None
     # Shown in the web app's model picker, so the frontend never hard-codes model names.
     label: str
     # Provider estimate for one image at 1:1 with a typical template-plus-brief prompt, and the
@@ -39,9 +44,21 @@ class PinnedModel:
     # False when the provider prices by tokens, so the actual estimate varies with the prompt
     # and ratio; each job is still estimated exactly before submission.
     price_is_fixed: bool
-    # Version of the style template (app.services.providers.prompt_templates) wrapped around the
-    # brief when GENERATION_PROMPT_TEMPLATES_ENABLED is on. None sends the brief as typed.
-    prompt_template: PromptTemplate | None = None
+    # What the picker shows as the recommended model for each kind of draft, None for neither.
+    recommended_for: ImageKind | None = None
+
+    @property
+    def text_in_image(self) -> bool:
+        # Renders the draft's image text.
+        return self.text_template is not None
+
+    @property
+    def no_text(self) -> bool:
+        # Makes images without text.
+        return self.no_text_template is not None
+
+    def template_for(self, *, image_text: bool) -> PromptTemplate | None:
+        return self.text_template if image_text else self.no_text_template
 
 
 # Probed for free with /estimate (10, 16 and 17 Nov 2026) and confirmed by paid runs. Add a model
@@ -55,7 +72,8 @@ PINNED_MODELS: Final[Mapping[str, PinnedModel]] = MappingProxyType(
             params=MappingProxyType({"resolution": "1080p"}),
             max_prompt_chars=5000,
             template_reserve_chars=1200,
-            text_in_image=False,
+            no_text_template=PromptTemplate.NT_A_V1,
+            text_template=None,
             label="Soul 2",
             estimated_usd_per_image=Decimal("0.006"),
             price_checked_at=date(2026, 11, 18),
@@ -69,13 +87,14 @@ PINNED_MODELS: Final[Mapping[str, PinnedModel]] = MappingProxyType(
             params=MappingProxyType({"quality": "low", "resolution": "2k"}),
             max_prompt_chars=5000,
             template_reserve_chars=1200,
-            text_in_image=False,
+            no_text_template=PromptTemplate.NT_A_V1,
+            text_template=None,
             # $0.028 at 1:1 for the ~1,000-character tmpl-v2 prompts (18 Nov); 9:16 $0.022-0.023.
             label="Marketing Studio",
             estimated_usd_per_image=Decimal("0.028"),
             price_checked_at=date(2026, 11, 18),
             price_is_fixed=False,
-            prompt_template=PromptTemplate.NT_A_V1,
+            recommended_for=ImageKind.NO_TEXT,
         ),
         # Ideogram 4.0: text in images. Only rendering_speed changes its price (DEFAULT $0.060);
         # it has no resolution field. 2,048 characters is the provider's limit.
@@ -86,12 +105,57 @@ PINNED_MODELS: Final[Mapping[str, PinnedModel]] = MappingProxyType(
             # TA's wording plus the longest image text (MAX_IMAGE_TEXT_CHARS over the line limit)
             # measured 882 for both ratios; test_ta_worst_case_fits_the_room_kept keeps it true.
             template_reserve_chars=900,
-            text_in_image=True,
+            no_text_template=None,
+            text_template=PromptTemplate.TA_V1,
             label="Ideogram 4.0",
             estimated_usd_per_image=Decimal("0.060"),
             price_checked_at=date(2026, 11, 18),
             price_is_fixed=True,
-            prompt_template=PromptTemplate.TA_V1,
+            recommended_for=ImageKind.TEXT,
+        ),
+        # Recraft 4.1 (16 Dec 2026): flat $0.035, 1k only (the 2k tier is another endpoint), prompt
+        # limit 10,000 characters per the docs (10,001 is a 400 on /estimate); 5,000 is our bound
+        # like Soul 2. It does both kinds: exact text in its 8 Dec images (ta-v1, 1:1).
+        "recraft/v4.1/text-to-image": PinnedModel(
+            aspect_ratios=frozenset({"1:1", "9:16", "16:9", "4:3", "3:4"}),
+            params=MappingProxyType({"resolution": "1k"}),
+            max_prompt_chars=5000,
+            template_reserve_chars=1200,
+            no_text_template=PromptTemplate.NT_A_V1,
+            text_template=PromptTemplate.TA_V1,
+            label="Recraft 4.1",
+            estimated_usd_per_image=Decimal("0.035"),
+            price_checked_at=date(2026, 12, 16),
+            price_is_fixed=True,
+        ),
+        # Recraft 4.1 Utility: same fields, limit and flat price as Recraft 4.1; no image text
+        # (the evidence for text is Recraft 4.1's, not this endpoint's).
+        "recraft/v4.1/utility/text-to-image": PinnedModel(
+            aspect_ratios=frozenset({"1:1", "9:16", "16:9", "4:3", "3:4"}),
+            params=MappingProxyType({"resolution": "1k"}),
+            max_prompt_chars=5000,
+            template_reserve_chars=1200,
+            no_text_template=PromptTemplate.NT_A_V1,
+            text_template=None,
+            label="Recraft 4.1 Utility",
+            estimated_usd_per_image=Decimal("0.035"),
+            price_checked_at=date(2026, 12, 16),
+            price_is_fixed=True,
+        ),
+        # Grok Imagine 2.0 (16 Dec 2026): quality medium at 1k is $0.060 whatever the prompt
+        # length; the schema has no prompt limit (the estimate took 5,000 characters), so 5,000 is
+        # our bound. Output is about 1024 px, upscaled to the format by the worker.
+        "xai/grok-imagine-image-2.0": PinnedModel(
+            aspect_ratios=frozenset({"1:1", "9:16", "16:9", "4:3", "3:4", "3:2", "2:3"}),
+            params=MappingProxyType({"quality": "medium", "resolution": "1k"}),
+            max_prompt_chars=5000,
+            template_reserve_chars=1200,
+            no_text_template=PromptTemplate.NT_A_V1,
+            text_template=None,
+            label="Grok Imagine 2.0",
+            estimated_usd_per_image=Decimal("0.060"),
+            price_checked_at=date(2026, 12, 16),
+            price_is_fixed=True,
         ),
     }
 )

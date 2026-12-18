@@ -198,6 +198,18 @@ class StoredVideoSink:
                 asked_ms,
                 info.duration_ms,
             )
+        if job.audio is False and info.has_audio:
+            # A silent request came back with an audio stream. Some models have no request field
+            # that turns sound off (Wan 2.7), and the stream may be an empty track (Wan 2.6): this
+            # only says a stream exists, not that it is audible. The clip is kept; its video check
+            # (speech) still runs.
+            logger.warning(
+                "silent request, clip has an audio stream job=%s tenant=%s model=%s codec=%s",
+                job.id,
+                job.tenant_id,
+                model,
+                info.audio_codec,
+            )
         await heartbeat()
         try:
             stored = await self._storage.save_generated_video(

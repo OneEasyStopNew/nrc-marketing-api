@@ -204,7 +204,9 @@ class Settings(RetrievalSettings):
     # dollar price again: delete this setting and the fallback in connector._estimate_usd_micros.
     generation_unpriced_reserve_usd_per_image: Decimal = Field(default=Decimal("0.05"), gt=0, le=1)
     # Rollout switch (Firoz, NRC-10): wraps the brief in the model's approved style template
-    # (app.services.providers.prompt_templates; Soul 2 has none). Off sends the brief as typed.
+    # (app.services.providers.prompt_templates): one template for a draft without image text, one
+    # for a draft with it, every model. Off sends the brief as typed; the chart values of staging
+    # and production set it on (Firoz, 16 Dec: every generation gets a style prompt).
     # Read by the API (a draft with image text is admitted only while it is on) and by the worker
     # (what is sent): both must get the same value, from the same chart env, or text jobs are
     # accepted and then fail PROMPT_TEMPLATE_UNAVAILABLE. Remove once Vishnu has the repeat-run

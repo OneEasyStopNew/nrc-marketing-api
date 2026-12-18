@@ -362,7 +362,7 @@ class GenerationKind[RequestT, OutputT, SinkT]:
     noun: str
     # Settings, not literals: each kind has its own cost cap, concurrency cap and grace window.
     max_cost_usd: Callable[[Settings], Decimal]
-    template_version: Callable[[Job, Settings], PromptTemplate | None]
+    template_version: Callable[[AsyncSession, Job, Settings], Awaitable[PromptTemplate | None]]
     build_request: Callable[[AsyncSession, Job, PromptTemplate | None, bool], Awaitable[RequestT]]
     # The price and what it rests on (a quote, or the reserve ceiling when none was given).
     estimate: Callable[
@@ -432,7 +432,7 @@ class GenerationHandler[RequestT, OutputT, SinkT]:
             )
             return None
         try:
-            version = self._kind.template_version(job, step.settings)
+            version = await self._kind.template_version(db, job, step.settings)
             request = await self._kind.build_request(db, job, version, False)
         except JobContentMissingError as error:
             # Before any provider call, so nothing was billed.
@@ -1082,15 +1082,23 @@ def _stored_version(job: Job) -> PromptTemplate | None:
     return stored_template(job.prompt_template_version)
 
 
-def _template_version(job: Job, settings: Settings) -> PromptTemplate | None:
+async def _template_version(
+    db: AsyncSession, job: Job, settings: Settings
+) -> PromptTemplate | None:
     # A job that is already priced keeps the version it was priced with, so a resend never changes
-    # the request. Only a job still to be priced reads the switch.
+    # the request. Only a job still to be priced reads the switch, and the draft decides which of
+    # the model's two templates it gets: the one for image text, or the one without.
     if job.provider_cost_estimate_usd_micros is not None:
         return _stored_version(job)
     pinned = PINNED_MODELS.get(job.model or "")
     if not settings.generation_prompt_templates_enabled or pinned is None:
         return None
-    return pinned.prompt_template
+    content = await job_content(db, job)
+    template = pinned.template_for(image_text=bool(content.image_text))
+    if template is None:
+        # Admission refuses this too; a job that got past it is never sent as a bare brief.
+        raise PromptTemplateError("The model has no style template for this kind of draft")
+    return template
 
 
 async def _image_request(
@@ -1130,7 +1138,9 @@ async def _image_request(
     )
 
 
-def _video_template_version(job: Job, settings: Settings) -> PromptTemplate | None:
+async def _video_template_version(
+    db: AsyncSession, job: Job, settings: Settings
+) -> PromptTemplate | None:
     # Like _template_version: a priced job keeps the version it was priced with; only a job still
     # to be priced reads the switch. The audio flag picks the template (sound or silent).
     if job.provider_cost_estimate_usd_micros is not None:

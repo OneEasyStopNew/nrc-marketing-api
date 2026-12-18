@@ -571,6 +571,8 @@ def list_generation_models(settings: Settings) -> GenerationModelList:
                 model=model,
                 is_default=model == settings.higgsfield_model,
                 text_in_image=PINNED_MODELS[model].text_in_image,
+                without_text=PINNED_MODELS[model].no_text,
+                recommended_for=PINNED_MODELS[model].recommended_for,
                 aspect_ratios=sorted(PINNED_MODELS[model].aspect_ratios),
                 max_brief_chars=max_brief_chars(model),
                 label=PINNED_MODELS[model].label,
@@ -629,7 +631,7 @@ async def _check_request_fits(
     prompt = None if row is None else row.prompt
     pinned = PINNED_MODELS[model]
     if row is None or row.image_text is None:
-        if pinned.text_in_image:
+        if not pinned.no_text:
             raise GenerationRequestError(
                 "This model is only for images with text; add the text to show in the image first.",
                 details={"reason": GenerationRequestReason.IMAGE_TEXT_REQUIRED},
@@ -655,11 +657,8 @@ def _check_image_text_fits(
     image_text: str,
 ) -> None:
     pinned = PINNED_MODELS[model]
-    if (
-        not pinned.text_in_image
-        or pinned.prompt_template is None
-        or not settings.generation_prompt_templates_enabled
-    ):
+    template = pinned.text_template
+    if template is None or not settings.generation_prompt_templates_enabled:
         raise GenerationRequestError(
             "This model cannot put the image text in the image; choose a model that can.",
             details={"reason": GenerationRequestReason.IMAGE_TEXT_NOT_SUPPORTED},
@@ -678,7 +677,7 @@ def _check_image_text_fits(
     # The real prompt, not an assumed template room: it also needs wording for the draft's
     # aspect ratio, and the text may have grown when it was normalised.
     try:
-        built = build_prompt(pinned.prompt_template, prompt, spec.aspect_ratio, lines)
+        built = build_prompt(template, prompt, spec.aspect_ratio, lines)
     except PromptTemplateError as error:
         raise GenerationRequestError(
             "This model's style template has no layout for this post format.",

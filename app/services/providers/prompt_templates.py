@@ -22,8 +22,8 @@ class PromptTemplate(StrEnum):
     # Stored in jobs.prompt_template_version: a typo here fails at import, not on a reconcile.
     NT_A_V1 = "nt-a-v1"
     TA_V1 = "ta-v1"
-    # Video (NRC-10, draft 3 of 9 Dec 2026, to be reviewed in the PR): one for a clip with sound,
-    # one without. Positive wording only; the ratio, duration and audio are request fields.
+    # Video (NRC-10, draft 3 of 9 Dec 2026; the silent one states "no sound" since 16 Dec): one for
+    # a clip with sound, one without. The ratio, duration and audio are request fields too.
     VIDEO_AUDIO_V1 = "video-audio-v1"
     VIDEO_SILENT_V1 = "video-silent-v1"
 
@@ -89,6 +89,11 @@ def _nt_a(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
     )
 
 
+# The silent clip's sound line, stated as a rule and kept as short as possible: it is the last line
+# of the prompt and Kling 3.0 cuts a prompt at 2,500 characters.
+_SILENT_SOUND: Final = "No sound: no speech, voices, music or sound effects; completely silent."
+
+
 def _video(brief: str, *, with_sound: bool) -> str:
     # aspect_ratio and image_text are not part of a video prompt: the ratio is sent as the model's
     # own field, and a video has no image text.
@@ -117,6 +122,10 @@ def _video(brief: str, *, with_sound: bool) -> str:
             "movement, and speech or conversation when the brief calls for it, in clear, calm, "
             "natural voices."
         )
+    else:
+        # Some models have no request field that turns sound off (Wan 2.7, Wan 2.6, Kling 4.0),
+        # so for them this sentence is the whole instruction; it is also sent with the others.
+        lines.append(_SILENT_SOUND)
     return "\n".join(lines)
 
 
