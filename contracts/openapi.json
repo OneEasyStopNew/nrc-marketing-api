@@ -27343,6 +27343,10 @@
             "title": "Approval Id",
             "description": "The latest decision's id, or '<creative_id>:v<version>' for a version waiting for its first decision (no decision exists yet)."
           },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "creative: generated (open it under /creatives). client_creative: the client's own post, uploaded and checked, not generated (open it under /client-creatives and send this kind in POST /approvals)."
+          },
           "creative_id": {
             "type": "string",
             "format": "uuid",
@@ -27363,7 +27367,8 @@
           },
           "prompt": {
             "type": "string",
-            "title": "Prompt"
+            "title": "Prompt",
+            "description": "Empty for a client_creative, which has no prompt."
           },
           "channel_label": {
             "type": "string",
@@ -27448,6 +27453,7 @@
         "type": "object",
         "required": [
           "approval_id",
+          "creative_kind",
           "creative_id",
           "creative_version",
           "study_title",
@@ -27481,7 +27487,7 @@
           "run_id": {
             "type": "string",
             "title": "Run Id",
-            "description": "The version's latest brief run (another kind without one)."
+            "description": "The version's latest brief run (another kind without one); for a client_creative, the validation report the approval gate uses."
           },
           "open_findings": {
             "type": "integer",
@@ -32767,6 +32773,10 @@
             "format": "uuid",
             "title": "Id"
           },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "creative: generated (open it under /creatives). client_creative: the client's own post, uploaded and checked, not generated (open it under /client-creatives and send this kind in POST /approvals)."
+          },
           "study_id": {
             "type": "string",
             "format": "uuid",
@@ -32783,7 +32793,19 @@
           "prompt_preview": {
             "type": "string",
             "title": "Prompt Preview",
-            "description": "The first 80 characters of the current prompt."
+            "description": "The first 80 characters of the current prompt; of the caption for a client_creative, which has no prompt."
+          },
+          "caption_preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption Preview",
+            "description": "The first 80 characters of the current version's caption; null when it has none."
           },
           "updated_at": {
             "type": "string",
@@ -32809,16 +32831,18 @@
           "has_image": {
             "type": "boolean",
             "title": "Has Image",
-            "description": "The current version has a generated image."
+            "description": "The current version has a generated image, or an uploaded one for a client_creative."
           }
         },
         "type": "object",
         "required": [
           "id",
+          "creative_kind",
           "study_id",
           "study_title",
           "version",
           "prompt_preview",
+          "caption_preview",
           "updated_at",
           "created_at",
           "created_by",

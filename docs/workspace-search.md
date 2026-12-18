@@ -35,11 +35,32 @@ its zod schemas parse our answers without a frontend change. Samples:
   (`ix_validation_runs_latest`, the approvals sequence key, `ix_jobs_tenant_id_state`); no
   migration.
 
+## Client's own checked posts (NRC-40)
+
+Both lists also hold validation-only creatives (`/client-creatives`), with
+`creative_kind: client_creative` on each row (`creative` for generated ones). Open such a row
+under `/client-creatives/{id}` and approve it with `GET /client-creatives/{id}/approval-manifest`
+and `POST /approvals` with `creative_kind: client_creative` (docs/validation-only.md).
+
+Its check is the version's newest valid validation report, as the approval gate reads it, and only
+while it checked what the version holds (same content hash):
+
+- `validation`: `RUNNING` while that report collects components; `NOT_RUN` without a report;
+  `STALE` when only an older version has one, or the report is against another policy; else the
+  report's outcome (`PASS` without `ready_for_approval` shows as `NEEDS_REVIEW`).
+- Ready for review (`PENDING`): the report passed with `ready_for_approval`, against the active
+  policy, and the study recruits on the version's snapshot.
+- An approval is fresh as for a generated post, with the report in place of the runs: it must
+  still be the version's report now.
+- `prompt_preview` is the caption's first 80 characters and `q` searches the caption; in the
+  queue `prompt` is `""` and `validation.run_id` is the report id. `is_own` covers who wrote a
+  version up to this one or stored one of its uploads.
+
 ## Drafts: `POST /creatives/search`
 
 Filters: `validation[]`, `review[]`, `study_id`, `created_by` (token subject), `updated_from`,
-`updated_to`, `created_from`, `created_to`, `q` (the current prompt, the study title, the
-creator's subject or display name). Sort: `updated_at`, `created_at`, `prompt_preview`.
+`updated_to`, `created_from`, `created_to`, `q` (the current prompt, the current caption, the study
+title, the creator's subject or display name). Sort: `updated_at`, `created_at`, `prompt_preview`.
 `counts`: drafts matching every filter except `validation`, per check result (results with no
 draft are left out).
 
@@ -48,6 +69,7 @@ draft are left out).
 | `id`, `study_id`, `version` | the creative and its current version |
 | `study_title` | the study's current title |
 | `prompt_preview` | first 80 characters of the current version's prompt |
+| `caption_preview` | first 80 characters of the current version's caption; `null` when it has none |
 | `created_at`, `updated_at`, `created_by` | the creative row (`created_by` is the token subject) |
 | `has_image` | the current version has a generated image (as `asset_id` on `GET /creatives/{id}`) |
 | `validation` | below |

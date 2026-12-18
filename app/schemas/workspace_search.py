@@ -13,6 +13,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, AwareDatetime, BeforeValidator, Field, model_validator
 
+from app.models.enums import CreativeKind
 from app.schemas.common import ApiModel, RequestModel
 
 # The page sizes the web app offers (listState.PAGE_SIZES, agreed 4 Dec 2026).
@@ -145,18 +146,37 @@ class ApprovalQuery(_PageQuery):
         return self
 
 
+# NRC-40: lists hold generated posts and the client's own checked posts side by side.
+_KIND_DESCRIPTION: Final = (
+    "creative: generated (open it under /creatives). client_creative: the client's own post, "
+    "uploaded and checked, not generated (open it under /client-creatives and send this kind in "
+    "POST /approvals)."
+)
+
+
 class DraftSummary(ApiModel):
     id: UUID
+    creative_kind: CreativeKind = Field(description=_KIND_DESCRIPTION)
     study_id: UUID
     study_title: str
     version: int
-    prompt_preview: str = Field(description="The first 80 characters of the current prompt.")
+    prompt_preview: str = Field(
+        description="The first 80 characters of the current prompt; of the caption for a "
+        "client_creative, which has no prompt."
+    )
+    caption_preview: str | None = Field(
+        description="The first 80 characters of the current version's caption; null when it has "
+        "none."
+    )
     updated_at: datetime
     created_at: datetime
     created_by: str = Field(description="Token subject of who created the draft.")
     validation: DraftValidation
     review: ReviewStatus
-    has_image: bool = Field(description="The current version has a generated image.")
+    has_image: bool = Field(
+        description="The current version has a generated image, or an uploaded one for a "
+        "client_creative."
+    )
 
 
 class _Page(ApiModel):
@@ -176,7 +196,10 @@ class DraftPage(_Page):
 class ApprovalRequestCheck(ApiModel):
     outcome: CheckOutcome = Field(description="The strictest latest outcome of the version.")
     is_current: bool = Field(description="For the current version and the active policy.")
-    run_id: str = Field(description="The version's latest brief run (another kind without one).")
+    run_id: str = Field(
+        description="The version's latest brief run (another kind without one); for a "
+        "client_creative, the validation report the approval gate uses."
+    )
     open_findings: int = Field(ge=0, description="Findings in the version's latest runs.")
 
 
@@ -185,11 +208,12 @@ class ApprovalRequest(ApiModel):
         description="The latest decision's id, or '<creative_id>:v<version>' for a version "
         "waiting for its first decision (no decision exists yet)."
     )
+    creative_kind: CreativeKind = Field(description=_KIND_DESCRIPTION)
     creative_id: UUID
     creative_version: int
     study_title: str
     caption: str = Field(description="Empty when the version has no caption.")
-    prompt: str
+    prompt: str = Field(description="Empty for a client_creative, which has no prompt.")
     channel_label: str
     submitted_by: str = Field(description="Token subject of who wrote this version.")
     submitted_at: datetime = Field(

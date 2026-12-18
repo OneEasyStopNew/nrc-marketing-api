@@ -178,7 +178,9 @@ Usage: one `validation` event with provider `nrc7-rules-across+nrc5-context` whe
 ## Approve and publish
 
 Same endpoints and rules as a generated creative (`approvals.md`, `publications.md`), with
-`creative_kind: client_creative`:
+`creative_kind: client_creative`. The post is listed in the Posts list (`POST /creatives/search`)
+and, once its current version's report passes, waits in the review queue (`POST /approvals/search`)
+as `PENDING`, both rows marked `creative_kind: client_creative` (docs/workspace-search.md):
 
 1. `GET /client-creatives/{id}/approval-manifest?channel_account_id=<Page>`. The manifest is
    `approval-manifest-client-v1`: caption, first media item as `asset`, its upload's person
