@@ -25,6 +25,7 @@ from app.models import (
 from app.models.enums import (
     BundleLifecycleState,
     CheckCode,
+    CheckName,
     CheckType,
     PolicyEdgeType,
     PolicyLanguage,
@@ -774,6 +775,46 @@ async def test_v1_2_stores_video_on_the_decided_rule_nodes_and_exports_unchanged
     assert canonical(await export_policy_bundle_of(connection, world, draft)) == canonical(
         DOCUMENT_V1_2
     )
+
+
+async def test_v1_2_1_stores_each_check_name_and_drops_video_from_fact_02(
+    connection: AsyncConnection, world: World, draft: UUID
+) -> None:
+    document = load_document(BUNDLE_V1_2_PATH.with_name("nrc-ipb-bundle-v1.2.1.json"))
+    await run_import(connection, world, draft, copy.deepcopy(document))
+
+    async with owner_session(connection, world.a.tenant_id) as db:
+        names = dict(
+            (
+                await db.execute(
+                    select(PolicyRuleRecord.rule_id, PolicyRuleRecord.check_name).where(
+                        PolicyRuleRecord.policy_bundle_id == draft
+                    )
+                )
+            ).all()
+        )
+        kinds = {
+            key: [str(kind) for kind in input_kinds]
+            for key, input_kinds in (
+                await db.execute(
+                    select(PolicyNode.node_key, PolicyNode.input_kinds).where(
+                        PolicyNode.policy_bundle_id == draft,
+                        PolicyNode.node_type == PolicyNodeType.RULE,
+                    )
+                )
+            ).all()
+        }
+    assert {rule_id: name for rule_id, name in names.items() if name is not None} == {
+        "FACT-01": CheckName.STUDY_FACTS,
+        "FACT-02": CheckName.REQUIRED_WORDING,
+        "FACT-03": CheckName.SUGGESTION_ONLY,
+        "CTRL-01": CheckName.CONTACT_MATCH,
+        "CTX-01": CheckName.SNAPSHOT_COMPLETE,
+        "FED-11": CheckName.POST_LANGUAGE,
+    }
+    assert kinds["FACT-02"] == ["text"]
+    assert "video" in kinds["FACT-01"]
+    assert canonical(await export_policy_bundle_of(connection, world, draft)) == canonical(document)
 
 
 def runtime_rule_ids(document: dict[str, Any]) -> set[str]:
