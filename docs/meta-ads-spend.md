@@ -186,7 +186,9 @@ OVER_BUDGET is a warning to look, not proof of overspend.
 
 Alert state is in `pacing` on each campaign (`state`, `alert`, `ratio`, `expected_spend`,
 `actual_spend`, `tolerance_pct`, `evaluated_at`) and in the summary's `pacing_alert_count` and
-`pacing_alerts` (the first 50 by Meta campaign id). The count and the list only include
+`pacing_alerts` (the first 50 by Meta campaign id). Over budget and ahead of budget are also
+emailed to the tenant's alert recipients (`docs/policy-alerts.md`, "Alert emails (NRC-100)").
+The count and the list only include
 campaigns Meta listed at the last successful sync of the current binding, so there are none
 before that sync. Entering
 AHEAD or OVER_BUDGET writes `AD_PACING_ALERT` to `social_access_events` (the audit trail NRC-51

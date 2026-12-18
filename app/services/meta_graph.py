@@ -344,7 +344,8 @@ class _AdBody(_Meta):
     id: str = Field(pattern=r"^[0-9]{1,64}$")
     name: str = Field(default="", max_length=400)
     effective_status: str = Field(default="", max_length=64)
-    # {"global": {"<policy>": "<text>"}, "placement_specific": {...}}; only text is kept.
+    # {"global": {"<policy>": "<text>"}, "placement_specific": {"<platform>": {...}}}:
+    # _feedback keeps the texts.
     ad_review_feedback: dict[str, object] = {}
 
 
@@ -544,12 +545,21 @@ def read_usage(headers: Mapping[str, str]) -> Usage:
 
 
 def _feedback(feedback: dict[str, object]) -> tuple[str, ...]:
+    # {"global": {key: reason}, "placement_specific": {platform: {key: reason}}}: a reason for one
+    # platform only is nested one level deeper, and is shown with the platform's name.
     reasons: list[str] = []
     for group in feedback.values():
-        if isinstance(group, dict):
-            reasons.extend(
-                f"{key}: {value}"[:300] for key, value in group.items() if isinstance(value, str)
-            )
+        if not isinstance(group, dict):
+            continue
+        for key, value in group.items():
+            if isinstance(value, str):
+                reasons.append(f"{key}: {value}"[:300])
+            elif isinstance(value, dict):
+                reasons.extend(
+                    f"{key}: {name}: {reason}"[:300]
+                    for name, reason in value.items()
+                    if isinstance(reason, str)
+                )
     return tuple(reasons[:10])
 
 

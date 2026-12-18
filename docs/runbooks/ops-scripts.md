@@ -26,6 +26,7 @@ left out.
 | `grant_access` | Members, roles and studies of a tenant (README "Access"). |
 | `set_display_names` | The names members are shown by, roles untouched. |
 | `first_social_set` | A tenant's first social set, access group and grant, below. |
+| `alert_recipients` | Who gets a tenant's alert emails (NRC-100), below. |
 | `set_social_limits` | A tenant's connected-account and set limits. |
 | `import_study_snapshot` | Approved study snapshots (NRC-2), e.g. NRC's studies (NRC-64). |
 | `import_policy_graph`, `import_policy_bundle`, `build_policy_index` | A rule bundle and its index (NRC-4, NRC-5). |
@@ -52,6 +53,32 @@ deploy/ops-job.sh first_social_set --tenant-id <tenant-uuid> --by <your-name> \
 - `--member`: Cognito subs of active members of the tenant (`grant_access` first).
 - `--permission view` instead of the default `publish`.
 - Running it again changes nothing; names are matched like the API does (case and spacing).
+
+## Alert email recipients
+
+Who gets a tenant's ad alert emails (disapproved ads, campaigns ahead of budget or over budget).
+The worker reads the list when it sends.
+
+```bash
+deploy/ops-job.sh alert_recipients list   --tenant-id <tenant-uuid>
+deploy/ops-job.sh alert_recipients add    --tenant-id <tenant-uuid> --by <your-name> \
+  --email <address> --email <address>
+deploy/ops-job.sh alert_recipients remove --tenant-id <tenant-uuid> --email <address>
+deploy/ops-job.sh alert_recipients test   --tenant-id <tenant-uuid>
+```
+
+- `add`: addresses are lower-cased; one already on the list is reported and left alone, so a
+  re-run is safe. At most 50 per tenant; an add over the limit changes nothing. A bad address
+  refuses the whole command and is named by its position (`--email number 2`).
+- `--by` is kept on each new row as `created_by`. It is self-declared (nothing checks it), so it
+  is a note of who ran it, not an audited login.
+- `remove`: an address that is not on the list is reported; nothing else changes.
+- `test`: queues one labelled test email and refuses when the tenant has no recipients. It is
+  queued, not sent: the connector worker sends it only when `ALERT_EMAIL_MODE=live`.
+- The Job's output stays in the cluster logs, and the addresses are personal data: only `list`
+  prints them. `add`, `remove` and `test` print counts, never an address. The addresses given to
+  `add` and `remove` are part of the Job's command, so anyone who can read Jobs in the namespace
+  sees them until Kubernetes removes the Job a day later.
 
 ## Helm field owners on adopted objects
 

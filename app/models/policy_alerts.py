@@ -66,6 +66,10 @@ class PolicyAlert(Base):
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The login (token subject) that dismissed it.
     dismissed_by: Mapped[str | None] = mapped_column(String(128))
+    # When this alert's email was queued (NRC-100); NULL means not queued yet. Alerts that existed
+    # before the column carry the migration time, so turning email on sends no backlog. The API
+    # cannot write it.
+    email_queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PolicyReviewReminder(Base):

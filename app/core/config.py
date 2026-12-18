@@ -18,6 +18,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.core.email_address import normalize_email_address
 from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models.enums import PolicyLanguage
 
@@ -463,6 +464,18 @@ class Settings(RetrievalSettings):
     post_insights_retry_max_seconds: int = Field(default=86_400, ge=60, le=604_800)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
+    # Alert emails (NRC-100), sent by the connector worker through Amazon SES with its IAM role.
+    # The sender must be a verified SES identity; the API never needs it. Declared in this order
+    # because each check reads the fields above it from info.data.
+    alert_email_from_address: str | None = None
+    # Total time for one SES call (one attempt; the event's backoff owns retries). Live mode needs
+    # it below WORKER_LEASE_SECONDS: the call has no lease renewal inside it.
+    alert_email_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    # Alert emails are small and SES's send rate is per account: one at a time by default.
+    alert_email_max_concurrent_events: int = Field(default=1, ge=1, le=100)
+    # "off" sends nothing (the worker drops the event with a log line); "live" calls SES, never
+    # falls back, and needs ALERT_EMAIL_FROM_ADDRESS and WEB_APP_URL (the emails link to it).
+    alert_email_mode: Literal["off", "live"] = Field(default="off", validate_default=True)
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
     # tokens at rest. Staging and production read it from Secrets Manager into the env.
     token_encryption_key: SecretStr | None = None
@@ -1064,6 +1077,7 @@ class Settings(RetrievalSettings):
         "meta_oauth_redirect_uri",
         "public_api_base_url",
         "web_app_url",
+        "alert_email_from_address",
         "token_encryption_key",
         "threads_app_id",
         "threads_app_secret",
@@ -1090,6 +1104,34 @@ class Settings(RetrievalSettings):
         # `OTEL_EXPORTER_OTLP_ENDPOINT=` means tracing off.
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("alert_email_from_address")
+    @classmethod
+    def _alert_sender_is_a_plain_address(cls, value: str | None) -> str | None:
+        # normalize_email_address never echoes the address; the check runs in every mode so a
+        # bad value is found before anyone turns email on.
+        return None if value is None else normalize_email_address(value)
+
+    @field_validator("alert_email_mode")
+    @classmethod
+    def _live_alert_email_has_what_it_needs(cls, value: str, info: ValidationInfo) -> str:
+        # A field check on the last alert field, not a model validator (see
+        # _context_timeout_below_db_timeout). Only live mode needs these, so a process with email
+        # off starts without them. Names the variables, never the values.
+        if value != "live":
+            return value
+        problems = []
+        if info.data.get("alert_email_from_address") is None:
+            problems.append("ALERT_EMAIL_FROM_ADDRESS is not set")
+        if info.data.get("web_app_url") is None:
+            problems.append("WEB_APP_URL is not set (the emails link to it)")
+        timeout = info.data.get("alert_email_timeout_seconds")
+        lease = info.data.get("worker_lease_seconds")
+        if timeout is not None and lease is not None and timeout >= lease:
+            problems.append("ALERT_EMAIL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
+        if problems:
+            raise ValueError(f"ALERT_EMAIL_MODE=live refused: {'; '.join(problems)}")
         return value
 
     @field_validator("video_transcript_s3_prefix")

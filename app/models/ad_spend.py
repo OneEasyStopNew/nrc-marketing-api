@@ -25,6 +25,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -187,6 +188,11 @@ class AdCampaign(Base):
     pacing_expected_spend: Mapped[Decimal | None] = mapped_column(MONEY)
     pacing_actual_spend: Mapped[Decimal | None] = mapped_column(MONEY)
     pacing_evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When an "ahead of budget" email was last queued for the campaign (NRC-100); NULL means never.
+    pacing_email_queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # An alert email about the current pacing_state is still to be queued. Written with the state,
+    # so a failure to queue it is made up for by the next sync, which sees no change of state.
+    pacing_email_owed: Mapped[bool] = mapped_column(server_default=false())
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Meta listed it in the last successful sync at this time; older means no longer listed.
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

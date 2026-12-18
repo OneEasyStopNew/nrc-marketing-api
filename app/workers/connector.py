@@ -60,6 +60,7 @@ from app.services import (
     validation_jobs,
     video_validation_jobs,
 )
+from app.services.alert_emails import ALERT_EMAIL_EVENT
 from app.services.analytics.exports import EXPORT_EVENT
 from app.services.assets import StoredImageSink, StoredVideoSink, emit_asset_generated
 from app.services.jobs import (
@@ -115,6 +116,7 @@ from app.services.providers.prompt_templates import (
     stored_template,
     video_template,
 )
+from app.services.providers.ses_email import SesEmailSender
 from app.services.providers.simulator import (
     SIMULATOR_NAME,
     SIMULATOR_VIDEO_MODEL,
@@ -151,6 +153,7 @@ from app.services.validations import (
     VALIDATION_RUN_EVENT,
     VIDEO_JOB_KIND,
 )
+from app.workers.alert_emails import AlertEmailHandler
 from app.workers.analytics_exports import AnalyticsExportHandler
 from app.workers.cancellation import finish_cancel, give_up_cancel
 from app.workers.common import (
@@ -2012,6 +2015,10 @@ def build_worker_handlers(settings: Settings, http: httpx.AsyncClient) -> dict[s
         # NRC-45: without a bucket an export fails at once (STORAGE_NOT_CONFIGURED).
         EXPORT_EVENT: AnalyticsExportHandler(
             ObjectStorage(settings) if settings.aws_s3_bucket else None
+        ),
+        # NRC-100: with email off the events are closed unsent, never left waiting.
+        ALERT_EMAIL_EVENT: AlertEmailHandler(
+            SesEmailSender.from_settings(settings) if settings.alert_email_mode == "live" else None
         ),
     }
 

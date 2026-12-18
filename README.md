@@ -524,8 +524,9 @@ uv run python -m app.workers.usage_reconcile
 ```
 
 How it matches, the alerts, the monthly allocation and forecasts: `docs/usage.md`.
-Meta policy alerts (an ad Meta disapproves, opened by the same sync) and the weekly review reminder
-for policy admins and admins: `docs/policy-alerts.md`.
+Meta policy alerts (an ad Meta disapproves, opened by the same sync), the weekly review reminder
+for policy admins and admins, and the emails about rejected ads and overspending campaigns
+(`ALERT_EMAIL_MODE`, off by default): `docs/policy-alerts.md`.
 
 ### Post insights (NRC-45)
 

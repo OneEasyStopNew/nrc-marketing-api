@@ -39,10 +39,12 @@ FAILURE_MESSAGE_MAX_CHARS = 500
 OPERATOR_MAX_CHARS = 128
 OPERATOR_SUB_MAX_CHARS = 128
 REASON_MAX_CHARS = 500
-# Outbox events that belong to no job: domain changes, and analytics exports (NRC-45), whose
-# export row is their own record. A prefix up to the first dot: "study" alone is not one.
+# Outbox events that belong to no job: domain changes, analytics exports (NRC-45), whose export
+# row is their own record, and alert emails (NRC-100), whose alert rows are theirs. A prefix up to
+# the first dot: "study" alone is not one.
 JOB_ID_UNLESS_DOMAIN_EVENT = (
-    "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft|analytics_export)\\.'"
+    "job_id IS NOT NULL"
+    " OR event_type ~ '^(policy_bundle|study|draft|analytics_export|alert_email)\\.'"
 )
 
 

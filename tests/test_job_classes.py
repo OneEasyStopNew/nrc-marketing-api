@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_e
 from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
+from app.services.alert_emails import ALERT_EMAIL_EVENT
 from app.services.analytics.exports import EXPORT_EVENT
 from app.services.jobs import RUN_EVENT
 from app.services.publications import PUBLICATION_EVENT
@@ -256,6 +257,7 @@ async def test_every_job_class_has_a_cap_and_every_handled_event_a_class() -> No
         JobClass.VALIDATION: 8,
         JobClass.PUBLICATION: 4,
         JobClass.ANALYTICS_EXPORT: 2,
+        JobClass.ALERT_EMAIL: 1,
     }
     # The map the running worker builds, so a type added there without a class fails here.
     async with httpx.AsyncClient() as http:
@@ -265,8 +267,15 @@ async def test_every_job_class_has_a_cap_and_every_handled_event_a_class() -> No
         (JobClass.VALIDATION, (VALIDATION_RUN_EVENT,)),
         (JobClass.PUBLICATION, (PUBLICATION_EVENT,)),
         (JobClass.ANALYTICS_EXPORT, (EXPORT_EVENT,)),
+        (JobClass.ALERT_EMAIL, (ALERT_EMAIL_EVENT,)),
     }
-    assert set(EVENT_CLASSES) == {RUN_EVENT, VALIDATION_RUN_EVENT, PUBLICATION_EVENT, EXPORT_EVENT}
+    assert set(EVENT_CLASSES) == {
+        RUN_EVENT,
+        VALIDATION_RUN_EVENT,
+        PUBLICATION_EVENT,
+        EXPORT_EVENT,
+        ALERT_EMAIL_EVENT,
+    }
 
 
 def test_an_event_type_without_a_class_is_refused() -> None:

@@ -31,7 +31,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import batched
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
@@ -41,6 +41,7 @@ from sqlalchemy import (
     DateTime,
     Label,
     and_,
+    case,
     cast,
     delete,
     false,
@@ -49,6 +50,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    true,
     update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -108,6 +110,7 @@ from app.schemas.ad_spend import (
 )
 from app.services import recruitment_figures
 from app.services.account_access import record_event
+from app.services.alert_emails import queue_ad_alerts
 from app.services.channel_accounts import PUBLISHABLE
 from app.services.meta_ads import READ_SCOPE
 from app.services.meta_graph import (
@@ -1065,6 +1068,7 @@ async def _upsert_campaigns(
                 "pacing_expected_spend": pacing.expected,
                 "pacing_actual_spend": pacing.actual,
                 "pacing_evaluated_at": now,
+                "pacing_email_owed": pacing.state in ALERT_STATES,
                 "first_seen_at": now,
                 "last_seen_at": now,
                 "updated_at": now,
@@ -1074,10 +1078,21 @@ async def _upsert_campaigns(
     unchanged.add("first_seen_at")
     for chunk in batched(rows, _UPSERT_CHUNK, strict=False):
         statement = pg_insert(AdCampaign).values(list(chunk))
+        stored: dict[str, ColumnElement[Any]] = {
+            name: statement.excluded[name] for name in rows[0] if name not in unchanged
+        }
+        # A new alert state owes an email (NRC-100); the same one keeps what it still owes, so an
+        # email that could not be queued is not forgotten; any other state owes none. AdCampaign's
+        # columns are the row as it was before this update.
+        stored["pacing_email_owed"] = case(
+            (statement.excluded.pacing_state.not_in(ALERT_STATES), false()),
+            (AdCampaign.pacing_state != statement.excluded.pacing_state, true()),
+            else_=AdCampaign.pacing_email_owed,
+        )
         await db.execute(
             statement.on_conflict_do_update(
                 index_elements=["tenant_id", "social_set_id", "ad_account_id", "meta_campaign_id"],
-                set_={name: statement.excluded[name] for name in rows[0] if name not in unchanged},
+                set_=stored,
             )
         )
     await _not_listed(db, account, {c.campaign_id for c in report.campaigns}, before, now)
@@ -1110,6 +1125,7 @@ async def _not_listed(
                 pacing_expected_spend=None,
                 pacing_actual_spend=None,
                 pacing_evaluated_at=now,
+                pacing_email_owed=False,
                 updated_at=now,
             )
             .execution_options(synchronize_session=False)
@@ -1126,6 +1142,22 @@ def coverage(first: date | None, last: date | None, window: tuple[date, date]) -
     if first is None or last is None or since > last + timedelta(days=1):
         return since, until
     return min(since, first), max(until, last)
+
+
+async def _queue_alert_email(db: AsyncSession, account: SocialSetAdAccount, now: datetime) -> None:
+    # NRC-100: what is still to be emailed, as one email. Its own savepoint, like the alerts: a
+    # failure is logged and the sync goes on. What is owed is stored on the alert and campaign
+    # rows outside this savepoint, so the next sync queues it.
+    try:
+        async with db.begin_nested():
+            await queue_ad_alerts(db, account, now)
+    except SQLAlchemyError as error:
+        logger.exception(
+            "alert email not queued tenant=%s social_set=%s sqlstate=%s",
+            account.tenant_id,
+            account.social_set_id,
+            getattr(getattr(error, "orig", None), "sqlstate", None),
+        )
 
 
 async def _store(
@@ -1155,6 +1187,7 @@ async def _store(
             account.social_set_id,
             getattr(getattr(error, "orig", None), "sqlstate", None),
         )
+    await _queue_alert_email(db, account, now)
     await _replace_metrics(db, account, unique, window, now)
     sync.synced_from_date, sync.synced_to_date = coverage(
         sync.synced_from_date, sync.synced_to_date, window

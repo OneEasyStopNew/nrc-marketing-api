@@ -178,6 +178,16 @@ alerts:
     status: log-line
     runbook: docs/meta-ads-spend.md#alerts
 
+  - name: AlertEmailNotSent
+    severity: warning
+    what: An alert email was refused by SES, or was still unsent after its last try; the alert stays in the app.
+    signal:
+      log: '{ $.logger = "app.workers.alert_emails" && $.message = "alert email not sent event=*" }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/policy-alerts.md#alert-emails-nrc-100
+
   # ---- Spend and quotas
   - name: ProviderBudgetNearlyUsed
     severity: warning
