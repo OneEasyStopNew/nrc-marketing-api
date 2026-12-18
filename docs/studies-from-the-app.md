@@ -53,6 +53,43 @@ approved claims or required disclosures. That study is an **internal draft**:
   approved claims and required disclosures.
 
 The study's latest snapshot decides, so a new snapshot that drops them makes it a draft again.
+Required disclosures marked confirmed none (below) are not missing: that study is not a draft.
+
+## Known, confirmed none or unknown
+
+Each optional fact the rules read (`contact_url`, `compensation_statement`,
+`required_disclosures`, `min_age`, `max_age`) is in one of three states in the snapshot facts:
+
+| State | In `facts` |
+| --- | --- |
+| known | the field has a value |
+| confirmed none | the field is empty (`null` or `[]`) and named in `confirmed_none` |
+| unknown | the field is empty and not named in `confirmed_none` |
+
+```json
+"facts": {
+  "contact_url": "https://example.org/migraine-study",
+  "compensation_statement": null,
+  "required_disclosures": [],
+  "min_age": 18,
+  "max_age": null,
+  "confirmed_none": ["compensation_statement", "max_age"]
+}
+```
+
+Here the contact and minimum age are known, the study pays nothing and has no upper age limit,
+and the required disclosures are unknown (an internal draft). In code, `StudyFacts.unknown_facts()`
+lists the unknown ones.
+
+- API: list the field in `facts.confirmed_none`. A field with a value can't be listed (422).
+- CSV: write `none` (any case) in the cell. An empty cell, or no such column, is unknown.
+- A save or import that leaves `contact_url`, `compensation_statement`, `min_age` or `max_age`
+  unknown is refused: 409 `STUDY_SNAPSHOT_REFUSED`, reason `UNKNOWN_FACTS`, with
+  `details.unknown_facts`; an import row gets the same as its reason, so the file is not saved.
+  Unknown required disclosures are let in, as an internal draft (option B).
+- Snapshots stored before this have no `confirmed_none`, so their empty optional facts read as
+  unknown. They stay as they are and keep working; saving or re-importing that study now needs
+  each of those facts given or marked `none`.
 
 ## CSV columns
 
@@ -70,11 +107,12 @@ e-mail, address, subject, patient, MRN, SSN) is listed in `details.patient_data_
 | `eligibility_summary` | yes | up to 1000 characters |
 | `sites` | yes | one per line, or separated by `;` |
 | `approved_claims` | no | one per line as `key: text`; keep the key the same across versions. Empty: the study is an internal draft |
-| `required_disclosures` | no | same as claims. Empty: the study is an internal draft |
+| `required_disclosures` | no | same as claims. Empty: the study is an internal draft. `none`: the study has none |
 | `language` | no | `en` (default) |
 | `recruitment_starts_at`, `recruitment_ends_at` | no | `YYYY-MM-DD` (midnight UTC) or ISO 8601 with a zone; a month alone (`2027-12`) is refused |
-| `min_age`, `max_age` | no | whole years: `18` or `18 Years`; `6 Months` is refused (write `0`) |
-| `compensation_statement`, `contact_url` (https), `protocol_number`, `sponsor` | no | |
+| `min_age`, `max_age` | needed | whole years: `18` or `18 Years`; `6 Months` is refused (write `0`); `none` for no limit |
+| `compensation_statement`, `contact_url` (https) | needed | the text or URL, or `none`; empty refuses the row |
+| `protocol_number`, `sponsor` | no | |
 | `source_ref` | no | the source version; derived from the row when left out |
 
 `approved_by` and `approved_at` are given once for the file, in the request body.

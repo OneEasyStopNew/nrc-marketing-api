@@ -37,8 +37,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Study, StudySnapshot
-from app.models.enums import Language, RecruitmentStatus, StudyRecordedVia, TitleSource
+from app.models.enums import (
+    Language,
+    OptionalStudyFact,
+    RecruitmentStatus,
+    StudyRecordedVia,
+    TitleSource,
+)
 from app.schemas.tenancy import (
+    CONFIRMED_NONE_DESCRIPTION,
     MAX_IRB_TERMS,
     WORDING_KEY_PATTERN,
     ApprovedWording,
@@ -133,7 +140,11 @@ class SnapshotFacts(BaseModel):
         "internal draft, and image generation, publishing and ads are refused until a later "
         "snapshot brings approved claims and required disclosures.",
     )
-    required_disclosures: Wordings = Field(max_length=20)
+    required_disclosures: Wordings = Field(
+        max_length=20,
+        description="Empty and not in confirmed_none: unknown, and the study is an internal "
+        "draft. Empty and in confirmed_none: the study has no required disclosures.",
+    )
     compensation_statement: Statement | None = None
     contact_url: Annotated[HttpUrl, AfterValidator(_https)] | None = None
     protocol_number: ShortText | None = None
@@ -142,6 +153,13 @@ class SnapshotFacts(BaseModel):
     sponsor: ShortText | None = None
     irb_terms: list[ShortText] = Field(default_factory=list, max_length=MAX_IRB_TERMS)
     irb_review_every_post: bool = False
+    confirmed_none: Annotated[
+        list[OptionalStudyFact], AfterValidator(lambda facts: sorted(set(facts)))
+    ] = Field(
+        default_factory=list,
+        max_length=len(OptionalStudyFact),
+        description=CONFIRMED_NONE_DESCRIPTION,
+    )
 
     @field_validator("approved_claims")
     @classmethod
@@ -151,9 +169,12 @@ class SnapshotFacts(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _ages_in_order(self) -> Self:
+    def _consistent(self) -> Self:
         if self.min_age is not None and self.max_age is not None and self.min_age > self.max_age:
             raise ValueError("min_age must not be greater than max_age")
+        for fact in self.confirmed_none:
+            if getattr(self, fact.value) not in (None, []):
+                raise ValueError(f"{fact.value} has a value, so it can not be confirmed none")
         return self
 
 

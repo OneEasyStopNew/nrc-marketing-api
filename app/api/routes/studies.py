@@ -40,7 +40,9 @@ _REFUSED: Final[dict[int | str, dict[str, Any]]] = {
     409: {
         "model": ErrorBody,
         "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved "
-        "snapshots; details.reason says which.",
+        "snapshots, or leaves an optional fact unknown (reason UNKNOWN_FACTS, the facts named in "
+        "details.unknown_facts: give each a value or list it in facts.confirmed_none); "
+        "details.reason says which.",
     }
 }
 

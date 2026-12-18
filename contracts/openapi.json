@@ -584,7 +584,7 @@
             }
           },
           "409": {
-            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots; details.reason says which.",
+            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots, or leaves an optional fact unknown (reason UNKNOWN_FACTS, the facts named in details.unknown_facts: give each a value or list it in facts.confirmed_none); details.reason says which.",
             "content": {
               "application/json": {
                 "schema": {
@@ -888,7 +888,7 @@
             }
           },
           "409": {
-            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots; details.reason says which.",
+            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots, or leaves an optional fact unknown (reason UNKNOWN_FACTS, the facts named in details.unknown_facts: give each a value or list it in facts.confirmed_none); details.reason says which.",
             "content": {
               "application/json": {
                 "schema": {
@@ -38247,6 +38247,17 @@
         ],
         "title": "OperatorAction"
       },
+      "OptionalStudyFact": {
+        "type": "string",
+        "enum": [
+          "contact_url",
+          "compensation_statement",
+          "required_disclosures",
+          "min_age",
+          "max_age"
+        ],
+        "title": "OptionalStudyFact"
+      },
       "Outcome": {
         "type": "string",
         "enum": [
@@ -44659,7 +44670,8 @@
             },
             "type": "array",
             "maxItems": 20,
-            "title": "Required Disclosures"
+            "title": "Required Disclosures",
+            "description": "Empty and not in confirmed_none: unknown, and the study is an internal draft. Empty and in confirmed_none: the study has no required disclosures."
           },
           "compensation_statement": {
             "anyOf": [
@@ -44720,6 +44732,15 @@
             "type": "boolean",
             "title": "Irb Review Every Post",
             "default": false
+          },
+          "confirmed_none": {
+            "items": {
+              "$ref": "#/components/schemas/OptionalStudyFact"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Confirmed None",
+            "description": "The optional facts the source confirmed the study does not have: contact_url, compensation_statement, required_disclosures, min_age, max_age. Each of those is known (it has a value), confirmed none (empty and listed here) or unknown (empty and not listed; never filled in). A listed fact must be empty. Snapshots stored before this field existed list none, so their empty optional facts read as unknown."
           }
         },
         "additionalProperties": false,
@@ -45987,6 +46008,14 @@
             "title": "Irb Review Every Post",
             "description": "The sponsor wants IRB review of every post of this study.",
             "default": false
+          },
+          "confirmed_none": {
+            "items": {
+              "$ref": "#/components/schemas/OptionalStudyFact"
+            },
+            "type": "array",
+            "title": "Confirmed None",
+            "description": "The optional facts the source confirmed the study does not have: contact_url, compensation_statement, required_disclosures, min_age, max_age. Each of those is known (it has a value), confirmed none (empty and listed here) or unknown (empty and not listed; never filled in). A listed fact must be empty. Snapshots stored before this field existed list none, so their empty optional facts read as unknown."
           }
         },
         "type": "object",
@@ -46061,7 +46090,7 @@
             "type": "string",
             "maxLength": 1000000,
             "title": "Csv",
-            "description": "The file's text. sites: one per line or separated by ';'. approved_claims and required_disclosures: one per line as 'key: text', the key staying the same across versions. Dates: YYYY-MM-DD (midnight UTC) or an ISO 8601 time with a zone."
+            "description": "The file's text. sites: one per line or separated by ';'. approved_claims and required_disclosures: one per line as 'key: text', the key staying the same across versions. Dates: YYYY-MM-DD (midnight UTC) or an ISO 8601 time with a zone. 'none' in contact_url, compensation_statement, required_disclosures, min_age or max_age: the study has none; an empty cell is unknown."
           },
           "approved_by": {
             "type": "string",
@@ -46091,7 +46120,7 @@
           "approved_at"
         ],
         "title": "StudyImportRequest",
-        "description": "A CSV exported from eClinPro: one study per row, study facts only.\n\nColumns (header names, any order, case and spaces ignored): external_ref, title,\nrecruitment_status, condition, eligibility_summary and sites are required; approved_claims,\nrequired_disclosures, language, recruitment_starts_at, recruitment_ends_at, min_age, max_age,\ncompensation_statement, contact_url, protocol_number, sponsor and source_ref are optional.\nA row without approved claims or required disclosures is saved as an internal draft: image\ngeneration, publishing and ads are refused (STUDY_NOT_READY) until a later snapshot brings\nboth. Any other column refuses the whole file, and a column that looks like patient data\n(name, birth date, phone, e-mail, address, subject, MRN) is named as such."
+        "description": "A CSV exported from eClinPro: one study per row, study facts only.\n\nColumns (header names, any order, case and spaces ignored): external_ref, title,\nrecruitment_status, condition, eligibility_summary and sites are required; approved_claims,\nrequired_disclosures, language, recruitment_starts_at, recruitment_ends_at, min_age, max_age,\ncompensation_statement, contact_url, protocol_number, sponsor and source_ref are optional.\nA row without approved claims or required disclosures is saved as an internal draft: image\ngeneration, publishing and ads are refused (STUDY_NOT_READY) until a later snapshot brings\nboth. contact_url, compensation_statement, required_disclosures, min_age and max_age each\ntake the word none for a study that has none (facts.confirmed_none); an empty cell or a\nmissing column leaves the fact unknown, and a row with an unknown fact other than\nrequired_disclosures is refused. Any other column refuses the whole file, and a column that\nlooks like patient data (name, birth date, phone, e-mail, address, subject, MRN) is named as\nsuch."
       },
       "StudyImportRow": {
         "properties": {

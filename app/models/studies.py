@@ -142,9 +142,17 @@ def missing_wording(facts: Mapping[str, object]) -> list[StudyWording]:
 
     A study imported without approved claims or required disclosures is an internal draft
     (NRC-72, option B): drafts may be written, but image generation, publishing and ads are
-    refused with STUDY_NOT_READY until a later snapshot brings both.
+    refused with STUDY_NOT_READY until a later snapshot brings both. Required disclosures
+    confirmed none (in facts.confirmed_none) are not missing: the study has none to show.
     """
-    return [wording for wording in StudyWording if not facts.get(wording.value)]
+    confirmed = facts.get("confirmed_none")
+    if not isinstance(confirmed, list):
+        confirmed = []
+    return [
+        wording
+        for wording in StudyWording
+        if not facts.get(wording.value) and wording.value not in confirmed
+    ]
 
 
 def recruitment_phase(

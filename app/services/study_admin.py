@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError, StudyFileRejectedError, StudySnapshotRefusedError
 from app.models import Membership, MembershipStudy, Study, StudyImportRun, StudySnapshot
-from app.models.enums import StudyRecordedVia, StudyWording
+from app.models.enums import OptionalStudyFact, StudyRecordedVia, StudyWording
 from app.models.studies import missing_wording
 from app.schemas.study_admin import (
     StudyCreate,
@@ -41,6 +41,7 @@ from app.schemas.study_admin import (
     StudySaveResult,
     StudySnapshotWrite,
 )
+from app.schemas.tenancy import unknown_facts
 from app.services.paging import newest_first_page
 from app.services.study_import import (
     DRAFTS_ALLOWED,
@@ -57,6 +58,9 @@ logger = logging.getLogger(__name__)
 
 STUDY_NOT_FOUND: Final = "Study not found."
 MAX_IMPORT_ROWS: Final = 500
+# A CSV cell holding this (any case) marks an optional fact confirmed none; an empty cell is
+# unknown.
+CSV_NONE: Final = "none"
 REQUIRED_COLUMNS: Final = (
     "external_ref",
     "title",
@@ -130,10 +134,12 @@ async def create_study(db: AsyncSession, ctx: TenantContext, body: StudyCreate) 
     """Create a study with snapshot version 1 and give it to the tenant's active members.
 
     Raises:
-        StudySnapshotRefusedError: a study with this source id already exists.
+        StudySnapshotRefusedError: a study with this source id already exists, or an optional
+            fact is unknown.
     """
     external_ref = body.external_ref or f"app-{uuid4().hex[:12]}"
     doc = await _document(db, ctx.tenant_id, external_ref, body)
+    _refuse_unknown_facts(doc)
     try:
         outcome = await save_snapshot(
             db,
@@ -161,7 +167,7 @@ async def add_snapshot(
     Raises:
         NotFoundError: the study is not the caller's to see.
         StudySnapshotRefusedError: the study has no source id, holds synthetic snapshots, or the
-            source version was already used for other facts.
+            source version was already used for other facts, or an optional fact is unknown.
     """
     if study_id not in ctx.study_ids:
         raise NotFoundError(STUDY_NOT_FOUND)
@@ -176,6 +182,7 @@ async def add_snapshot(
             details={"reason": "NO_SOURCE_ID"},
         )
     doc = await _document(db, ctx.tenant_id, study.external_ref, body)
+    _refuse_unknown_facts(doc)
     try:
         outcome = await save_snapshot(
             db,
@@ -370,8 +377,34 @@ def _missing_wording(doc: SnapshotDocument) -> list[StudyWording]:
         {
             StudyWording.APPROVED_CLAIMS.value: doc.facts.approved_claims,
             StudyWording.REQUIRED_DISCLOSURES.value: doc.facts.required_disclosures,
+            "confirmed_none": doc.facts.confirmed_none,
         }
     )
+
+
+def _unknown_facts(doc: SnapshotDocument) -> list[str]:
+    # Unknown required disclosures are let in: the study is then an internal draft (option B).
+    return [
+        fact.value
+        for fact in unknown_facts(doc.facts.model_dump())
+        if fact is not OptionalStudyFact.REQUIRED_DISCLOSURES
+    ]
+
+
+def _unknown_facts_message(unknown: list[str]) -> str:
+    return (
+        f"These facts are unknown: {', '.join(unknown)}. Give each a value, or mark it "
+        "confirmed none when the study has none."
+    )
+
+
+def _refuse_unknown_facts(doc: SnapshotDocument) -> None:
+    # A rule must never meet a fact nobody filled in, so such a snapshot is not saved.
+    if unknown := _unknown_facts(doc):
+        raise StudySnapshotRefusedError(
+            _unknown_facts_message(unknown),
+            details={"reason": "UNKNOWN_FACTS", "unknown_facts": unknown},
+        )
 
 
 async def _give_to_members(db: AsyncSession, tenant_id: UUID, study_id: UUID) -> None:
@@ -537,7 +570,8 @@ def check_row(
 
     The source version is a placeholder ("pending") unless the row gives one; import_csv derives
     the real one from the checked content. A row without approved claims or required
-    disclosures is accepted and saved as an internal draft (NRC-72, option B).
+    disclosures is accepted and saved as an internal draft (NRC-72, option B). A row leaving
+    another optional fact unknown (an empty cell, not "none") is refused.
     """
     content, reasons = _row_content(values, body)
     if reasons:
@@ -549,7 +583,12 @@ def _row_content(
     values: Mapping[str, str], body: StudyImportRequest
 ) -> tuple[dict[str, object], list[str]]:
     reasons: list[str] = []
+    confirmed = sorted(
+        fact.value for fact in OptionalStudyFact if values.get(fact.value, "").lower() == CSV_NONE
+    )
+    values = {**values, **dict.fromkeys(confirmed, "")}
     facts: dict[str, object] = {column: values.get(column) or None for column in FACT_COLUMNS}
+    facts["confirmed_none"] = confirmed
     facts |= {
         "min_age": _age("min_age", values.get("min_age", ""), reasons),
         "max_age": _age("max_age", values.get("max_age", ""), reasons),
@@ -583,6 +622,8 @@ def _validated(content: Mapping[str, object]) -> tuple[SnapshotDocument | None, 
         doc = SnapshotDocument.model_validate(content, context={DRAFTS_ALLOWED: True})
     except ValidationError as err:
         return None, [_reason(error) for error in err.errors()]
+    if unknown := _unknown_facts(doc):
+        return None, [f"{_unknown_facts_message(unknown)} In the file, write {CSV_NONE!r}."]
     return doc, []
 
 

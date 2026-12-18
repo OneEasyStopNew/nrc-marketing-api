@@ -51,6 +51,17 @@ class StudyWording(StrEnum):
     REQUIRED_DISCLOSURES = "required_disclosures"
 
 
+class OptionalStudyFact(StrEnum):
+    # The optional snapshot facts the rules read. Each is known (has a value), confirmed none
+    # (empty and listed in facts.confirmed_none) or unknown (empty and not listed).
+
+    CONTACT_URL = "contact_url"
+    COMPENSATION_STATEMENT = "compensation_statement"
+    REQUIRED_DISCLOSURES = "required_disclosures"
+    MIN_AGE = "min_age"
+    MAX_AGE = "max_age"
+
+
 class Language(StrEnum):
     # Spanish is planned; unsupported languages are rejected until they are evaluated.
     EN = "en"

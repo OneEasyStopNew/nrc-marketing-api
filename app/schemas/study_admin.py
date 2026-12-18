@@ -95,15 +95,21 @@ class StudyImportRequest(RequestModel):
     compensation_statement, contact_url, protocol_number, sponsor and source_ref are optional.
     A row without approved claims or required disclosures is saved as an internal draft: image
     generation, publishing and ads are refused (STUDY_NOT_READY) until a later snapshot brings
-    both. Any other column refuses the whole file, and a column that looks like patient data
-    (name, birth date, phone, e-mail, address, subject, MRN) is named as such.
+    both. contact_url, compensation_statement, required_disclosures, min_age and max_age each
+    take the word none for a study that has none (facts.confirmed_none); an empty cell or a
+    missing column leaves the fact unknown, and a row with an unknown fact other than
+    required_disclosures is refused. Any other column refuses the whole file, and a column that
+    looks like patient data (name, birth date, phone, e-mail, address, subject, MRN) is named as
+    such.
     """
 
     csv: str = Field(
         max_length=MAX_IMPORT_CHARS,
         description="The file's text. sites: one per line or separated by ';'. approved_claims "
         "and required_disclosures: one per line as 'key: text', the key staying the same "
-        "across versions. Dates: YYYY-MM-DD (midnight UTC) or an ISO 8601 time with a zone.",
+        "across versions. Dates: YYYY-MM-DD (midnight UTC) or an ISO 8601 time with a zone. "
+        "'none' in contact_url, compensation_statement, required_disclosures, min_age or max_age: "
+        "the study has none; an empty cell is unknown.",
     )
     approved_by: Approver = Field(description="Who at NRC approved the facts in this file.")
     approved_at: AwareDatetime
